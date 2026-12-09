@@ -10,9 +10,13 @@ Usage:
     python -m assistive_gym.train_sb3 --evaluate --model runs/<name>/model.zip --config <same yaml> --episodes 10
 
 All settings live in the YAML config; the command line only adds the seed and
-the output folder. The run folder gets: config.yaml (copy, with the seed),
-progress.csv (SB3 logger), monitor CSVs (one per worker), model.zip (final
-checkpoint), checkpoints/ (periodic), versions.txt.
+the output folder. --seed is the run seed (default 0) when training, and the
+first episode seed (default 100000, must be >= 100000) when evaluating.
+
+The run folder must not exist yet (write log files next to it, not into it).
+It gets: config.yaml (copy, with the seed), progress.csv (SB3 logger), monitor
+CSVs (one per worker), model.zip (final checkpoint), checkpoints/ (periodic),
+versions.txt. Worker env seeds are seed * 1000 + rank.
 """
 import argparse, os, platform, shutil, sys, time
 
@@ -42,6 +46,18 @@ EVAL_SEED_OFFSET = 100000
 def worker_seed(seed, rank):
     """Env seed of worker `rank` in the run with base seed `seed`: disjoint across runs while rank < 1000."""
     return seed * WORKER_SEED_STRIDE + rank
+
+
+def seed_workers(model, seed):
+    """Queue the disjoint worker seeds for the first reset of learn().
+
+    SB3 calls VecEnv.seed(model.seed) when it builds or loads a model
+    (_setup_model -> set_random_seed), which queues seeds model.seed + idx for
+    the next reset and so overrides the factory reset in make_env. Call this
+    after creating or loading the model. worker_seed(seed, rank) is consecutive
+    in rank, so VecEnv.seed(worker_seed(seed, 0)) queues exactly
+    worker_seed(seed, 0..n_envs-1)."""
+    return model.get_env().seed(worker_seed(seed, 0))
 
 
 def make_env(env_id, rank=0, seed=0, monitor_dir=None):
@@ -79,6 +95,25 @@ def write_versions(path):
         f.write('\n'.join(lines) + '\n')
 
 
+def build_model(cfg, seed, venv, resume_from=None):
+    """New model on venv with run seed `seed`, or one loaded from `resume_from`; worker env seeds queued last."""
+    algo = cfg['algo'].lower()
+    if resume_from:
+        # Continue from a checkpoint: weights and optimiser state are restored; total_timesteps more steps are run.
+        # load() seeds torch and the envs with the checkpoint's seed; reseed with this run's seed.
+        model = _algo_class(algo).load(resume_from, env=venv, device=cfg.get('device', 'auto'))
+        if model.seed == seed:
+            print('Warning: resuming with seed %d, the seed of the checkpoint\'s run, replays that run\'s training scenes.' % seed)
+        model.seed = seed
+        model.set_random_seed(seed)
+    else:
+        model = _algo_class(algo)(cfg.get('policy', 'MlpPolicy'), venv, seed=seed, device=cfg.get('device', 'auto'),
+                                  policy_kwargs=dict(cfg.get('policy_kwargs') or {}), verbose=1,
+                                  **dict(cfg.get('algo_kwargs') or {}))
+    print('Worker env seeds for the first reset: %s' % list(seed_workers(model, seed)), flush=True)
+    return model
+
+
 def train(cfg, seed, out_dir, resume_from=None):
     from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv
     from stable_baselines3.common.callbacks import CheckpointCallback
@@ -90,13 +125,15 @@ def train(cfg, seed, out_dir, resume_from=None):
     if 'Human' in env_id:
         sys.exit('%s is a cooperative (multi-agent) env; SB3 trains single-agent envs only.' % env_id)
 
-    if os.path.exists(out_dir) and os.listdir(out_dir):
-        sys.exit('Run folder %s already exists and is not empty; pick a new --out (stale Monitor files would mix into plots).' % out_dir)
     n_envs = int(cfg.get('n_envs', 1))
     if n_envs > WORKER_SEED_STRIDE or not 0 <= seed < EVAL_SEED_OFFSET // WORKER_SEED_STRIDE:
         sys.exit('Need n_envs <= %d and 0 <= seed < %d so training seeds stay disjoint and below the evaluation seeds.'
                  % (WORKER_SEED_STRIDE, EVAL_SEED_OFFSET // WORKER_SEED_STRIDE))
-    os.makedirs(out_dir, exist_ok=True)
+    try:
+        # Exclusive: an existing folder (even empty) or a concurrent run on the same path is refused
+        os.makedirs(out_dir)
+    except FileExistsError:
+        sys.exit('Run folder %s already exists; pick a new --out (stale Monitor files would mix into plots).' % out_dir)
     cfg = dict(cfg, seed=seed)
     with open(os.path.join(out_dir, 'config.yaml'), 'w') as f:
         yaml.safe_dump(cfg, f, sort_keys=False)
@@ -107,14 +144,7 @@ def train(cfg, seed, out_dir, resume_from=None):
     fns = [make_env(env_id, rank=i, seed=seed, monitor_dir=monitor_dir) for i in range(n_envs)]
     venv = SubprocVecEnv(fns, start_method='forkserver') if n_envs > 1 else DummyVecEnv(fns)
 
-    algo_kwargs = dict(cfg.get('algo_kwargs') or {})
-    policy_kwargs = dict(cfg.get('policy_kwargs') or {})
-    if resume_from:
-        # Continue from a checkpoint: weights and optimiser state are restored; total_timesteps more steps are run
-        model = _algo_class(algo).load(resume_from, env=venv, device=cfg.get('device', 'auto'))
-    else:
-        model = _algo_class(algo)(cfg.get('policy', 'MlpPolicy'), venv, seed=seed, device=cfg.get('device', 'auto'),
-                                  policy_kwargs=policy_kwargs, verbose=1, **algo_kwargs)
+    model = build_model(cfg, seed, venv, resume_from)
     model.set_logger(configure(out_dir, ['stdout', 'csv']))
 
     ckpt_every = int(cfg.get('checkpoint_every_steps', 0))
@@ -165,7 +195,8 @@ def evaluate(cfg, model_path, n_episodes, seed, out_csv=None):
 def main(argv=None):
     p = argparse.ArgumentParser(description='Stable-Baselines3 training for Assistive Gym')
     p.add_argument('--config', required=True, help='YAML config (env_id, algo, total_timesteps, ...)')
-    p.add_argument('--seed', type=int, default=0, help='Training: run seed. Evaluation: first episode seed, must be >= %d' % EVAL_SEED_OFFSET)
+    p.add_argument('--seed', type=int, default=None,
+                   help='Training: run seed (default 0). Evaluation: first episode seed (default and minimum %d)' % EVAL_SEED_OFFSET)
     p.add_argument('--out', default=None, help='Run folder (default runs/<date>-<env>-<algo>-s<seed>)')
     p.add_argument('--evaluate', action='store_true', help='Evaluate --model instead of training')
     p.add_argument('--model', default=None, help='Path to a saved model.zip (for --evaluate)')
@@ -176,10 +207,11 @@ def main(argv=None):
     if args.evaluate:
         if not args.model:
             p.error('--evaluate needs --model')
-        evaluate(cfg, args.model, args.episodes, args.seed, args.eval_csv)
+        evaluate(cfg, args.model, args.episodes, EVAL_SEED_OFFSET if args.seed is None else args.seed, args.eval_csv)
         return
-    out = args.out or os.path.join('runs', '%s-%s-%s-s%d' % (time.strftime('%Y-%m-%d'), cfg['env_id'], cfg['algo'], args.seed))
-    train(cfg, args.seed, out)
+    seed = 0 if args.seed is None else args.seed
+    out = args.out or os.path.join('runs', '%s-%s-%s-s%d' % (time.strftime('%Y-%m-%d'), cfg['env_id'], cfg['algo'], seed))
+    train(cfg, seed, out)
 
 
 if __name__ == '__main__':
