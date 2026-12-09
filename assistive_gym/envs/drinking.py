@@ -187,6 +187,14 @@ class DrinkingEnv(AssistiveEnv):
         for _ in range(50):
             p.stepSimulation(physicsClientId=self.id)
 
+        # Card #44: a non-controllable human with a 'tremor' impairment is still in
+        # self.agents, and take_step would drive its head joints (20-23) every step.
+        # That chain includes mass-0 links, so the solver blows up (joints jump to
+        # +/-1 rad, the body sweeps through the robot, total_force_on_human ~1e8).
+        # A non-controllable human gets no motor commands.
+        if not self.human.controllable and self.human in self.agents:
+            self.agents.remove(self.human)
+
         self.init_env_variables()
         return self._get_obs(), {}
 

@@ -154,6 +154,15 @@ class ScratchItchEnv(AssistiveEnv):
         # Enable rendering
         p.configureDebugVisualizer(p.COV_ENABLE_RENDERING, 1, physicsClientId=self.id)
 
+        # Card #44: the human above is frozen (mass 0 on its base and every link).
+        # A non-controllable human with a 'tremor' impairment is still in
+        # self.agents, and take_step would drive its position motors every step;
+        # motors on mass-0 links make the solver blow up (joints jump +/-1 rad,
+        # the body sweeps through the robot, total_force_on_human ~1e8-1e12).
+        # A frozen human gets no motor commands.
+        if not self.human.controllable and self.human in self.agents:
+            self.agents.remove(self.human)
+
         self.init_env_variables()
         return self._get_obs(), {}
 
