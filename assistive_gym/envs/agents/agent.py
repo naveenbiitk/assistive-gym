@@ -142,6 +142,16 @@ class Agent:
 
     def _rng_uniform(self, low, high):
         """Uniform sampling compatible with Generator and RandomState."""
+        if hasattr(self.np_random, "integers"):
+            # numpy Generator.uniform raises when high < low; RandomState.uniform
+            # (old gym seeding) allowed it and the IK code relies on that, e.g.
+            # uniform(0, lower_limit) with a negative limit. Sample the same way
+            # RandomState does: low + (high - low) * U[0, 1).
+            low = np.asarray(low, dtype=np.float64)
+            high = np.asarray(high, dtype=np.float64)
+            shape = np.broadcast(low, high).shape
+            u = self.np_random.random(shape) if shape else self.np_random.random()
+            return low + (high - low) * u
         if hasattr(self.np_random, "uniform"):
             return self.np_random.uniform(low, high)
         # very old fallback (shouldn't happen)
