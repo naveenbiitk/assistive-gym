@@ -5,6 +5,11 @@ Card #67 (research hub `naveenbiitk/research-hub`), first migration step. Owner 
 untouched as the reference until parity is shown; the port lives beside it in
 `assistive_mujoco/`. Task definitions stay Assistive Gym's, so results stay comparable.
 
+Physics: this card ports the fork's ScratchItchJaco (servo force 200, frozen mass-0 human,
+the fork's observation tool link). The owner decided on 2026-12-09 (card #78) that the port
+will reproduce the original Assistive Gym physics instead; that switch is card #85, with
+reference values from card #84.
+
 Fixed choices: the official `mujoco` Python bindings on CPU (3.17.0 on the jetson,
 cp310 aarch64 wheel), Gymnasium 1.x, Stable-Baselines3. No JAX, MJX or Warp yet; the
 simulator sits behind one small wrapper (`core/sim.py`) so a GPU backend can be added.
@@ -70,7 +75,7 @@ tools/card67_mujoco_checks.py  numbers for the card #67 experiment note
 | IK | `calculateInverseKinematics` (null space towards a random rest pose), random restarts | `SiteIK`: damped least squares on position and orientation (rotation weighted ½ to match the success test), active-set joint limits, random starts over the joint ranges |
 | Quaternions / Euler | `(x, y, z, w)`; `getQuaternionFromEuler` = fixed-axis X, Y, Z | `(w, x, y, z)` inside the port; `transforms.quat_from_euler` reproduces PyBullet's convention (tested); observations convert back to `(x, y, z, w)` |
 | Seeding | `self.np_random` (Gymnasium) | the same; every random draw comes from `self.np_random` |
-| Closing | `p.disconnect` | `Simulator.close` drops `MjModel`/`MjData`; `env.close()` is idempotent, later `reset` raises |
+| Closing | `p.disconnect` | `Simulator.close` drops `MjModel`/`MjData`; `env.close()` also drops the IK solver (`SiteIK.close`), so nothing in the env refers to a model or data afterwards; idempotent, later `reset` raises |
 
 ## 3. Assets: URDF and OBJ to MJCF by script
 
@@ -89,7 +94,7 @@ tools/card67_mujoco_checks.py  numbers for the card #67 experiment note
   settings added by `robots/jaco.py`, not part of the asset.
 * **Wheelchair** (`wheelchair/wheelchair.xml`): `wheelchair_jaco.urdf`. Bullet builds one
   convex hull per object of a VHACD OBJ; MuJoCo builds one hull per mesh, so the build
-  splits the VHACD file into one OBJ per convex part (29 parts). Visual OBJ copied without
+  splits the VHACD file into one OBJ per convex part (44 parts). Visual OBJ copied without
   material lines; scale 0.15; the arm-mount post and bar are visual-only cylinders, as
   in the URDF.
 * **Scratcher** (`scratcher/scratcher.xml`): `tool_scratch.urdf` as one body: handle box
@@ -184,8 +189,12 @@ Differences, each a deliberate choice:
    not ported). Same success test (1 cm and `|q* − q| < 0.01`) and same clearance (robot and
    tool ≥ 5 cm from the human, not touching the wheelchair). When no start succeeds the
    port keeps the closest pose that respects the clearance; the reference keeps the
-   closest pose even if it touches the person. Some targets are out of reach in both
-   simulators (seeds 11, 28, 34 of 0–39 fail in both).
+   closest pose even if it touches the person. If no restart's solution respects the
+   clearance, `reset()` raises `InitialPoseError` instead of starting near the person. That
+   is not expected to happen: on each of the 125 unreached targets of seeds 0–999, 98–100 of
+   100 restart solutions respected the clearance, and the fix changed none of those 1000
+   resets (card #67 run 4, `card67-run4/ik_summary.txt`). Some targets are out of
+   reach in both simulators (seeds 11, 28, 34 of 0–39 fail in both).
 8. **Random draws after the IK** differ (the IK consumes different numbers), so for the
    same seed the target point on the arm differs between the simulators.
 9. **Observation quaternion sign.** `q` and `−q` are the same rotation; the port's sign
@@ -224,6 +233,30 @@ the person. Both simulators reach over 1000 N on the human in long random episod
 rigid, the reference's is held by a fixed constraint limited to 500 N. Whether that
 constraint is the reason was not checked; the contact-force calibration card should.
 
+### Acceptance criteria of the tests
+
+Where the card's test list leaves a choice, the suite (`tests/mujoco`) uses these, decided
+after the Codex review of card #67:
+
+* **Initial-pose IK.** On seeds 0–39 (40 targets, the same in both simulators: the
+  reference's targets were recorded and are equal to the port's to 1e-6 m,
+  `card67-run4/ref_ik_targets_0_40.jsonl`) the port must reach every target the PyBullet
+  reference reaches, i.e. all but seeds 11, 28, 34 and 35 (36 targets; the port also reaches
+  35). Reached means the reference's success test (1 cm, `|q* − q| < 0.01`). Every reset,
+  reached or not, keeps 5 cm between robot plus tool and the person, does not touch the
+  wheelchair and has no contact force. The IK never returns a pose that fails the clearance
+  test (it returns the closest one that passes, or none).
+* **Joint limits under random actions.** The commanded joint targets stay within the joint
+  limits exactly; the measured joint angles stay within 0.02 rad of them, because MuJoCo's
+  joint limits are soft constraints. Largest measured excursion on the test's seeds 0–2 ×
+  200 steps: 0.01105 rad.
+* **`close()`.** After `close()`, the `MjModel` and `MjData` of every simulator the env
+  created are freed (checked with weak references), including the IK solver's references.
+* **Vec-env seeds.** The first reset that `learn()` performs, after SB3 has seeded the
+  vec env, gives worker `r` of run seed `s` the seed `1000 s + r` (checked through
+  `train_sb3.train` for run seeds 1 and 2, and on the observations of forkserver
+  `SubprocVecEnv` workers). This needs fork `main` at or after `25d2641` (card #60).
+
 ## 6. Human model plan
 
 * Now (card #67): capsule human from the reference's numbers, 40 joints in the asset,
@@ -251,8 +284,10 @@ constraint is the reason was not checked; the contact-force calibration card sho
 
 ## 8. Follow-up cards this implies
 
-Existing: #68 robots, #69 human, #70 Feeding/Drinking, #71 BedBathing/ArmManipulation,
-#72 Dressing, #73 PPO 3 × 1M MuJoCo vs PyBullet, #74 packaging/CI/legacy.
+Existing: #84 reference values from the original Assistive Gym, #85 ScratchItchJaco on the
+original physics (next), #68 robots, #69 human, #70 Feeding/Drinking, #71
+BedBathing/ArmManipulation, #72 Dressing, #73 PPO 3 × 1M MuJoCo vs PyBullet, #74
+packaging/CI/legacy.
 New, filed from card #67 into the inbox:
 
 * Contact-force calibration MuJoCo vs PyBullet: compare force distributions under the

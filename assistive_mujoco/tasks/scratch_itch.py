@@ -187,9 +187,9 @@ class ScratchItchEnv(AssistiveMujocoEnv):
             success_threshold=self.ik_success_threshold, accept=self._clear_of_scene)
         if q is None:
             # Every restart's solution touched the wheelchair or came within human_clearance of
-            # the person. Never start in (or next to) contact; on targets the arm cannot reach,
-            # 99-100 % of restart solutions pass this test (card #67 run 4), so this is not
-            # expected to happen.
+            # the person. Never start in (or next to) contact. Not expected: on the 125 targets
+            # of seeds 0-999 the arm cannot reach, 98-100 of 100 restart solutions pass this
+            # test (card #67 run 4).
             raise InitialPoseError('reset: no initial arm pose out of %d IK restarts keeps %.2f m from the '
                                    'person and clear of the wheelchair (target %s)'
                                    % (self.ik_max_restarts, self.human_clearance, np.round(target_ee_pos, 4)))
