@@ -1,5 +1,5 @@
 import os
-from gym import spaces
+from gymnasium import spaces
 import numpy as np
 import pybullet as p
 
@@ -19,8 +19,8 @@ class HumanTestingEnv(AssistiveEnv):
     def _get_obs(self, agent=None):
         return []
 
-    def reset(self):
-        super(HumanTestingEnv, self).reset()
+    def reset(self, *, seed=None, options=None):
+        super(HumanTestingEnv, self).reset(seed=seed, options=options)
         self.build_assistive_env(furniture_type=None, human_impairment='none')
 
         # Set joint angles for human joints (in degrees)
@@ -40,5 +40,5 @@ class HumanTestingEnv(AssistiveEnv):
         p.configureDebugVisualizer(p.COV_ENABLE_RENDERING, 1, physicsClientId=self.id)
 
         self.init_env_variables()
-        return self._get_obs()
+        return self._get_obs(), {}
 

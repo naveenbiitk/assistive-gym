@@ -1,5 +1,5 @@
 import os
-from gym import spaces
+from gymnasium import spaces
 import numpy as np
 import pybullet as p
 
@@ -17,8 +17,8 @@ class FeedingMeshEnv(FeedingEnv):
         self.body_shape_filename = '%s_1.pkl' % self.gender
         self.human_height = 1.6
 
-    def reset(self):
-        super(FeedingEnv, self).reset()
+    def reset(self, *, seed=None, options=None):
+        super(FeedingEnv, self).reset(seed=seed, options=options)
         self.build_assistive_env('wheelchair')
         self.furniture.set_on_ground()
         if self.robot.wheelchair_mounted:
@@ -149,7 +149,7 @@ class FeedingMeshEnv(FeedingEnv):
             p.resetJointState(self.human.body, joint_idx, targetValue=0, targetVelocity=0, physicsClientId=self.id)
         
         self.init_env_variables()
-        return self._get_obs()
+        return self._get_obs(), {}
 
     def generate_target(self):
         # Set target on mouth

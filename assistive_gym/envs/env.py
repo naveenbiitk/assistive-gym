@@ -1,11 +1,11 @@
 import os, time, configparser
 import numpy as np
-import gym
-from gym import spaces
-from gym.utils import seeding
+import gymnasium as gym
+from gymnasium import spaces
+from gymnasium.utils import seeding
 from screeninfo import get_monitors
 import pybullet as p
-from keras.models import load_model
+from .arm_limits_model import load_model
 
 from .util import Util
 from .human_creation import HumanCreation
@@ -29,7 +29,8 @@ class AssistiveEnv(gym.Env):
         self.view_matrix = None
         self.human = human
         self.robot = robot
-        self.seed(seed)
+        # Gymnasium seeding: self.np_random is the Env's Generator (gymnasium.Env.np_random)
+        self._np_random, self._np_random_seed = seeding.np_random(seed)
         if render:
             self.render()
         else:
@@ -100,14 +101,17 @@ class AssistiveEnv(gym.Env):
     def config(self, tag, section=None):
         return float(self.configp[self.task if section is None else section][tag])
 
-    def seed(self, seed=None):
-        self.np_random, seed = seeding.np_random(seed)
-        return [seed]
-
     def set_seed(self, seed=1000):
-        # gym's seeding returns a numpy Generator, which has no .seed() method,
-        # so re-create the generator instead of calling .seed() on it
-        self.np_random, _ = seeding.np_random(seed)
+        # Kept for old callers. Prefer env.reset(seed=seed).
+        self._np_random, self._np_random_seed = seeding.np_random(seed)
+        self._propagate_np_random()
+
+    def _propagate_np_random(self):
+        # Helpers built in __init__ hold a reference to the generator; point them
+        # at the current one after Gymnasium re-seeds in reset(seed=...).
+        self.human_creation.np_random = self.np_random
+        if getattr(self, 'util', None) is not None:
+            self.util.np_random = self.np_random
 
     def enable_gpu_rendering(self):
         self.gpu = True
@@ -115,7 +119,11 @@ class AssistiveEnv(gym.Env):
     def disconnect(self):
         p.disconnect(self.id)
 
-    def reset(self):
+    def reset(self, *, seed=None, options=None):
+        # gymnasium.Env.reset re-creates self.np_random when a seed is given
+        super().reset(seed=seed, options=options)
+        if seed is not None:
+            self._propagate_np_random()
         p.resetSimulation(physicsClientId=self.id)
         p.configureDebugVisualizer(p.COV_ENABLE_MOUSE_PICKING, 0, physicsClientId=self.id)
         p.configureDebugVisualizer(p.COV_ENABLE_GUI, 0, physicsClientId=self.id)

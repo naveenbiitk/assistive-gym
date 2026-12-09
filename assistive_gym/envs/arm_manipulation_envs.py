@@ -7,8 +7,7 @@ from .agents.jaco import Jaco
 from .agents.stretch import Stretch
 from .agents.panda import Panda
 from .agents.human import Human
-from ray.rllib.env.multi_agent_env import MultiAgentEnv
-from ray.tune.registry import register_env
+from .ray_compat import MultiAgentEnv, register_env
 
 robot_arm = 'both'
 human_controllable_joint_indices = human.right_arm_joints

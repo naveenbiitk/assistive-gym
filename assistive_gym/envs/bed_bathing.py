@@ -42,10 +42,10 @@ class BedBathingEnv(AssistiveEnv):
         done = self.iteration >= 200
 
         if not self.human.controllable:
-            return obs, reward, done, False, info
+            return obs, reward, False, done, info
         else:
             # Co-optimization with both human and robot controllable
-            return obs, {'robot': reward, 'human': reward}, {'robot': done, 'human': done, '__all__': done}, {'robot': False, 'human': False}, {'robot': info, 'human': info}
+            return obs, {'robot': reward, 'human': reward}, {'robot': False, 'human': False, '__all__': False}, {'robot': done, 'human': done, '__all__': done}, {'robot': info, 'human': info}
 
     def get_total_force(self):
         total_force_on_human = np.sum(self.robot.get_contact_points(self.human)[-1])
@@ -102,7 +102,7 @@ class BedBathingEnv(AssistiveEnv):
         elbow_pos_real, _ = self.robot.convert_to_realworld(elbow_pos)
         wrist_pos_real, _ = self.robot.convert_to_realworld(wrist_pos)
         self.tool_force, self.tool_force_on_human, self.total_force_on_human, self.new_contact_points = self.get_total_force()
-        robot_obs = np.concatenate([tool_pos_real, tool_orient_real, robot_joint_angles, shoulder_pos_real, elbow_pos_real, wrist_pos_real, [self.tool_force]]).ravel()
+        robot_obs = np.concatenate([tool_pos_real, tool_orient_real, robot_joint_angles, shoulder_pos_real, elbow_pos_real, wrist_pos_real, [self.tool_force]]).ravel().astype(np.float32)
         if agent == 'robot':
             return robot_obs
         if self.human.controllable:
@@ -111,15 +111,15 @@ class BedBathingEnv(AssistiveEnv):
             shoulder_pos_human, _ = self.human.convert_to_realworld(shoulder_pos)
             elbow_pos_human, _ = self.human.convert_to_realworld(elbow_pos)
             wrist_pos_human, _ = self.human.convert_to_realworld(wrist_pos)
-            human_obs = np.concatenate([tool_pos_human, tool_orient_human, human_joint_angles, shoulder_pos_human, elbow_pos_human, wrist_pos_human, [self.total_force_on_human, self.tool_force_on_human]]).ravel()
+            human_obs = np.concatenate([tool_pos_human, tool_orient_human, human_joint_angles, shoulder_pos_human, elbow_pos_human, wrist_pos_human, [self.total_force_on_human, self.tool_force_on_human]]).ravel().astype(np.float32)
             if agent == 'human':
                 return human_obs
             # Co-optimization with both human and robot controllable
             return {'robot': robot_obs, 'human': human_obs}
         return robot_obs
 
-    def reset(self):
-        super(BedBathingEnv, self).reset()
+    def reset(self, *, seed=None, options=None):
+        super(BedBathingEnv, self).reset(seed=seed, options=options)
         # Fix human base to prevent instability/jumping
         self.build_assistive_env('bed', fixed_human_base=True)
 
@@ -210,7 +210,7 @@ class BedBathingEnv(AssistiveEnv):
         p.configureDebugVisualizer(p.COV_ENABLE_RENDERING, 1, physicsClientId=self.id)
 
         self.init_env_variables()
-        return self._get_obs()
+        return self._get_obs(), {}
 
     def _freeze_human(self):
         """Re-apply kinematic state to keep human completely frozen."""

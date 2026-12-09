@@ -1,0 +1,19 @@
+# Card #30: short "it trains" PPO run on ScratchItchJaco-v1 under Gymnasium + SB3.
+# One seed; not a result. Network size and GAE lambda follow the old RLlib
+# setup in learn.py (fcnet_hiddens [100, 100], lambda 0.95).
+env_id: ScratchItchJaco-v1
+algo: ppo
+total_timesteps: 50000
+n_envs: 4                  # SubprocVecEnv workers (6 cores on the jetson)
+device: cpu                # chosen by a 1k-step smoke test, see the card #30 worklog
+policy: MlpPolicy
+policy_kwargs:
+  net_arch: [100, 100]
+algo_kwargs:
+  n_steps: 1024            # per env -> 4096 samples per update
+  batch_size: 128
+  n_epochs: 10
+  gae_lambda: 0.95
+  gamma: 0.99
+  learning_rate: 0.0003
+checkpoint_every_steps: 10000

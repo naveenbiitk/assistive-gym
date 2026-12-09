@@ -1,6 +1,6 @@
 import sys, argparse, importlib
 import numpy as np
-import gym
+import gymnasium as gym
 
 # Importing assistive_gym registers all environments and applies NumPy shims
 import assistive_gym  # noqa: F401
@@ -23,7 +23,7 @@ def make_env(env_name, coop=False, seed=1001):
         env_class = getattr(module, env_name.split('-')[0] + 'Env')
         env = env_class()
     try:
-        env.seed(seed)
+        env.reset(seed=seed)
     except Exception:
         pass
     return env

@@ -1,5 +1,5 @@
 import os
-from gym import spaces
+from gymnasium import spaces
 import numpy as np
 import pybullet as p
 
@@ -14,8 +14,8 @@ class ScratchItchMeshEnv(ScratchItchEnv):
         self.body_shape_filename = '%s_1.pkl' % self.gender
         self.human_height = 1.6
 
-    def reset(self):
-        super(ScratchItchEnv, self).reset()
+    def reset(self, *, seed=None, options=None):
+        super(ScratchItchEnv, self).reset(seed=seed, options=options)
         self.build_assistive_env('wheelchair')
         self.furniture.set_on_ground()
         self.prev_target_contact_pos = np.zeros(3)
@@ -110,7 +110,7 @@ class ScratchItchMeshEnv(ScratchItchEnv):
         p.configureDebugVisualizer(p.COV_ENABLE_RENDERING, 1, physicsClientId=self.id)
 
         self.init_env_variables()
-        return self._get_obs()
+        return self._get_obs(), {}
 
     def generate_target(self):
         # TODO: Pick a random vertex on the right arm

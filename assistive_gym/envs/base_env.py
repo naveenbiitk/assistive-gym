@@ -1,10 +1,10 @@
 import os, time
 import numpy as np
-from gym import spaces
+from gymnasium import spaces
 from screeninfo import get_monitors
 import pybullet as p
-from keras.models import load_model
-from gym.utils import seeding
+from .arm_limits_model import load_model
+from gymnasium.utils import seeding
 from .human_creation import HumanCreation
 from .agents import agent, human
 from .agents.agent import Agent
@@ -37,7 +37,10 @@ class BaseEnv:
 
         self.agents = []
 
-    def reset(self):
+    def reset(self, *, seed=None, options=None):
+        if seed is not None:
+            self.np_random, _ = seeding.np_random(seed)
+            self.human_creation.np_random = self.np_random
         p.resetSimulation(physicsClientId=self.id)
         p.configureDebugVisualizer(p.COV_ENABLE_MOUSE_PICKING, 0, physicsClientId=self.id)
         p.configureDebugVisualizer(p.COV_ENABLE_GUI, 0, physicsClientId=self.id)

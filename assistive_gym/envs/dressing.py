@@ -70,10 +70,10 @@ class DressingEnv(AssistiveEnv):
         done = self.iteration >= 200
 
         if not self.human.controllable:
-            return obs, reward, done, False, info
+            return obs, reward, False, done, info
         else:
             # Co-optimization with both human and robot controllable
-            return obs, {'robot': reward, 'human': reward}, {'robot': done, 'human': done, '__all__': done}, {'robot': False, 'human': False}, {'robot': info, 'human': info}
+            return obs, {'robot': reward, 'human': reward}, {'robot': False, 'human': False, '__all__': False}, {'robot': done, 'human': done, '__all__': done}, {'robot': info, 'human': info}
 
     def _get_obs(self, agent=None):
         end_effector_pos, end_effector_orient = self.robot.get_pos_orient(self.robot.left_end_effector)
@@ -93,7 +93,7 @@ class DressingEnv(AssistiveEnv):
         self.cloth_force_sum = np.sum(np.linalg.norm(self.cloth_forces, axis=-1))
         self.robot_force_on_human = np.sum(self.robot.get_contact_points(self.human)[-1])
         self.total_force_on_human = self.robot_force_on_human + self.cloth_force_sum
-        robot_obs = np.concatenate([end_effector_pos_real, end_effector_orient_real, robot_joint_angles, shoulder_pos_real, elbow_pos_real, wrist_pos_real, [self.cloth_force_sum]]).ravel()
+        robot_obs = np.concatenate([end_effector_pos_real, end_effector_orient_real, robot_joint_angles, shoulder_pos_real, elbow_pos_real, wrist_pos_real, [self.cloth_force_sum]]).ravel().astype(np.float32)
         if agent == 'robot':
             return robot_obs
         if self.human.controllable:
@@ -102,15 +102,15 @@ class DressingEnv(AssistiveEnv):
             shoulder_pos_human, _ = self.human.convert_to_realworld(shoulder_pos)
             elbow_pos_human, _ = self.human.convert_to_realworld(elbow_pos)
             wrist_pos_human, _ = self.human.convert_to_realworld(wrist_pos)
-            human_obs = np.concatenate([end_effector_pos_human, end_effector_orient_human, human_joint_angles, shoulder_pos_human, elbow_pos_human, wrist_pos_human, [self.cloth_force_sum, self.robot_force_on_human]]).ravel()
+            human_obs = np.concatenate([end_effector_pos_human, end_effector_orient_human, human_joint_angles, shoulder_pos_human, elbow_pos_human, wrist_pos_human, [self.cloth_force_sum, self.robot_force_on_human]]).ravel().astype(np.float32)
             if agent == 'human':
                 return human_obs
             # Co-optimization with both human and robot controllable
             return {'robot': robot_obs, 'human': human_obs}
         return robot_obs
 
-    def reset(self):
-        super(DressingEnv, self).reset()
+    def reset(self, *, seed=None, options=None):
+        super(DressingEnv, self).reset(seed=seed, options=options)
         self.build_assistive_env('wheelchair_left')
         self.cloth_forces = np.zeros((1, 1))
         if self.robot.wheelchair_mounted:
@@ -205,7 +205,7 @@ class DressingEnv(AssistiveEnv):
         p.setGravity(0, 0, -9.81, physicsClientId=self.id)
 
         self.init_env_variables()
-        return self._get_obs()
+        return self._get_obs(), {}
 
     def update_targets(self):
         # Force the end effector to move forward

@@ -1,5 +1,5 @@
 import os
-from gym import spaces
+from gymnasium import spaces
 import numpy as np
 import pybullet as p
 
@@ -17,8 +17,8 @@ class SMPLXTestingEnv(AssistiveEnv):
     def _get_obs(self, agent=None):
         return []
 
-    def reset(self):
-        super(SMPLXTestingEnv, self).reset()
+    def reset(self, *, seed=None, options=None):
+        super(SMPLXTestingEnv, self).reset(seed=seed, options=options)
         self.build_assistive_env(furniture_type='wheelchair2')
         self.furniture.set_on_ground()
 
@@ -76,4 +76,4 @@ class SMPLXTestingEnv(AssistiveEnv):
         # p.setGravity(0, 0, -0.81, physicsClientId=self.id)
 
         self.init_env_variables()
-        return self._get_obs()
+        return self._get_obs(), {}

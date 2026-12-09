@@ -39,10 +39,10 @@ class DrinkingEnv(AssistiveEnv):
         done = self.iteration >= 200
 
         if not self.human.controllable:
-            return obs, reward, done, False, info
+            return obs, reward, False, done, info
         else:
             # Co-optimization with both human and robot controllable
-            return obs, {'robot': reward, 'human': reward}, {'robot': done, 'human': done, '__all__': done}, {'robot': False, 'human': False}, {'robot': info, 'human': info}
+            return obs, {'robot': reward, 'human': reward}, {'robot': False, 'human': False, '__all__': False}, {'robot': done, 'human': done, '__all__': done}, {'robot': info, 'human': info}
 
     def get_total_force(self):
         robot_force_on_human = np.sum(self.robot.get_contact_points(self.human)[-1])
@@ -104,7 +104,7 @@ class DrinkingEnv(AssistiveEnv):
         target_pos_real, _ = self.robot.convert_to_realworld(self.target_pos)
         self.robot_force_on_human, self.cup_force_on_human = self.get_total_force()
         self.total_force_on_human = self.robot_force_on_human + self.cup_force_on_human
-        robot_obs = np.concatenate([cup_pos_real, cup_orient_real, cup_pos_real - target_pos_real, robot_joint_angles, head_pos_real, head_orient_real, [self.cup_force_on_human]]).ravel()
+        robot_obs = np.concatenate([cup_pos_real, cup_orient_real, cup_pos_real - target_pos_real, robot_joint_angles, head_pos_real, head_orient_real, [self.cup_force_on_human]]).ravel().astype(np.float32)
         if agent == 'robot':
             return robot_obs
         if self.human.controllable:
@@ -112,15 +112,15 @@ class DrinkingEnv(AssistiveEnv):
             cup_pos_human, cup_orient_human = self.human.convert_to_realworld(cup_pos, cup_orient)
             head_pos_human, head_orient_human = self.human.convert_to_realworld(head_pos, head_orient)
             target_pos_human, _ = self.human.convert_to_realworld(self.target_pos)
-            human_obs = np.concatenate([cup_pos_human, cup_orient_human, cup_pos_human - target_pos_human, human_joint_angles, head_pos_human, head_orient_human, [self.robot_force_on_human, self.cup_force_on_human]]).ravel()
+            human_obs = np.concatenate([cup_pos_human, cup_orient_human, cup_pos_human - target_pos_human, human_joint_angles, head_pos_human, head_orient_human, [self.robot_force_on_human, self.cup_force_on_human]]).ravel().astype(np.float32)
             if agent == 'human':
                 return human_obs
             # Co-optimization with both human and robot controllable
             return {'robot': robot_obs, 'human': human_obs}
         return robot_obs
 
-    def reset(self):
-        super(DrinkingEnv, self).reset()
+    def reset(self, *, seed=None, options=None):
+        super(DrinkingEnv, self).reset(seed=seed, options=options)
         self.build_assistive_env('wheelchair')
         if self.robot.wheelchair_mounted:
             wheelchair_pos, wheelchair_orient = self.furniture.get_base_pos_orient()
@@ -188,7 +188,7 @@ class DrinkingEnv(AssistiveEnv):
             p.stepSimulation(physicsClientId=self.id)
 
         self.init_env_variables()
-        return self._get_obs()
+        return self._get_obs(), {}
 
     def generate_target(self):
         # Set target on mouth
