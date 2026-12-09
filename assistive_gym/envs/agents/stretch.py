@@ -5,7 +5,6 @@ from .robot import Robot
 
 class Stretch(Robot):
     def __init__(self, controllable_joints='right'):
-        print(f"DEBUG: Stretch.__init__ called with controllable_joints='{controllable_joints}'")
         # right_arm_joint_indices = [0, 1, 3, 5, 6, 7, 8, 9] # Controllable arm joints
         right_arm_joint_indices = [3, 5, 9] # Controllable arm joints
         left_arm_joint_indices = right_arm_joint_indices # Controllable arm joints
@@ -94,4 +93,3 @@ class Stretch(Robot):
         #     p.changeVisualShape(self.body, i, rgbaColor=white, physicsClientId=id)
         for i in [3, 32]:
             p.changeVisualShape(self.body, i, rgbaColor=dark_gray, physicsClientId=id)
-

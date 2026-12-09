@@ -1,0 +1,15 @@
+# Shared figure style for this repo (hub figure-style skill): 8-9 pt, colour-blind-safe, no chart junk.
+font.size: 8
+axes.titlesize: 9
+axes.labelsize: 8
+xtick.labelsize: 7
+ytick.labelsize: 7
+legend.fontsize: 7
+legend.frameon: False
+axes.spines.top: False
+axes.spines.right: False
+axes.prop_cycle: cycler('color', ['0072B2', 'D55E00', '009E73', 'CC79A7', 'E69F00', '56B4E9'])
+lines.linewidth: 1.2
+figure.dpi: 150
+savefig.dpi: 300
+savefig.bbox: tight

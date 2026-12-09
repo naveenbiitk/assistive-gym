@@ -18,20 +18,21 @@ setup(name='assistive-gym',
     packages=find_packages(),
     python_requires='>=3.10',
     install_requires=[
-        # ---------- core runtime (needed by assistive_gym at import time) ----------
-        'gym>=0.25,<=0.26.2',       # env API; <=0.25.2 keeps Colab's dopamine-rl happy
-        'pybullet>=3.2.5',          # physics sim
-        'numpy>=1.22,<2.1',         # Colab's numba needs <2.1
+        # Card #30: Gymnasium + Stable-Baselines3 (PyTorch). Ray, TensorFlow and
+        # Keras are no longer needed (the arm-limit model runs in NumPy).
+        'gymnasium>=1.0',
+        'pybullet>=3.2.5',
+        'numpy>=1.22',
         'screeninfo==0.6.1',        # monitor detection (base_env, env)
-        'keras>=3.0',               # loads arm-limits model (human_creation)
-        'ray[rllib]>=2.9',          # all *_envs.py import ray at top level
         'scipy>=1.9',               # human.py spatial transforms
-        'numpngw>=0.1.4',           # learn.py animated-png writer
-        # ---------- indirect / backend for keras ----------
-        # tensorflow is NOT imported directly; keras needs a backend.
-        # On Colab TF 2.19.x is pre-installed — do NOT force 2.20.
-        'tensorflow>=2.16,<2.21',
+        'h5py>=3.0',                # reads realistic_arm_limits_model.h5
+        'numpngw>=0.1.4',           # animated-png writer
     ],
+    extras_require={
+        # torch: on Jetson install NVIDIA's JetPack wheel first (see README / hub machines.md)
+        'train': ['stable-baselines3>=2.3', 'torch', 'pyyaml', 'pandas', 'matplotlib'],
+        'rllib': ['ray[rllib]>=2.9'],  # only for the cooperative *Human envs' MultiAgentEnv registration
+    },
     # description='Physics simulation for assistive robotics and human-robot interaction.',
     # long_description=long_description,
     # mention extra lib installed;

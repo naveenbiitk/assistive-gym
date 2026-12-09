@@ -126,9 +126,9 @@ class Human(Agent):
             forces = [reactive_force * self.strength] * len(self.target_joint_angles)
             self.control(self.controllable_joint_indices, self.target_joint_angles, reactive_gain, forces)
 
-    def get_body_params():
+    def get_body_params(self):
         body_shape = np.zeros(10)
-        joint_ranges = np.zeros(21, 2).flatten()
+        joint_ranges = np.zeros((21, 2)).flatten()
         return np.concatenate([body_shape, joint_ranges])
 
     def enforce_realistic_joint_limits(self):
@@ -143,11 +143,17 @@ class Human(Agent):
         tx2 = (tx + 2*np.pi) % (2*np.pi)
         ty2 = (-1 if right else 1)*ty
         qe2 = (-qe + 2*np.pi) % (2*np.pi)
-        result = self.limits_model.predict_classes(np.array([[tz2, tx2, ty2, qe2]]))
+        # NOTE: model.predict_classes() was removed in modern Keras/TF.
+        # Use model.predict() and threshold/argmax the output instead.
+        prediction = self.limits_model.predict(np.array([[tz2, tx2, ty2, qe2]]), verbose=0)
+        prediction = np.asarray(prediction)
+        if prediction.shape[-1] > 1:
+            result = int(np.argmax(prediction, axis=-1)[0])
+        else:
+            result = int(prediction.flatten()[0] > 0.5)
         if result == 1:
             # This is a valid pose for the person
             self.arm_previous_valid_pose[right] = [tz, tx, ty, qe]
         elif result == 0 and self.arm_previous_valid_pose[right] is not None:
             # The person is in an invalid pose. Move joint angles back to the most recent valid pose.
             self.set_joint_angles(indices, self.arm_previous_valid_pose[right])
-

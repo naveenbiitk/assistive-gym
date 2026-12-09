@@ -318,19 +318,28 @@ class HumanCreation:
                 p.setCollisionFilterPair(human, human, i, j, 1, physicsClientId=self.id)
 
         # Enforce joint limits
-        human_joint_states = p.getJointStates(human, jointIndices=list(range(p.getNumJoints(human, physicsClientId=self.id))), physicsClientId=self.id)
-        human_joint_positions = np.array([x[0] for x in human_joint_states])
-        for j in range(p.getNumJoints(human, physicsClientId=self.id)):
-            joint_info = p.getJointInfo(human, j, physicsClientId=self.id)
-            joint_name = joint_info[1]
-            joint_pos = human_joint_positions[j]
-            lower_limit = joint_info[8]
-            upper_limit = joint_info[9]
-            # print(joint_name, joint_pos, lower_limit, upper_limit)
-            if joint_pos < lower_limit:
-                p.resetJointState(human, jointIndex=j, targetValue=lower_limit, targetVelocity=0, physicsClientId=self.id)
-            elif joint_pos > upper_limit:
-                p.resetJointState(human, jointIndex=j, targetValue=upper_limit, targetVelocity=0, physicsClientId=self.id)
+        # NOTE: Bodies built with p.createMultiBody report (lower=0, upper=-1)
+        # from p.getJointInfo, i.e. "no limit". The original code compared the
+        # current joint position against those bogus limits, which reset every
+        # joint to -1 rad and contorted the human. Instead, we apply the limits
+        # we constructed above (linkLowerLimits/linkUpperLimits) directly to
+        # each joint via p.changeDynamics, then clamp the starting pose using
+        # those same arrays.
+        for j in range(num_joints):
+            lo = float(linkLowerLimits[j])
+            hi = float(linkUpperLimits[j])
+            if hi < lo:
+                # Skip joints without meaningful limits (e.g. fixed joints)
+                continue
+            try:
+                p.changeDynamics(human, j, jointLowerLimit=lo, jointUpperLimit=hi, physicsClientId=self.id)
+            except TypeError:
+                # Older pybullet versions don't support jointLowerLimit/jointUpperLimit
+                pass
+            joint_pos = p.getJointState(human, j, physicsClientId=self.id)[0]
+            if joint_pos < lo:
+                p.resetJointState(human, jointIndex=j, targetValue=lo, targetVelocity=0, physicsClientId=self.id)
+            elif joint_pos > hi:
+                p.resetJointState(human, jointIndex=j, targetValue=hi, targetVelocity=0, physicsClientId=self.id)
 
         return human
-

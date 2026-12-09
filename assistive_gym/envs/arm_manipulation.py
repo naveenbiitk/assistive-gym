@@ -53,10 +53,10 @@ class ArmManipulationEnv(AssistiveEnv):
         done = self.iteration >= 200
 
         if not self.human.controllable:
-            return obs, reward, done, False, info
+            return obs, reward, False, done, info
         else:
             # Co-optimization with both human and robot controllable
-            return obs, {'robot': reward, 'human': reward}, {'robot': done, 'human': done, '__all__': done}, {'robot': False, 'human': False}, {'robot': info, 'human': info}
+            return obs, {'robot': reward, 'human': reward}, {'robot': False, 'human': False, '__all__': False}, {'robot': done, 'human': done, '__all__': done}, {'robot': info, 'human': info}
 
     def get_total_force(self):
         tool_right_force = np.sum(self.tool_right.get_contact_points()[-1])
@@ -88,7 +88,7 @@ class ArmManipulationEnv(AssistiveEnv):
         stomach_pos_real, _ = self.robot.convert_to_realworld(stomach_pos)
         waist_pos_real, _ = self.robot.convert_to_realworld(waist_pos)
         self.tool_right_force, self.tool_left_force, self.tool_right_force_on_human, self.tool_left_force_on_human, self.total_force_on_human = self.get_total_force()
-        robot_obs = np.concatenate([tool_right_pos_real, tool_right_orient_real, tool_left_pos_real, tool_left_orient_real, robot_joint_angles, shoulder_pos_real, elbow_pos_real, wrist_pos_real, stomach_pos_real, waist_pos_real, [self.tool_left_force, self.tool_right_force]]).ravel()
+        robot_obs = np.concatenate([tool_right_pos_real, tool_right_orient_real, tool_left_pos_real, tool_left_orient_real, robot_joint_angles, shoulder_pos_real, elbow_pos_real, wrist_pos_real, stomach_pos_real, waist_pos_real, [self.tool_left_force, self.tool_right_force]]).ravel().astype(np.float32)
         if agent == 'robot':
             return robot_obs
         if self.human.controllable:
@@ -100,15 +100,15 @@ class ArmManipulationEnv(AssistiveEnv):
             wrist_pos_human, _ = self.human.convert_to_realworld(wrist_pos)
             stomach_pos_human, _ = self.human.convert_to_realworld(stomach_pos)
             waist_pos_human, _ = self.human.convert_to_realworld(waist_pos)
-            human_obs = np.concatenate([tool_right_pos_human, tool_right_orient_human, tool_left_pos_human, tool_left_orient_human, human_joint_angles, shoulder_pos_human, elbow_pos_human, wrist_pos_human, stomach_pos_human, waist_pos_human, [self.total_force_on_human, self.tool_left_force_on_human, self.tool_right_force_on_human]]).ravel()
+            human_obs = np.concatenate([tool_right_pos_human, tool_right_orient_human, tool_left_pos_human, tool_left_orient_human, human_joint_angles, shoulder_pos_human, elbow_pos_human, wrist_pos_human, stomach_pos_human, waist_pos_human, [self.total_force_on_human, self.tool_left_force_on_human, self.tool_right_force_on_human]]).ravel().astype(np.float32)
             if agent == 'human':
                 return human_obs
             # Co-optimization with both human and robot controllable
             return {'robot': robot_obs, 'human': human_obs}
         return robot_obs
 
-    def reset(self):
-        super(ArmManipulationEnv, self).reset()
+    def reset(self, *, seed=None, options=None):
+        super(ArmManipulationEnv, self).reset(seed=seed, options=options)
         self.build_assistive_env('bed', fixed_human_base=False, human_impairment='no_tremor')
 
         # Update robot and human motor gains
@@ -188,5 +188,5 @@ class ArmManipulationEnv(AssistiveEnv):
         p.configureDebugVisualizer(p.COV_ENABLE_RENDERING, 1, physicsClientId=self.id)
 
         self.init_env_variables()
-        return self._get_obs()
+        return self._get_obs(), {}
 

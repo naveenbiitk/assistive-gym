@@ -1,11 +1,11 @@
 import os, time, configparser
 import numpy as np
-import gym
-from gym import spaces
-from gym.utils import seeding
+import gymnasium as gym
+from gymnasium import spaces
+from gymnasium.utils import seeding
 from screeninfo import get_monitors
 import pybullet as p
-from keras.models import load_model
+from .arm_limits_model import load_model
 
 from .util import Util
 from .human_creation import HumanCreation
@@ -29,7 +29,8 @@ class AssistiveEnv(gym.Env):
         self.view_matrix = None
         self.human = human
         self.robot = robot
-        self.seed(seed)
+        # Gymnasium seeding: self.np_random is the Env's Generator (gymnasium.Env.np_random)
+        self._np_random, self._np_random_seed = seeding.np_random(seed)
         if render:
             self.render()
         else:
@@ -38,8 +39,9 @@ class AssistiveEnv(gym.Env):
 
         self.directory = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'assets')
         self.human_creation = HumanCreation(self.id, np_random=self.np_random, cloth=('dressing' in task))
-        
-        #self.human_limits_model = load_model(os.path.join(self.directory, 'realistic_arm_limits_model.h5'))
+
+        # compile=False: the model is only used for inference, and compiling a
+        # legacy .h5 model can fail under newer Keras versions
         self.human_limits_model = load_model(os.path.join(self.directory, 'realistic_arm_limits_model.h5'), compile=False)
 
         # ----------------------------
@@ -63,33 +65,6 @@ class AssistiveEnv(gym.Env):
             ),
             dtype=np.float32,
         )
-
-        # Create multiplier based on lengths to guarantee shape matches action_space
-        robot_mult = np.ones(self.action_robot_len, dtype=np.float32)
-        human_mult = np.ones(self.action_human_len, dtype=np.float32)
-        self.action_multiplier = np.concatenate([robot_mult, human_mult], axis=0)
-
-        # --- DEBUGGING START ---
-        print("\n=== DEBUGGING CRASH ===")
-        print(f"1. action_space shape: {self.action_space.shape}")
-        print(f"2. action_multiplier shape: {self.action_multiplier.shape}")
-        print(f"3. Robot Len: {self.action_robot_len}")
-        print(f"4. Human Len: {self.action_human_len}")
-        if robot is not None:
-            print(f"5. robot.controllable_joint_indices: {robot.controllable_joint_indices}")
-            print(f"   robot.controllable_joints param: {robot.controllable_joints}")
-            print(f"   robot.mobile: {robot.mobile}")
-            print(f"   robot.wheel_joint_indices: {robot.wheel_joint_indices}")
-            print(f"   robot.right_arm_joint_indices: {robot.right_arm_joint_indices}")
-            print(f"   robot.left_arm_joint_indices: {robot.left_arm_joint_indices}")
-        else:
-            print("5. robot is None")
-        if human is not None:
-            print(f"6. human.controllable: {getattr(human, 'controllable', None)}")
-            print(f"7. human.controllable_joint_indices: {len(human.controllable_joint_indices)}")
-        else:
-            print("6. human is None")
-        # --- DEBUGGING END ---
 
         self.obs_robot_len = obs_robot_len
         self.obs_human_len = obs_human_len if human is not None and human.controllable else 0
@@ -126,12 +101,17 @@ class AssistiveEnv(gym.Env):
     def config(self, tag, section=None):
         return float(self.configp[self.task if section is None else section][tag])
 
-    def seed(self, seed=None):
-        self.np_random, seed = seeding.np_random(seed)
-        return [seed]
-
     def set_seed(self, seed=1000):
-        self.np_random.seed(seed)
+        # Kept for old callers. Prefer env.reset(seed=seed).
+        self._np_random, self._np_random_seed = seeding.np_random(seed)
+        self._propagate_np_random()
+
+    def _propagate_np_random(self):
+        # Helpers built in __init__ hold a reference to the generator; point them
+        # at the current one after Gymnasium re-seeds in reset(seed=...).
+        self.human_creation.np_random = self.np_random
+        if getattr(self, 'util', None) is not None:
+            self.util.np_random = self.np_random
 
     def enable_gpu_rendering(self):
         self.gpu = True
@@ -139,7 +119,11 @@ class AssistiveEnv(gym.Env):
     def disconnect(self):
         p.disconnect(self.id)
 
-    def reset(self):
+    def reset(self, *, seed=None, options=None):
+        # gymnasium.Env.reset re-creates self.np_random when a seed is given
+        super().reset(seed=seed, options=options)
+        if seed is not None:
+            self._propagate_np_random()
         p.resetSimulation(physicsClientId=self.id)
         p.configureDebugVisualizer(p.COV_ENABLE_MOUSE_PICKING, 0, physicsClientId=self.id)
         p.configureDebugVisualizer(p.COV_ENABLE_GUI, 0, physicsClientId=self.id)
@@ -158,6 +142,8 @@ class AssistiveEnv(gym.Env):
             self.disconnect()
             self.id = p.connect(p.DIRECT)
             self.util = Util(self.id, self.np_random)
+            # Keep helper objects pointed at the new physics client
+            self.human_creation.id = self.id
         if self.gpu:
             self.util.enable_gpu()
         # Configure camera position
@@ -193,7 +179,6 @@ class AssistiveEnv(gym.Env):
             # Define action/obs lengths
             self.action_robot_len = len(self.robot.controllable_joint_indices) if self.robot is not None else 0
             self.action_human_len = len(self.human.controllable_joint_indices) if (self.human is not None and self.human.controllable) else 0
-            print(f"DEBUG init_env_variables: action_robot_len={self.action_robot_len}, action_human_len={self.action_human_len}, action_space.shape={self.action_space.shape}")
             self.obs_robot_len = len(self._get_obs('robot'))
             self.obs_human_len = len(self._get_obs('human'))
             self.action_space_robot = spaces.Box(low=np.array([-1.0]*self.action_robot_len, dtype=np.float32), high=np.array([1.0]*self.action_robot_len, dtype=np.float32), dtype=np.float32)
@@ -202,12 +187,8 @@ class AssistiveEnv(gym.Env):
             self.observation_space_human = spaces.Box(low=np.array([-1000000000.0]*self.obs_human_len, dtype=np.float32), high=np.array([1000000000.0]*self.obs_human_len, dtype=np.float32), dtype=np.float32)
 
     def update_action_space(self):
-        action_len = np.sum([len(a.controllable_joint_indices) for a in self.agents if not isinstance(a, Human) or a.controllable])
-        agent_info = [(type(a).__name__, len(a.controllable_joint_indices)) for a in self.agents]
-        print(f"DEBUG update_action_space: agents={agent_info}, action_len={action_len}")
+        action_len = int(np.sum([len(a.controllable_joint_indices) for a in self.agents if not isinstance(a, Human) or a.controllable]))
         self.action_space.__init__(low=-np.ones(action_len, dtype=np.float32), high=np.ones(action_len, dtype=np.float32), dtype=np.float32)
-        # Also update action_multiplier to match the new action space size
-        self.action_multiplier = np.ones(action_len, dtype=np.float32)
 
     def create_human(self, controllable=False, controllable_joint_indices=[], fixed_base=False, human_impairment='random', gender='random', mass=None, radius_scale=1.0, height_scale=1.0):
         '''
@@ -241,27 +222,23 @@ class AssistiveEnv(gym.Env):
             self.last_sim_time = time.time()
         self.iteration += 1
         self.forces = []
-        actions = np.clip(actions, a_min=self.action_space.low, a_max=self.action_space.high)
 
-        actions = np.asarray(actions, dtype=np.float32)
-
-        if self.action_multiplier.size == 0:
-            # No controllable actions expected in this env config
-            # If something still passes actions, ignore them safely.
+        actions = np.asarray(actions, dtype=np.float64).flatten()
+        expected_len = self.action_space.shape[0]
+        if expected_len == 0:
+            # No controllable joints in this configuration; nothing to do.
             return
-
-        if actions.shape[0] != self.action_multiplier.shape[0]:
+        if actions.shape[0] != expected_len:
             raise ValueError(
-                f"Action length mismatch: got {actions.shape[0]}, expected {self.action_multiplier.shape[0]} "
+                f"Action length mismatch: got {actions.shape[0]}, expected {expected_len} "
                 f"(robot={self.action_robot_len}, human={self.action_human_len})"
             )
+        actions = np.clip(actions, a_min=self.action_space.low, a_max=self.action_space.high)
+        # Scale normalized actions in [-1, 1] down to joint angle deltas applied
+        # each simulation frame. Without this scaling, actions are ~20x too
+        # large and the simulation becomes unstable.
+        actions = actions * action_multiplier
 
-        actions *= self.action_multiplier
-
-
-
-
-        #actions *= self.action_multiplier
         action_index = 0
         for i, agent in enumerate(self.agents):
             needs_action = not isinstance(agent, Human) or agent.controllable
@@ -295,7 +272,7 @@ class AssistiveEnv(gym.Env):
                 else:
                     agent_joint_angles += action
             if isinstance(agent, Robot) and agent.action_duplication is not None:
-                agent_joint_angles = np.concatenate([[a]*d for a, d in zip(agent_joint_angles, self.robot.action_duplication)])
+                agent_joint_angles = np.concatenate([[a]*d for a, d in zip(agent_joint_angles, agent.action_duplication)])
                 agent.control(agent.all_controllable_joints, agent_joint_angles, agent.gains, agent.forces)
             else:
                 agent.control(agent.controllable_joint_indices, agent_joint_angles, gains[i], forces[i])
@@ -411,6 +388,8 @@ class AssistiveEnv(gym.Env):
                 self.height = 1080
             self.id = p.connect(p.GUI, options='--background_color_red=0.8 --background_color_green=0.9 --background_color_blue=1.0 --width=%d --height=%d' % (self.width, self.height))
             self.util = Util(self.id, self.np_random)
+            # Keep helper objects pointed at the new physics client
+            self.human_creation.id = self.id
 
     def get_euler(self, quaternion):
         return np.array(p.getEulerFromQuaternion(np.array(quaternion), physicsClientId=self.id))
@@ -451,13 +430,13 @@ class AssistiveEnv(gym.Env):
         sphere_collision = p.createCollisionShape(shapeType=p.GEOM_SPHERE, radius=radius, physicsClientId=self.id) if collision else -1
         sphere_visual = p.createVisualShape(shapeType=p.GEOM_SPHERE, radius=radius, rgbaColor=rgba, physicsClientId=self.id) if visual else -1
         sphere_ids = p.createMultiBody(baseMass=mass, baseCollisionShapeIndex=sphere_collision, baseVisualShapeIndex=sphere_visual, basePosition=[0, 0, 0], useMaximalCoordinates=False, batchPositions=batch_positions, physicsClientId=self.id)
-        
+
         # Handle both single body (int) and multiple bodies (tuple/list) return from createMultiBody
         if isinstance(sphere_ids, (list, tuple)):
             body_ids = sphere_ids
         else:
             body_ids = [sphere_ids]
-        
+
         spheres = []
         for body in body_ids:
             sphere = Agent()
@@ -472,4 +451,3 @@ class AssistiveEnv(gym.Env):
         agent = Agent()
         agent.init(body, self.id, self.np_random, indices=-1)
         return agent
-

@@ -43,10 +43,10 @@ class ScratchItchEnv(AssistiveEnv):
 
         if not self.human.controllable:
             # Return in Gymnasium format: obs, reward, terminated, truncated, info
-            return obs, reward, done, False, info
+            return obs, reward, False, done, info
         else:
             # Co-optimization with both human and robot controllable
-            return obs, {'robot': reward, 'human': reward}, {'robot': done, 'human': done, '__all__': done}, {'robot': False, 'human': False}, {'robot': info, 'human': info}
+            return obs, {'robot': reward, 'human': reward}, {'robot': False, 'human': False, '__all__': False}, {'robot': done, 'human': done, '__all__': done}, {'robot': info, 'human': info}
 
     def get_total_force(self):
         total_force_on_human = np.sum(self.robot.get_contact_points(self.human)[-1])
@@ -78,7 +78,7 @@ class ScratchItchEnv(AssistiveEnv):
         wrist_pos_real, _ = self.robot.convert_to_realworld(wrist_pos)
         target_pos_real, _ = self.robot.convert_to_realworld(self.target_pos)
         self.total_force_on_human, self.tool_force, self.tool_force_at_target, self.target_contact_pos = self.get_total_force()
-        robot_obs = np.concatenate([tool_pos_real, tool_orient_real, tool_pos_real - target_pos_real, target_pos_real, robot_joint_angles, shoulder_pos_real, elbow_pos_real, wrist_pos_real, [self.tool_force]]).ravel()
+        robot_obs = np.concatenate([tool_pos_real, tool_orient_real, tool_pos_real - target_pos_real, target_pos_real, robot_joint_angles, shoulder_pos_real, elbow_pos_real, wrist_pos_real, [self.tool_force]]).ravel().astype(np.float32)
         if agent == 'robot':
             return robot_obs
         if self.human.controllable:
@@ -88,15 +88,15 @@ class ScratchItchEnv(AssistiveEnv):
             elbow_pos_human, _ = self.human.convert_to_realworld(elbow_pos)
             wrist_pos_human, _ = self.human.convert_to_realworld(wrist_pos)
             target_pos_human, _ = self.human.convert_to_realworld(self.target_pos)
-            human_obs = np.concatenate([tool_pos_human, tool_orient_human, tool_pos_human - target_pos_human, target_pos_human, human_joint_angles, shoulder_pos_human, elbow_pos_human, wrist_pos_human, [self.total_force_on_human, self.tool_force_at_target]]).ravel()
+            human_obs = np.concatenate([tool_pos_human, tool_orient_human, tool_pos_human - target_pos_human, target_pos_human, human_joint_angles, shoulder_pos_human, elbow_pos_human, wrist_pos_human, [self.total_force_on_human, self.tool_force_at_target]]).ravel().astype(np.float32)
             if agent == 'human':
                 return human_obs
             # Co-optimization with both human and robot controllable
             return {'robot': robot_obs, 'human': human_obs}
         return robot_obs
 
-    def reset(self):
-        super(ScratchItchEnv, self).reset()
+    def reset(self, *, seed=None, options=None):
+        super(ScratchItchEnv, self).reset(seed=seed, options=options)
         self.build_assistive_env('wheelchair')
         self.prev_target_contact_pos = np.zeros(3)
         if self.robot.wheelchair_mounted:
@@ -155,7 +155,7 @@ class ScratchItchEnv(AssistiveEnv):
         p.configureDebugVisualizer(p.COV_ENABLE_RENDERING, 1, physicsClientId=self.id)
 
         self.init_env_variables()
-        return self._get_obs()
+        return self._get_obs(), {}
 
     def generate_target(self):
         # Randomly select either upper arm or forearm for the target limb to scratch

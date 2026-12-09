@@ -1,10 +1,10 @@
 import os, time
 import numpy as np
-from gym import spaces
+from gymnasium import spaces
 from screeninfo import get_monitors
 import pybullet as p
-from keras.models import load_model
-from gym.utils import seeding
+from .arm_limits_model import load_model
+from gymnasium.utils import seeding
 from .human_creation import HumanCreation
 from .agents import agent, human
 from .agents.agent import Agent
@@ -31,11 +31,16 @@ class BaseEnv:
         self.np_random, seed = seeding.np_random(seed)
         self.directory = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'assets')
         self.human_creation = HumanCreation(self.id, np_random=self.np_random, cloth=False)
-        self.human_limits_model = load_model(os.path.join(self.directory, 'realistic_arm_limits_model.h5'))
+        # NOTE: compile=False avoids deserializing the legacy training config (optimizer/loss),
+        # which fails under Keras 3. We only need the model for inference.
+        self.human_limits_model = load_model(os.path.join(self.directory, 'realistic_arm_limits_model.h5'), compile=False)
 
         self.agents = []
 
-    def reset(self):
+    def reset(self, *, seed=None, options=None):
+        if seed is not None:
+            self.np_random, _ = seeding.np_random(seed)
+            self.human_creation.np_random = self.np_random
         p.resetSimulation(physicsClientId=self.id)
         p.configureDebugVisualizer(p.COV_ENABLE_MOUSE_PICKING, 0, physicsClientId=self.id)
         p.configureDebugVisualizer(p.COV_ENABLE_GUI, 0, physicsClientId=self.id)
@@ -134,4 +139,3 @@ class BaseEnv:
             sphere.init(body, self.id, self.np_random, indices=-1)
             spheres.append(sphere)
         return spheres
-
