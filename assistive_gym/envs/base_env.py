@@ -31,7 +31,9 @@ class BaseEnv:
         self.np_random, seed = seeding.np_random(seed)
         self.directory = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'assets')
         self.human_creation = HumanCreation(self.id, np_random=self.np_random, cloth=False)
-        self.human_limits_model = load_model(os.path.join(self.directory, 'realistic_arm_limits_model.h5'))
+        # NOTE: compile=False avoids deserializing the legacy training config (optimizer/loss),
+        # which fails under Keras 3. We only need the model for inference.
+        self.human_limits_model = load_model(os.path.join(self.directory, 'realistic_arm_limits_model.h5'), compile=False)
 
         self.agents = []
 
@@ -134,4 +136,3 @@ class BaseEnv:
             sphere.init(body, self.id, self.np_random, indices=-1)
             spheres.append(sphere)
         return spheres
-

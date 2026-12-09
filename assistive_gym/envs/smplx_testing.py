@@ -26,7 +26,8 @@ class SMPLXTestingEnv(AssistiveEnv):
 
         h = self.human_mesh
         body_shape = 'female_1.pkl'
-        body_shape = self.np_random.randn(1, self.human_mesh.num_body_shape)
+        # NOTE: np.random.Generator (gym>=0.26 seeding) has no .randn(); use .normal(size=...)
+        body_shape = self.np_random.normal(size=(1, self.human_mesh.num_body_shape))
         # joint_angles = [(h.j_left_hip_x, -90), (h.j_right_hip_x, -90), (h.j_left_knee_x, 70), (h.j_right_knee_x, 70), (h.j_left_shoulder_z, -45), (h.j_right_shoulder_z, 45), (h.j_left_elbow_y, -90), (h.j_right_elbow_y, 90)]
         # joint_angles = []
         joint_angles = [(self.human_mesh.j_left_hip_x, -90), (self.human_mesh.j_right_hip_x, -90), (self.human_mesh.j_left_knee_x, 70), (self.human_mesh.j_right_knee_x, 70), (self.human_mesh.j_left_shoulder_z, -45), (self.human_mesh.j_left_elbow_y, -90)]
@@ -76,4 +77,3 @@ class SMPLXTestingEnv(AssistiveEnv):
 
         self.init_env_variables()
         return self._get_obs()
-

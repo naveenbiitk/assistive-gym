@@ -1,25 +1,82 @@
 import os, sys, multiprocessing, gym, ray, shutil, argparse, importlib, glob
 import numpy as np
-# from ray.rllib.agents.ppo import PPOTrainer, DEFAULT_CONFIG
-from ray.rllib.agents import ppo, sac
 from ray.tune.logger import pretty_print
 from numpngw import write_apng
+
+# ---------------------------------------------------------------------------
+# Ray/RLlib compatibility layer
+# ray < 2.0 used ray.rllib.agents.{ppo,sac} with PPOTrainer/SACTrainer and
+# DEFAULT_CONFIG dicts. ray >= 2.0 moved these to ray.rllib.algorithms.{ppo,sac}
+# with PPO/SAC classes and PPOConfig/SACConfig objects.
+# ---------------------------------------------------------------------------
+try:
+    from ray.rllib.agents import ppo, sac  # ray < 2.0
+    _RLLIB_LEGACY = True
+except ImportError:
+    from ray.rllib.algorithms import ppo, sac  # ray >= 2.0
+    _RLLIB_LEGACY = False
+
+def _default_config(algo):
+    """Return a mutable default config dict for the given algorithm."""
+    module = ppo if algo == 'ppo' else sac
+    if hasattr(module, 'DEFAULT_CONFIG'):
+        return module.DEFAULT_CONFIG.copy()
+    # ray >= 2.x: build a dict from the AlgorithmConfig object
+    config_class = getattr(module, 'PPOConfig' if algo == 'ppo' else 'SACConfig')
+    return config_class().to_dict()
+
+def _trainer_class(algo):
+    """Return the trainer/algorithm class for the given algorithm."""
+    module = ppo if algo == 'ppo' else sac
+    for name in (('PPOTrainer', 'PPO') if algo == 'ppo' else ('SACTrainer', 'SAC')):
+        if hasattr(module, name):
+            return getattr(module, name)
+    raise ImportError('Could not locate %s trainer class in RLlib' % algo)
+
+def _compute_action(agent, obs, policy_id=None):
+    """compute_action was renamed to compute_single_action in newer RLlib."""
+    fn = getattr(agent, 'compute_single_action', None) or agent.compute_action
+    if policy_id is not None:
+        return fn(obs, policy_id=policy_id)
+    return fn(obs)
+
+def _unpack_reset(result):
+    """Handle gym <0.26 (obs) and gym >=0.26 ((obs, info)) reset returns."""
+    if isinstance(result, tuple) and len(result) == 2 and isinstance(result[1], dict):
+        return result[0]
+    return result
+
+def _env_step(env, action):
+    """Handle 4-tuple and 5-tuple step returns. Returns (obs, reward, done, info)."""
+    result = env.step(action)
+    if len(result) == 5:
+        obs, reward, terminated, truncated, info = result
+        if isinstance(terminated, dict):
+            # Multi-agent: merge terminated/truncated dicts
+            done = {k: bool(terminated.get(k, False)) or bool(truncated.get(k, False)) for k in set(terminated) | set(truncated)}
+        else:
+            done = bool(terminated) or bool(truncated)
+        return obs, reward, done, info
+    obs, reward, done, info = result
+    return obs, reward, done, info
 
 
 def setup_config(env, algo, coop=False, seed=0, extra_configs={}):
     num_processes = multiprocessing.cpu_count()
+    config = _default_config(algo)
     if algo == 'ppo':
-        config = ppo.DEFAULT_CONFIG.copy()
         config['train_batch_size'] = 19200
         config['num_sgd_iter'] = 50
         config['sgd_minibatch_size'] = 128
         config['lambda'] = 0.95
+        config.setdefault('model', {})
         config['model']['fcnet_hiddens'] = [100, 100]
     elif algo == 'sac':
         # NOTE: pip3 install tensorflow_probability
-        config = sac.DEFAULT_CONFIG.copy()
         config['timesteps_per_iteration'] = 400
         config['learning_starts'] = 1000
+        config.setdefault('Q_model', {})
+        config.setdefault('policy_model', {})
         config['Q_model']['fcnet_hiddens'] = [100, 100]
         config['policy_model']['fcnet_hiddens'] = [100, 100]
         # config['normalize_actions'] = False
@@ -30,18 +87,16 @@ def setup_config(env, algo, coop=False, seed=0, extra_configs={}):
     # if algo == 'sac':
     #     config['num_workers'] = 1
     if coop:
-        obs = env.reset()
+        obs = _unpack_reset(env.reset())
         policies = {'robot': (None, env.observation_space_robot, env.action_space_robot, {}), 'human': (None, env.observation_space_human, env.action_space_human, {})}
-        config['multiagent'] = {'policies': policies, 'policy_mapping_fn': lambda a: a}
+        config['multiagent'] = {'policies': policies, 'policy_mapping_fn': lambda a, *args, **kwargs: a}
         config['env_config'] = {'num_agents': 2}
     return {**config, **extra_configs}
 
 def load_policy(env, algo, env_name, policy_path=None, coop=False, seed=0, extra_configs={}):
-    if algo == 'ppo':
-        agent = ppo.PPOTrainer(setup_config(env, algo, coop, seed, extra_configs), 'assistive_gym:'+env_name)
-    elif algo == 'sac':
-        agent = sac.SACTrainer(setup_config(env, algo, coop, seed, extra_configs), 'assistive_gym:'+env_name)
-    if policy_path != '':
+    trainer_cls = _trainer_class(algo)
+    agent = trainer_cls(setup_config(env, algo, coop, seed, extra_configs), 'assistive_gym:'+env_name)
+    if policy_path != '' and policy_path is not None:
         if 'checkpoint' in policy_path:
             agent.restore(policy_path)
         else:
@@ -60,12 +115,19 @@ def load_policy(env, algo, env_name, policy_path=None, coop=False, seed=0, extra
 
 def make_env(env_name, coop=False, seed=1001):
     if not coop:
-        env = gym.make('assistive_gym:'+env_name)
+        env = gym.make('assistive_gym:'+env_name, disable_env_checker=True)
+        # Unwrap OrderEnforcing/PassiveEnvChecker wrappers so attributes like
+        # env.robot and env.setup_camera are reachable; keep TimeLimit behavior
+        # by leaving the wrapper chain intact for stepping.
     else:
         module = importlib.import_module('assistive_gym.envs')
         env_class = getattr(module, env_name.split('-')[0] + 'Env')
         env = env_class()
-    env.seed(seed)
+    if hasattr(env, 'seed'):
+        try:
+            env.seed(seed)
+        except Exception:
+            pass
     return env
 
 def train(env_name, algo, timesteps_total=1000000, save_dir='./trained_models/', load_policy_path='', coop=False, seed=0, extra_configs={}):
@@ -98,31 +160,33 @@ def render_policy(env, env_name, algo, policy_path, coop=False, colab=False, see
     if env is None:
         env = make_env(env_name, coop, seed=seed)
         if colab:
-            env.setup_camera(camera_eye=[0.5, -0.75, 1.5], camera_target=[-0.2, 0, 0.75], fov=60, camera_width=1920//4, camera_height=1080//4)
+            base_env = env.unwrapped if hasattr(env, 'unwrapped') else env
+            base_env.setup_camera(camera_eye=[0.5, -0.75, 1.5], camera_target=[-0.2, 0, 0.75], fov=60, camera_width=1920//4, camera_height=1080//4)
     test_agent, _ = load_policy(env, algo, env_name, policy_path, coop, seed, extra_configs)
 
     if not colab:
         env.render()
     frames = []
     for episode in range(n_episodes):
-        obs = env.reset()
+        obs = _unpack_reset(env.reset())
         done = False
         while not done:
             if coop:
                 # Compute the next action for the robot/human using the trained policies
-                action_robot = test_agent.compute_action(obs['robot'], policy_id='robot')
-                action_human = test_agent.compute_action(obs['human'], policy_id='human')
+                action_robot = _compute_action(test_agent, obs['robot'], policy_id='robot')
+                action_human = _compute_action(test_agent, obs['human'], policy_id='human')
                 # Step the simulation forward using the actions from our trained policies
-                obs, reward, done, info = env.step({'robot': action_robot, 'human': action_human})
+                obs, reward, done, info = _env_step(env, {'robot': action_robot, 'human': action_human})
                 done = done['__all__']
             else:
                 # Compute the next action using the trained policy
-                action = test_agent.compute_action(obs)
+                action = _compute_action(test_agent, obs)
                 # Step the simulation forward using the action from our trained policy
-                obs, reward, done, info = env.step(action)
+                obs, reward, done, info = _env_step(env, action)
             if colab:
                 # Capture (render) an image from the camera
-                img, depth = env.get_camera_image_depth()
+                base_env = env.unwrapped if hasattr(env, 'unwrapped') else env
+                img, depth = base_env.get_camera_image_depth()
                 frames.append(img)
     env.disconnect()
     if colab:
@@ -139,7 +203,7 @@ def evaluate_policy(env_name, algo, policy_path, n_episodes=100, coop=False, see
     forces = []
     task_successes = []
     for episode in range(n_episodes):
-        obs = env.reset()
+        obs = _unpack_reset(env.reset())
         done = False
         reward_total = 0.0
         force_list = []
@@ -147,16 +211,16 @@ def evaluate_policy(env_name, algo, policy_path, n_episodes=100, coop=False, see
         while not done:
             if coop:
                 # Compute the next action for the robot/human using the trained policies
-                action_robot = test_agent.compute_action(obs['robot'], policy_id='robot')
-                action_human = test_agent.compute_action(obs['human'], policy_id='human')
+                action_robot = _compute_action(test_agent, obs['robot'], policy_id='robot')
+                action_human = _compute_action(test_agent, obs['human'], policy_id='human')
                 # Step the simulation forward using the actions from our trained policies
-                obs, reward, done, info = env.step({'robot': action_robot, 'human': action_human})
+                obs, reward, done, info = _env_step(env, {'robot': action_robot, 'human': action_human})
                 reward = reward['robot']
                 done = done['__all__']
                 info = info['robot']
             else:
-                action = test_agent.compute_action(obs)
-                obs, reward, done, info = env.step(action)
+                action = _compute_action(test_agent, obs)
+                obs, reward, done, info = _env_step(env, action)
             reward_total += reward
             force_list.append(info['total_force_on_human'])
             task_success = info['task_success']
@@ -186,8 +250,8 @@ def evaluate_policy(env_name, algo, policy_path, n_episodes=100, coop=False, see
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description='RL for Assistive Gym')
-    parser.add_argument('--env', default='ScratchItchJaco-v0',
-                        help='Environment to train on (default: ScratchItchJaco-v0)')
+    parser.add_argument('--env', default='ScratchItchJaco-v1',
+                        help='Environment to train on (default: ScratchItchJaco-v1)')
     parser.add_argument('--algo', default='ppo',
                         help='Reinforcement learning algorithm')
     parser.add_argument('--seed', type=int, default=1,
@@ -223,4 +287,3 @@ if __name__ == '__main__':
         render_policy(None, args.env, args.algo, checkpoint_path if checkpoint_path is not None else args.load_policy_path, coop=coop, colab=args.colab, seed=args.seed, n_episodes=args.render_episodes)
     if args.evaluate:
         evaluate_policy(args.env, args.algo, checkpoint_path if checkpoint_path is not None else args.load_policy_path, n_episodes=args.eval_episodes, coop=coop, seed=args.seed, verbose=args.verbose)
-

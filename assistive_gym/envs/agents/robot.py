@@ -4,7 +4,6 @@ from .agent import Agent
 
 class Robot(Agent):
     def __init__(self, controllable_joints, right_arm_joint_indices, left_arm_joint_indices, wheel_joint_indices, right_end_effector, left_end_effector, right_gripper_indices, left_gripper_indices, gripper_pos, right_tool_joint, left_tool_joint, tool_pos_offset, tool_orient_offset, right_gripper_collision_indices, left_gripper_collision_indices, toc_base_pos_offset, toc_ee_orient_rpy, wheelchair_mounted, half_range=False, controllable_joint_indices=None, action_duplication=None, action_multiplier=1, flags=None):
-        print(f"DEBUG: Robot.__init__ - controllable_joints='{controllable_joints}', mobile will be: {'wheel' in controllable_joints}, controllable_joint_indices param: {controllable_joint_indices}")
         self.controllable_joints = controllable_joints if controllable_joint_indices is None else ''
         self.right_arm_joint_indices = right_arm_joint_indices # Controllable arm joints
         self.left_arm_joint_indices = left_arm_joint_indices # Controllable arm joints
@@ -12,11 +11,9 @@ class Robot(Agent):
         self.mobile = 'wheel' in controllable_joints
         if controllable_joint_indices is not None:
             self.controllable_joint_indices = controllable_joint_indices
-            print(f"DEBUG: Using provided controllable_joint_indices: {controllable_joint_indices}")
         else:
             self.controllable_joint_indices = self.wheel_joint_indices if self.mobile else []
             self.controllable_joint_indices = self.controllable_joint_indices + (self.right_arm_joint_indices if 'right' in controllable_joints else self.left_arm_joint_indices if 'left' in controllable_joints else self.right_arm_joint_indices + self.left_arm_joint_indices)
-            print(f"DEBUG: Computed controllable_joint_indices: {self.controllable_joint_indices}")
         self.right_end_effector = right_end_effector # Used to get the pose of the end effector
         self.left_end_effector = left_end_effector # Used to get the pose of the end effector
         self.right_gripper_indices = right_gripper_indices # Gripper actuated joints
@@ -41,14 +38,13 @@ class Robot(Agent):
         self.motor_forces = 200.0
         self.motor_gains = 0.1
         self.skip_pose_optimization = False
-        
+
         # Store computed controllable_joint_indices before calling super().__init__()
         # because Agent.__init__() will reset it
         computed_controllable = self.controllable_joint_indices
         super(Robot, self).__init__()
         # Restore the computed controllable_joint_indices
         self.controllable_joint_indices = computed_controllable
-        print(f"DEBUG: After super().__init__(), restored controllable_joint_indices: {self.controllable_joint_indices}")
 
     def enable_wheels(self):
         self.mobile = True
@@ -105,17 +101,6 @@ class Robot(Agent):
             self.set_joint_angles(self.right_arm_joint_indices if right else self.left_arm_joint_indices, target_joint_angles)
             gripper_pos, gripper_orient = self.get_pos_orient(self.right_end_effector if right else self.left_end_effector)
             if np.linalg.norm(target_pos - np.array(gripper_pos)) < success_threshold and (target_orient is None or np.linalg.norm(target_orient - np.array(gripper_orient)) < success_threshold or np.isclose(np.linalg.norm(target_orient - np.array(gripper_orient)), 2, atol=success_threshold)):
-                # if step_sim:
-                #     # TODO: Replace this with getClosestPoints, see: https://github.gatech.edu/zerickson3/assistive-gym/blob/vr3/assistive_gym/envs/feeding.py#L156
-                #     for _ in range(5):
-                #         p.stepSimulation(physicsClientId=self.id)
-                #     # if len(p.getContactPoints(bodyA=self.body, bodyB=self.body, physicsClientId=self.id)) > 0 and orient_orig is not None:
-                #     #     # The robot's arm is in contact with itself. Continually randomize end effector orientation until a solution is found
-                #     #     target_orient = self.get_quaternion(self.get_euler(orient_orig) + np.deg2rad(self.np_random.uniform(-45, 45, size=3)))
-                # if check_env_collisions:
-                #     for _ in range(25):
-                #         p.stepSimulation(physicsClientId=self.id)
-
                 # Check if the robot is colliding with objects in the environment. If so, then continue sampling.
                 if len(collision_objects) > 0:
                     dists_list = []
@@ -239,4 +224,3 @@ class Robot(Agent):
         # Joint-limited-weighting
         joint_limit_weight = np.diag(weights)
         return joint_limit_weight
-
