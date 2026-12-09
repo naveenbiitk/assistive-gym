@@ -9,7 +9,7 @@ class DrinkingEnv(AssistiveEnv):
     # init_robot_pose_clear, with a warning) instead of raising. Its reset never
     # seats the human's legs (every leg joint ends at 1.0 rad, inside Jaco links
     # 1-4), so no sample can pass and a strict rule would make every reset raise.
-    # See AssistiveEnv.init_robot_pose.
+    # Seating the legs is research-hub card #88. See AssistiveEnv.init_robot_pose.
     human_init_clearance = 0.05
     init_pose_max_samples = None
 
