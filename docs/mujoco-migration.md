@@ -1,0 +1,221 @@
+# Moving Assistive Gym from PyBullet to MuJoCo
+
+Card #67 (research hub `naveenbiitk/research-hub`), first migration step. Owner decision of
+2026-12-09: the project moves to MuJoCo. The PyBullet package `assistive_gym/` stays
+untouched as the reference until parity is shown; the port lives beside it in
+`assistive_mujoco/`. Task definitions stay Assistive Gym's, so results stay comparable.
+
+Fixed choices: the official `mujoco` Python bindings on CPU (3.17.0 on the jetson,
+cp310 aarch64 wheel), Gymnasium 1.x, Stable-Baselines3. No JAX, MJX or Warp yet; the
+simulator sits behind one small wrapper (`core/sim.py`) so a GPU backend can be added.
+
+## 1. Package layout and module map
+
+```
+assistive_mujoco/
+  __init__.py          registers assistive_mujoco/ScratchItchJaco-v0
+  config.ini           task weights (copied; a test fails if they drift from assistive_gym/config.ini)
+  core/sim.py          Simulator: the only code that steps MuJoCo; owns timestep, gravity, substeps
+  core/scene.py        MjSpec scene building: load generated assets, attach, freeze poses, excludes
+  core/ik.py           damped-least-squares IK for a site, random restarts
+  core/transforms.py   quaternion and Euler helpers (PyBullet conventions where the reference uses them)
+  robots/jaco.py       Jaco constants (copied), servo settings, add_to_scene
+  human/params.py      body dimensions and joint table of the capsule human (copied numbers)
+  human/builder.py     capsule human as an MjSpec (with joints)
+  human/human.py       attach the human and freeze a pose
+  tools/scratcher.py   the scratch tool, welded to the end effector
+  tasks/base.py        AssistiveMujocoEnv: seeding, take_step, human_preferences, close
+  tasks/scratch_itch.py ScratchItchEnv, ScratchItchJacoEnv
+  assets/build.py      generates every MJCF and mesh under assets/ from the PyBullet assets
+  assets/<jaco|wheelchair|scratcher|human>/  generated, committed, never edited by hand
+  training/            notes and config lookup; training itself runs through assistive_gym/train_sb3.py
+tests/mujoco/          pytest suite (parity tests marked `parity`, skipped without pybullet)
+tools/card67_mujoco_checks.py  numbers for the card #67 experiment note
+```
+
+| PyBullet reference (`assistive_gym/envs/`) | MuJoCo port (`assistive_mujoco/`) |
+| --- | --- |
+| `env.py` `AssistiveEnv` (connect, reset, `take_step`, `human_preferences`, `init_robot_pose`) | `tasks/base.py` `AssistiveMujocoEnv`; physics in `core/sim.py`; pose search in `tasks/<task>.py` with `core/ik.py` |
+| `agents/agent.py` `Agent` (per-body wrapper around a PyBullet body id) | no per-body wrapper: ids resolved once per model (`ScratchItchEnv._resolve_ids`), queries on `Simulator` |
+| `agents/robot.py` `Robot` (IK, TOC base placement) | `core/ik.py` `SiteIK` (`ik_random_restarts`); TOC base placement not ported yet (mobile robots, card #68) |
+| `agents/jaco.py` and the other robots | `robots/jaco.py`; others in card #68 |
+| `agents/human.py`, `human_creation.py` | `human/params.py`, `human/builder.py`, `human/human.py` |
+| `agents/tool.py` | `tools/<tool>.py` (`tools/scratcher.py` now) |
+| `agents/furniture.py` | `assets/build.py` (`build_wheelchair`) + `scene.attach_asset` |
+| `scratch_itch.py`, `scratch_itch_envs.py` | `tasks/scratch_itch.py` |
+| `util.py` (`point_on_capsule` and others) | inlined where used (`_point_on_capsule`); the rest when a task needs it |
+| `assistive_gym/__init__.py` (registration) | `assistive_mujoco/__init__.py` (namespace `assistive_mujoco/`, version `-v0`) |
+| `assistive_gym/train_sb3.py` | same file, extended: config key `env_module` imports the registering package in the trainer and every worker |
+| `assistive_gym/config.ini` | `assistive_mujoco/config.ini` (copy, checked by a test) |
+
+## 2. PyBullet calls and their MuJoCo equivalents
+
+| Purpose | PyBullet (reference) | MuJoCo (port) |
+| --- | --- | --- |
+| World and settings | `p.connect(DIRECT)`, `resetSimulation`, `setTimeStep(0.02)`, `setGravity` on every reset | one compiled `MjModel` per (task, gender), deep-copied per env; `Simulator.reset` = `mj_resetData` + `apply_settings` (timestep, gravity) + `mj_forward`; `Simulator.step` checks the settings every step and raises if they changed |
+| Loading bodies | `loadURDF`, `createMultiBody` at reset | `MjSpec` composition once per model (`core/scene.py`), generated MJCF only |
+| Stepping | `stepSimulation` × `frame_skip` (5 × 0.02 s) | `mj_step` × 20 (0.005 s), then `mj_forward` so poses, velocities, contacts and contact forces belong to the new state |
+| Joint control | `setJointMotorControlArray(POSITION_CONTROL, positionGains=0.1, forces=200)` | position actuator per arm joint: `kp = 5 kv`, `kv = 200`, force limit ±200 N m, gravity compensation on arm bodies, 0.1 kg m² armature (section 4) |
+| Reading joints | `getJointStates` | `data.qpos[qposadr]` |
+| Setting joints | `resetJointState` | write `data.qpos`, then `mj_kinematics`/`mj_forward` |
+| Link pose | `getLinkState(...)[4:6]` (link frame), `[0:2]` (COM frame) | `data.xpos`, `data.xquat` (body frame = URDF link frame); `data.xipos` for the COM; sites for named points |
+| Base pose | `getBasePositionAndOrientation` | fixed bodies are placed at build time; `data.xpos[root]` |
+| Velocity of a link | `getLinkState(computeLinkVelocity=True)[6]` | `mj_objectVelocity(mjOBJ_SITE, ...)` on the end-effector site |
+| Contacts and forces | `getContactPoints(bodyA, bodyB)`: normal force `[9]`, position on B `[6]` | `data.contact[i]` with `geom1/geom2`, `contact.pos` (midpoint between the surfaces), normal force = first component of `mj_contactForce` (`Simulator.contacts`) |
+| Distance queries | `getClosestPoints(distance=d)` | `mj_geomDistance(..., distmax=d)` over geom sets (`Simulator.min_distance`) |
+| Collision filtering | `setCollisionFilterPair` | `<exclude>` body pairs (`scene.exclude_contacts`); bodies welded together never collide in MuJoCo |
+| Static bodies | mass 0 | bodies without joints (welded to the world); a frozen human is static geometry |
+| Making a pose static | set joint angles, mass 0 on every link | `scene.freeze_joints`: compile, set the angles, take MuJoCo's own forward kinematics, write the parent-relative poses, delete the joints |
+| Fixed attachment (tool in gripper) | `createConstraint(JOINT_FIXED)`, `maxForce=500` | child body of the end effector (exactly rigid) |
+| IK | `calculateInverseKinematics` (null space towards a random rest pose), random restarts | `SiteIK`: damped least squares on position and orientation (rotation weighted ½ to match the success test), active-set joint limits, random starts over the joint ranges |
+| Quaternions / Euler | `(x, y, z, w)`; `getQuaternionFromEuler` = fixed-axis X, Y, Z | `(w, x, y, z)` inside the port; `transforms.quat_from_euler` reproduces PyBullet's convention (tested); observations convert back to `(x, y, z, w)` |
+| Seeding | `self.np_random` (Gymnasium) | the same; every random draw comes from `self.np_random` |
+| Closing | `p.disconnect` | `Simulator.close` drops `MjModel`/`MjData`; `env.close()` is idempotent, later `reset` raises |
+
+## 3. Assets: URDF and OBJ to MJCF by script
+
+`python -m assistive_mujoco.assets.build` writes everything under `assistive_mujoco/assets/`;
+`--check` rebuilds into a temporary folder and diffs (a unit test runs it). No file under
+`assets/` is edited by hand.
+
+* **Jaco** (`jaco/jaco.xml`): the reference URDF `jaco/j2s7s300_gym.urdf` read with MuJoCo's
+  URDF importer, `fusestatic=false` so the end-effector (PyBullet link 8) and finger-tip
+  frames stay bodies. MuJoCo cannot read COLLADA; each `.dae` is replaced by its `.STL`
+  twin from the same folder. Loading the URDF in PyBullet with DAE and with STL meshes
+  gives link bounding boxes that agree to 0.015 mm at 5 random poses (card #67 log), so the
+  collision geometry is the same. Zero-size boxes of the end-effector link are dropped.
+  Geoms are named `<link>_collision<k>` / `<link>_visual<k>`; a site `end_effector`
+  marks link 8. Actuators, armature, gravity compensation and the finger pose are task
+  settings added by `robots/jaco.py`, not part of the asset.
+* **Wheelchair** (`wheelchair/wheelchair.xml`): `wheelchair_jaco.urdf`. Bullet builds one
+  convex hull per object of a VHACD OBJ; MuJoCo builds one hull per mesh, so the build
+  splits the VHACD file into one OBJ per convex part (29 parts). Visual OBJ copied without
+  material lines; scale 0.15; the arm-mount post and bar are visual-only cylinders, as
+  in the URDF.
+* **Scratcher** (`scratcher/scratcher.xml`): `tool_scratch.urdf` as one body: handle box
+  (PyBullet base), shaft cylinder and tip sphere (links 0 and 1), site `tool_tip`
+  (link 1's frame).
+* **Capsule human** (`human/human_{male,female}.xml`): built from `human/params.py`,
+  which holds the numbers of `human_creation.py` (50th-percentile male 78.4 kg and female
+  62.5 kg, `radius_scale = height_scale = 1`). PyBullet needs one link per joint (42
+  links, 23 of them massless helpers); MuJoCo bodies carry several joints, so the model has
+  the 19 links with a shape and all 40 hinge joints, with joint anchors placed so every
+  body frame equals the matching reference link frame (`params.LINK_ALIASES` maps the
+  reference names, e.g. `right_shoulder` → `right_upperarm`). Head: the VHACD mesh split
+  into convex parts (8 male, 9 female), scale 0.89.
+
+Provenance: all source assets come from the fork's `assistive_gym/envs/assets/`
+(Assistive Gym, MIT). The Jaco description was generated from Kinova's
+`j2s7s300_standalone.xacro` (named in the URDF header; its licence was not checked on
+this card). Assistax's MJCF assets and MuJoCo Menagerie were not used.
+
+## 4. ScratchItchJaco: what is the same and what differs
+
+Same as the reference (`assistive_gym/envs/scratch_itch.py`, `env.py`, `agents/jaco.py`):
+
+* Observation, 30 float32 values in the robot base frame: tool (handle) position, tool
+  orientation `(x, y, z, w)`, tool minus target, target, 7 joint angles wrapped to
+  [−π, π], right shoulder, elbow and wrist positions, total contact force on the tool.
+* Action, 7 values in [−1, 1]: clipped, × 0.05, added 5 times to the measured joint
+  angles (a joint whose next increment would cross a limit stops at the limit), sent as
+  joint targets. Up to 0.25 rad per step.
+* Reward: `−|target − tool tip|` (× 1.0) `− |action|` (× 0.01, unclipped action as in the
+  reference) `+ 5` for a scratch (contact of shaft or tip within 2.5 cm of the target,
+  moved more than 1 cm since the last scratch, under 10 N) `+` human preferences
+  (`−0.25 |v_ee| − 0.01 (F_human − F_target) − 0.05 F_target if F_target ≥ 10 N`). Weights
+  from `config.ini`. `info` keeps the reference's keys (`total_force_on_human`,
+  `task_success` against the threshold 25, lengths) and adds `reward_terms`.
+* Episode: 200 steps, ended by `truncated`; never `terminated`. Registered with
+  `max_episode_steps=200` like the reference.
+* Reset: the random draws before the IK are the reference's, in its order (floor friction,
+  gender, impairment, impairment parameters, skin tone), so a seed gives the same gender
+  and the same end-effector target `(-0.6, 0, 0.8) ± 5 cm` in both simulators. Seated
+  pose `SITTING_POSE` (hips −1.57, knees 1.4, right shoulder 0.5, elbows −1.57 rad, all
+  else 0), human at `(0, 0.03, 0.89 | 0.86)`, wheelchair at `(0, 0, 0.06)`, robot base at
+  `(−0.35, −0.3, 0.36)` with yaw −π/2, tool offset `(0, 0, 0.02)` and rpy `(0, −π/2, 0)` on
+  link 8, gripper at 1 rad, target on the right upper arm or forearm with the
+  reference's `point_on_capsule`.
+
+Differences, each a deliberate choice:
+
+1. **Time step.** Same 0.1 s control period, as 20 × 0.005 s instead of 5 × 0.02 s;
+   integrator `implicitfast`. 0.02 s is too coarse for MuJoCo's soft contacts and the
+   arm servo.
+2. **Arm servo.** Bullet's position motor is a velocity constraint, `q̇ = 0.1 (q* − q)/0.02
+   = 5 (q* − q)`, force limit 200, no steady-state error. MuJoCo: position actuator with
+   `kp/kv = 5 s⁻¹` (same rate), `kv = 200`, force limit ±200 N m, gravity compensation
+   on the arm bodies (no sag), 0.1 kg m² armature on each arm joint. The armature is not
+   in the URDF; without it the wrist roll (8 × 10⁻⁴ kg m²) and the force-limited servo
+   oscillated and MuJoCo diverged after 0.23 s of random actions. The step response
+   against PyBullet is in the experiment note (`servo.csv`).
+3. **Gripper.** Fingers frozen at the task's opening (1 rad) as static geometry; the
+   reference holds them with 500 N motors. The tool never touches them (excluded pairs,
+   as in the reference).
+4. **Tool.** A child body of the end effector: exactly rigid. The reference uses a
+   fixed constraint limited to 500 N, and the URDF's handle inertia of 1 kg m² (not
+   physical for a 0.1 kg, 5 cm box); the port uses the box's own inertia.
+5. **Human.** Static geometry (joints frozen and removed). The reference makes the
+   human static with mass-0 links and, since card #44, sends it no motor commands; the
+   sampled impairment has no effect in either. Masses and inertias are defined (COM at
+   the link frame, as in the reference) but unused while frozen.
+6. **Contacts.** MuJoCo soft contacts with default `solref`/`solimp`; one contact per
+   convex pair (Bullet keeps up to 4 manifold points). The contact position is the
+   midpoint between the surfaces, not the point on the human. Forces are read after the
+   control step at the final state (`mj_forward`), Bullet reports the last substep's.
+   Per-contact numbers therefore differ; the totals are compared in the experiment note.
+7. **IK.** Damped least squares with active-set joint limits, rotation error weighted ½
+   (the success test compares quaternions, about half the angle), starts drawn over each
+   joint's range, at most 100 restarts (reference: PyBullet's IK, 1000 restarts × 3
+   attempts, plus a quirk that narrows the limits towards 0 after 10 restarts, not
+   ported). Same success test (1 cm and `|q* − q| < 0.01`) and same clearance (robot and
+   tool ≥ 5 cm from the human, not touching the wheelchair). When no start succeeds the
+   port keeps the closest pose that respects the clearance; the reference keeps the
+   closest pose even if it touches the person. Some targets are out of reach in both
+   simulators (seeds 11, 28, 34 of 0–39 fail in both).
+8. **Random draws after the IK** differ (the IK consumes different numbers), so for the
+   same seed the target point on the arm differs between the simulators.
+9. **Observation quaternion sign.** `q` and `−q` are the same rotation; the port's sign
+   can differ from PyBullet's for the same pose.
+10. **Floor.** A plane at z = 0 instead of a 30 m box; its friction is randomised as in
+    the reference (it touches nothing in this task).
+11. **Reset info** carries `gender`, `impairment`, `ik_success`, `ik_restarts` (the
+    reference returns `{}`).
+12. **No rendering yet.** `render_mode` is `None` only; no GUI path (follow-up below).
+
+## 5. Human model plan
+
+* Now (card #67): capsule human from the reference's numbers, 40 joints in the asset,
+  frozen in the task's pose at build time. Two compiled models per task (male, female),
+  cached per process and deep-copied per env, so a reset only switches models.
+* Card #69, full human model: keep the joints for tasks with a moving human (cooperative
+  `*Human` envs, tremor, dressing); joint limits with `limit_scale` (the builder already
+  takes it); realistic arm-limit model (`arm_limits_model.py`, NumPy) as a check on the
+  arm pose; masses and inertia checked against the reference's (Bullet computes inertia
+  from the shapes; the builder approximates it from bounding boxes); per-body gravity is
+  available in MuJoCo (`gravcomp`), so a controllable human need not be massless.
+* SMPL-X mesh humans (`*Mesh` envs) stay out of scope until the SMPL registration
+  question is answered by the owner.
+
+## 6. Not ported, and why
+
+* Other robots (PR2, Baxter, Sawyer, Stretch, Panda), mobile-base TOC placement: card #68.
+* Other tasks (Feeding, Drinking: #70; BedBathing, ArmManipulation: #71; Dressing on
+  MuJoCo flex: #72); food particles and cloth with them.
+* Cooperative `*Human` envs and the controllable human: #69 (SB3 is single-agent anyway).
+* Rendering (`render_mode='rgb_array'` through `mujoco.Renderer`, GUI viewer): not needed
+  for training; new card.
+* GPU backends (MJX, Warp): later, behind `core/sim.py`.
+* `arm_manipulation` pressure terms of `human_preferences`: with #71.
+
+## 7. Follow-up cards this implies
+
+Existing: #68 robots, #69 human, #70 Feeding/Drinking, #71 BedBathing/ArmManipulation,
+#72 Dressing, #73 PPO 3 × 1M MuJoCo vs PyBullet, #74 packaging/CI/legacy.
+New, filed from card #67 into the inbox:
+
+* Contact-force calibration MuJoCo vs PyBullet: compare force distributions under the
+  same random-action protocol over full episodes, choose `solref`/`solimp` (and decide
+  whether the 1000 N limit is the right test when contact happens).
+* Rendering and a viewer for the MuJoCo envs (`rgb_array`, `env_viewer` equivalent).
+* Servo parity: fit `kv`/armature so the step response matches PyBullet's motor more
+  closely (see `servo.csv`).
