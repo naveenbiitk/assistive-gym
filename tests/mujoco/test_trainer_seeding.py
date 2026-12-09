@@ -86,7 +86,7 @@ def _train_recording_seeds(monkeypatch, tmp_path, seed, n_envs=2):
 
 def test_train_first_reset_uses_disjoint_worker_seeds(monkeypatch, tmp_path):
     """Run seeds 1 and 2 (Codex's case): learn()'s first reset gets seed * 1000 + rank, so the
-    two runs share no scene; before the fix it got [1, 2] and [2, 3]."""
+    two runs share no scene. On the trainer before the fix (dd1316a) run seed 1 got [1, 2]."""
     first = {s: _train_recording_seeds(monkeypatch, tmp_path, s) for s in (1, 2)}
     assert first[1] == [1000, 1001]
     assert first[2] == [2000, 2001]

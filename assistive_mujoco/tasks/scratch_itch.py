@@ -45,7 +45,8 @@ MAX_TARGET_FORCE = 10.0                # N
 
 
 class InitialPoseError(RuntimeError):
-    """reset() found no initial arm pose that keeps the clearance from the person."""
+    """reset() found no initial arm pose that keeps the clearance from the person. The env is
+    then half reset (no target, no servo targets): call reset() again before step()."""
 
 
 def _point_on_capsule(rng, p1, p2, radius, theta_range=(0, np.pi * 2)):
@@ -139,6 +140,8 @@ class ScratchItchEnv(AssistiveMujocoEnv):
         self.elbow_id = name2id(B, human_mod.body_name('right_elbow'))
         self.wrist_id = name2id(B, human_mod.body_name('right_wrist'))
         self.target_mocap = m.body_mocapid[name2id(B, TARGET_BODY)]
+        if self.ik is not None:
+            self.ik.close()  # the previous reset's solver (possibly on the other gender's simulator)
         self.ik = SiteIK(m, self.sim.data, self.ee_site, joint_ids)
 
     # ------------------------------------------------------------------ reset

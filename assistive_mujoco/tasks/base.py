@@ -145,7 +145,8 @@ class AssistiveMujocoEnv(gym.Env):
 
     def close(self):
         """Release every simulator and everything else that refers to their model and data
-        (the IK solver). Idempotent; the env cannot be reset afterwards."""
+        (the IK solver: the env holds one, for the current simulator; a task closes the
+        previous one when it makes a new one). Idempotent; the env cannot be reset afterwards."""
         if self.ik is not None:
             self.ik.close()
         self.ik = None

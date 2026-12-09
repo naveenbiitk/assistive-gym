@@ -33,7 +33,8 @@ def test_100_seeds_10_random_steps_no_nan_no_large_force(shared_env):
 # Initial-pose IK acceptance (card #67, Codex review finding 3). Seeds 0-39 give 40 IK targets,
 # (-0.6, 0, 0.8) +- 5 cm, the same in both simulators for the same seed (the draws before the
 # IK are the reference's; targets compared in the card #67 run 4 check). The PyBullet reference
-# (1000 restarts x up to 3 attempts) reaches all but seeds 11, 28, 34 and 35; the port must reach
+# (up to 1000 restarts per IK call, up to 3 calls in init_robot_pose; one call per reset on these
+# seeds) reaches all but seeds 11, 28, 34 and 35; the port (100 restarts) must reach
 # every target the reference reaches. It may reach more (it reaches seed 35).
 IK_SEEDS = range(40)
 REFERENCE_UNREACHED = {11, 28, 34, 35}
@@ -117,8 +118,10 @@ def test_close_releases_the_model(env):
     env.action_space.seed(0)
     for _ in range(3):
         env.step(env.action_space.sample())
+    first_ik = env.ik
     env.reset(seed=2)              # male: a second simulator
     assert set(env._sims) == {'female', 'male'}
+    assert first_ik is not env.ik and first_ik.model is None and first_ik.data is None   # replaced solver closed
     refs = [weakref.ref(o) for sim in env._sims.values() for o in (sim.model, sim.data)]
     ik = env.ik
     assert ik.model is env.sim.model and ik.data is env.sim.data
