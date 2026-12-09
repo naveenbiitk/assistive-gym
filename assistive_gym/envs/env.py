@@ -117,13 +117,31 @@ class AssistiveEnv(gym.Env):
         self.gpu = True
 
     def disconnect(self):
-        p.disconnect(self.id)
+        if self.id is not None:
+            try:
+                p.disconnect(self.id)
+            except Exception:
+                pass  # already disconnected
+            self.id = None
+
+    def close(self):
+        # Called by Gymnasium, SB3 and Monitor; releases the physics client
+        self.disconnect()
 
     def reset(self, *, seed=None, options=None):
         # gymnasium.Env.reset re-creates self.np_random when a seed is given
         super().reset(seed=seed, options=options)
         if seed is not None:
             self._propagate_np_random()
+        if not self.gui:
+            # Reconnect the physics engine to forcefully clear memory when running long training scripts.
+            # Do this BEFORE configuring the client: a new DIRECT client starts with PyBullet's defaults
+            # (timestep 1/240, gravity 0), so settings applied to the old client would be lost (card #60).
+            self.disconnect()
+            self.id = p.connect(p.DIRECT)
+            self.util = Util(self.id, self.np_random)
+            # Keep helper objects pointed at the new physics client
+            self.human_creation.id = self.id
         p.resetSimulation(physicsClientId=self.id)
         p.configureDebugVisualizer(p.COV_ENABLE_MOUSE_PICKING, 0, physicsClientId=self.id)
         p.configureDebugVisualizer(p.COV_ENABLE_GUI, 0, physicsClientId=self.id)
@@ -137,13 +155,6 @@ class AssistiveEnv(gym.Env):
         self.forces = []
         self.task_success = 0
 
-        if not self.gui:
-            # Reconnect the physics engine to forcefully clear memory when running long training scripts
-            self.disconnect()
-            self.id = p.connect(p.DIRECT)
-            self.util = Util(self.id, self.np_random)
-            # Keep helper objects pointed at the new physics client
-            self.human_creation.id = self.id
         if self.gpu:
             self.util.enable_gpu()
         # Configure camera position
@@ -394,8 +405,9 @@ class AssistiveEnv(gym.Env):
                 self.height = 1080
             self.id = p.connect(p.GUI, options='--background_color_red=0.8 --background_color_green=0.9 --background_color_blue=1.0 --width=%d --height=%d' % (self.width, self.height))
             self.util = Util(self.id, self.np_random)
-            # Keep helper objects pointed at the new physics client
-            self.human_creation.id = self.id
+            # human_creation does not exist yet when render=True is passed to __init__
+            if getattr(self, 'human_creation', None) is not None:
+                self.human_creation.id = self.id
 
     def get_euler(self, quaternion):
         return np.array(p.getEulerFromQuaternion(np.array(quaternion), physicsClientId=self.id))

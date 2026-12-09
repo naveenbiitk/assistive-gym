@@ -14,10 +14,10 @@ class HumanTestingEnv(AssistiveEnv):
 
     def step(self, action):
         self.take_step(action, gains=0.05, forces=1.0)
-        return [], 0, False, False, {}
+        return self._get_obs(), 0.0, False, False, {}
 
     def _get_obs(self, agent=None):
-        return []
+        return np.zeros(0, dtype=np.float32)
 
     def reset(self, *, seed=None, options=None):
         super(HumanTestingEnv, self).reset(seed=seed, options=options)

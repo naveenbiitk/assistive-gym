@@ -24,8 +24,9 @@ def main(argv=None):
     p.add_argument('--render', action='store_true', help='Removed; use assistive_gym.env_viewer or train_sb3 --evaluate')
     p.add_argument('--train-timesteps', type=int, default=1000000)
     p.add_argument('--save-dir', default='./runs/')
-    p.add_argument('--load-policy-path', default=None, help='Path to a model.zip')
+    p.add_argument('--load-policy-path', default=None, help='Path to a model.zip (with --train: resume training from it)')
     p.add_argument('--eval-episodes', type=int, default=100)
+    p.add_argument('--eval-seed', type=int, default=train_sb3.EVAL_SEED_OFFSET, help='First evaluation episode seed (>= %d)' % train_sb3.EVAL_SEED_OFFSET)
     args, _ = p.parse_known_args(argv)
 
     if 'Human' in args.env:
@@ -39,12 +40,14 @@ def main(argv=None):
     }
     model_path = args.load_policy_path
     if args.train:
+        if args.load_policy_path and not os.path.exists(args.load_policy_path):
+            p.error('--load-policy-path %s does not exist' % args.load_policy_path)
         out = os.path.join(args.save_dir, '%s-%s-%s-s%d' % (time.strftime('%Y-%m-%d'), cfg['env_id'], cfg['algo'], args.seed))
-        model_path = train_sb3.train(cfg, args.seed, out)
+        model_path = train_sb3.train(cfg, args.seed, out, resume_from=args.load_policy_path)
     if args.evaluate:
         if not model_path:
             p.error('--evaluate needs --load-policy-path (a model.zip) or --train')
-        train_sb3.evaluate(cfg, model_path, args.eval_episodes, args.seed)
+        train_sb3.evaluate(cfg, model_path, args.eval_episodes, args.eval_seed)
 
 
 if __name__ == '__main__':

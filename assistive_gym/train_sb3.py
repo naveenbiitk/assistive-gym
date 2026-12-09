@@ -35,16 +35,26 @@ def _algo_class(name):
     return {'ppo': PPO, 'sac': SAC}[name]
 
 
+WORKER_SEED_STRIDE = 1000
+EVAL_SEED_OFFSET = 100000
+
+
+def worker_seed(seed, rank):
+    """Env seed of worker `rank` in the run with base seed `seed`: disjoint across runs while rank < 1000."""
+    return seed * WORKER_SEED_STRIDE + rank
+
+
 def make_env(env_id, rank=0, seed=0, monitor_dir=None):
-    """Factory for one env, wrapped in Monitor so episode returns are logged."""
+    """Factory for one env, wrapped in Monitor so episode returns are logged.
+    `seed` is the run seed; the worker's env seed is worker_seed(seed, rank)."""
     from stable_baselines3.common.monitor import Monitor
 
     def _init():
         env = gym.make(env_id)
         if monitor_dir is not None:
             env = Monitor(env, os.path.join(monitor_dir, str(rank)), info_keywords=('task_success',))
-        env.reset(seed=seed + rank)
-        env.action_space.seed(seed + rank)
+        env.reset(seed=worker_seed(seed, rank))
+        env.action_space.seed(worker_seed(seed, rank))
         return env
     return _init
 
@@ -69,7 +79,7 @@ def write_versions(path):
         f.write('\n'.join(lines) + '\n')
 
 
-def train(cfg, seed, out_dir):
+def train(cfg, seed, out_dir, resume_from=None):
     from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv
     from stable_baselines3.common.callbacks import CheckpointCallback
     from stable_baselines3.common.logger import configure
@@ -80,6 +90,12 @@ def train(cfg, seed, out_dir):
     if 'Human' in env_id:
         sys.exit('%s is a cooperative (multi-agent) env; SB3 trains single-agent envs only.' % env_id)
 
+    if os.path.exists(out_dir) and os.listdir(out_dir):
+        sys.exit('Run folder %s already exists and is not empty; pick a new --out (stale Monitor files would mix into plots).' % out_dir)
+    n_envs = int(cfg.get('n_envs', 1))
+    if n_envs > WORKER_SEED_STRIDE or not 0 <= seed < EVAL_SEED_OFFSET // WORKER_SEED_STRIDE:
+        sys.exit('Need n_envs <= %d and 0 <= seed < %d so training seeds stay disjoint and below the evaluation seeds.'
+                 % (WORKER_SEED_STRIDE, EVAL_SEED_OFFSET // WORKER_SEED_STRIDE))
     os.makedirs(out_dir, exist_ok=True)
     cfg = dict(cfg, seed=seed)
     with open(os.path.join(out_dir, 'config.yaml'), 'w') as f:
@@ -88,14 +104,17 @@ def train(cfg, seed, out_dir):
     monitor_dir = os.path.join(out_dir, 'monitor')
     os.makedirs(monitor_dir, exist_ok=True)
 
-    n_envs = int(cfg.get('n_envs', 1))
     fns = [make_env(env_id, rank=i, seed=seed, monitor_dir=monitor_dir) for i in range(n_envs)]
     venv = SubprocVecEnv(fns, start_method='forkserver') if n_envs > 1 else DummyVecEnv(fns)
 
     algo_kwargs = dict(cfg.get('algo_kwargs') or {})
     policy_kwargs = dict(cfg.get('policy_kwargs') or {})
-    model = _algo_class(algo)(cfg.get('policy', 'MlpPolicy'), venv, seed=seed, device=cfg.get('device', 'auto'),
-                              policy_kwargs=policy_kwargs, verbose=1, **algo_kwargs)
+    if resume_from:
+        # Continue from a checkpoint: weights and optimiser state are restored; total_timesteps more steps are run
+        model = _algo_class(algo).load(resume_from, env=venv, device=cfg.get('device', 'auto'))
+    else:
+        model = _algo_class(algo)(cfg.get('policy', 'MlpPolicy'), venv, seed=seed, device=cfg.get('device', 'auto'),
+                                  policy_kwargs=policy_kwargs, verbose=1, **algo_kwargs)
     model.set_logger(configure(out_dir, ['stdout', 'csv']))
 
     ckpt_every = int(cfg.get('checkpoint_every_steps', 0))
@@ -104,7 +123,8 @@ def train(cfg, seed, out_dir):
         callbacks.append(CheckpointCallback(save_freq=max(ckpt_every // n_envs, 1),
                                             save_path=os.path.join(out_dir, 'checkpoints'), name_prefix=algo))
     t0 = time.time()
-    model.learn(total_timesteps=int(cfg['total_timesteps']), callback=callbacks or None, progress_bar=False)
+    model.learn(total_timesteps=int(cfg['total_timesteps']), callback=callbacks or None, progress_bar=False,
+                reset_num_timesteps=not resume_from)
     model.save(os.path.join(out_dir, 'model.zip'))
     venv.close()
     print('Saved %s after %.1f s' % (os.path.join(out_dir, 'model.zip'), time.time() - t0))
@@ -114,6 +134,9 @@ def train(cfg, seed, out_dir):
 def evaluate(cfg, model_path, n_episodes, seed, out_csv=None):
     """Roll out the deterministic policy; print and optionally save per-episode results."""
     algo = cfg['algo'].lower()
+    if seed < EVAL_SEED_OFFSET:
+        sys.exit('Evaluation seed %d may replay training scenes (training uses seeds run_seed*%d+rank, below %d). Use --seed >= %d.'
+                 % (seed, WORKER_SEED_STRIDE, EVAL_SEED_OFFSET, EVAL_SEED_OFFSET))
     model = _algo_class(algo).load(model_path, device=cfg.get('device', 'auto'))
     env = gym.make(cfg['env_id'])
     rows = []
@@ -142,7 +165,7 @@ def evaluate(cfg, model_path, n_episodes, seed, out_csv=None):
 def main(argv=None):
     p = argparse.ArgumentParser(description='Stable-Baselines3 training for Assistive Gym')
     p.add_argument('--config', required=True, help='YAML config (env_id, algo, total_timesteps, ...)')
-    p.add_argument('--seed', type=int, default=0)
+    p.add_argument('--seed', type=int, default=0, help='Training: run seed. Evaluation: first episode seed, must be >= %d' % EVAL_SEED_OFFSET)
     p.add_argument('--out', default=None, help='Run folder (default runs/<date>-<env>-<algo>-s<seed>)')
     p.add_argument('--evaluate', action='store_true', help='Evaluate --model instead of training')
     p.add_argument('--model', default=None, help='Path to a saved model.zip (for --evaluate)')

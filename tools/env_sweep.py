@@ -34,7 +34,9 @@ def check_one(env_id, steps, seed):
         r['reset_s'] = round(time.time() - t, 2)
         stage = 'step'
         env.action_space.seed(seed)
-        single = hasattr(env.observation_space, 'contains') and np.size(env.observation_space.shape or 0) > 0 and np.prod(env.observation_space.shape) > 0
+        # Box spaces (including empty ones such as HumanTesting's shape (0,)) get the space and seed checks;
+        # dict-spaced cooperative envs do not.
+        single = isinstance(env.observation_space, gym.spaces.Box)
         in_space = bool(env.observation_space.contains(obs0)) if single else None
         t = time.time()
         for i in range(steps):
@@ -52,7 +54,7 @@ def check_one(env_id, steps, seed):
         stage = 'seed'
         obs_a, _ = env.reset(seed=seed)
         r['seed_repeatable'] = bool(np.allclose(np.asarray(obs0, dtype=float), np.asarray(obs_a, dtype=float))) if single else ''
-        r['api_ok'] = True
+        r['api_ok'] = True  # API only: make, reset tuple, 5-tuple steps. Space and seed checks are separate columns.
         env.close()
     except BaseException as e:  # noqa: BLE001 - record everything, including asserts
         r['error'] = '%s at %s: %s' % (type(e).__name__, stage, str(e).strip().splitlines()[-1][:200] if str(e).strip() else '')
@@ -95,7 +97,7 @@ def main():
             r = {'env_id': env_id, 'load_ok': '', 'reset_ok': '', 'step_ok': False, 'api_ok': False, 'error': 'timeout after %d s' % TIMEOUT_S}
         r['wall_s'] = round(time.time() - t, 1)
         rows.append(r)
-        print('%-32s api_ok=%-5s %s' % (env_id, r.get('api_ok'), r.get('error', '')), flush=True)
+        print('%-32s api_ok=%-5s space=%-5s seed=%-5s %s' % (env_id, r.get('api_ok'), r.get('obs_in_space'), r.get('seed_repeatable'), r.get('error', '')), flush=True)
 
     cols = ['env_id', 'load_ok', 'reset_ok', 'step_ok', 'api_ok', 'obs_in_space', 'seed_repeatable', 'steps_done',
             'reset_s', 'step_s_per_step', 'wall_s', 'error']
@@ -105,16 +107,20 @@ def main():
         for r in rows:
             w.writerow(r)
     ok = sum(1 for r in rows if r.get('api_ok') is True)
+    space_ok = sum(1 for r in rows if r.get('obs_in_space') is True)
+    seed_ok = sum(1 for r in rows if r.get('seed_repeatable') is True)
+    all_ok = sum(1 for r in rows if r.get('api_ok') is True and r.get('obs_in_space') is True and r.get('seed_repeatable') is True)
     yn = lambda v: 'yes' if v is True else ('no' if v is False else ('n/a' if v in ('', None) else str(v)))
     with open(os.path.join(args.out, 'env_sweep.md'), 'w') as f:
-        f.write('%d of %d registered envs load, reset(seed) and step %d times under the Gymnasium API (seed %d).\n\n'
-                % (ok, len(rows), args.steps, args.seed))
+        f.write('Of %d registered envs (%d steps, seed %d): %d pass the API check (load, reset tuple, 5-tuple steps); '
+                '%d keep observations inside the declared space; %d repeat the first observation for the same seed; '
+                '%d pass all three.\n\n' % (len(rows), args.steps, args.seed, ok, space_ok, seed_ok, all_ok))
         f.write('| Env | Loads | Resets | Steps | Obs in space | Same seed, same obs | Error |\n|---|---|---|---|---|---|---|\n')
         for r in rows:
             f.write('| %s | %s | %s | %s | %s | %s | %s |\n' % (r['env_id'], yn(r.get('load_ok')), yn(r.get('reset_ok')), yn(r.get('step_ok')),
                                                          yn(r.get('obs_in_space')), yn(r.get('seed_repeatable')),
                                                          (r.get('error') or '').replace('|', '\\|')))
-    print('%d/%d envs pass' % (ok, len(rows)))
+    print('%d/%d api, %d/%d space, %d/%d seed, %d/%d all three' % (ok, len(rows), space_ok, len(rows), seed_ok, len(rows), all_ok, len(rows)))
 
 
 if __name__ == '__main__':
