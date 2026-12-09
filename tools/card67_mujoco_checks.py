@@ -1,6 +1,6 @@
 """Card #67: numbers for the MuJoCo port's experiment note, compared with the PyBullet reference.
 
-    python tools/card67_mujoco_checks.py --out runs/2026-12-09-card67/checks [--only meshes,fk,human,servo,servo_step,ik,forces,forces_ref,speed]
+    python tools/card67_mujoco_checks.py --out runs/2026-12-09-card67/checks [--only meshes,fk,human,servo,servo_step,ik,forces,forces_ref,speed,summary] [--ppo-run DIR]
 
 Writes one file per check into --out:
   meshes.txt      Jaco collision boxes in PyBullet with the URDF's .dae meshes vs the .STL twins the MJCF uses
@@ -14,6 +14,8 @@ Writes one file per check into --out:
   ik.csv          initial-pose IK per seed (MuJoCo): target, success, restarts, reset time
   forces.csv      per seed: peak force on the human over 10 and over 200 random steps (MuJoCo)
   forces_pybullet.csv  the same protocol on the PyBullet reference (ScratchItchJaco-v1)
+  forces_summary.txt  counts and peaks from forces.csv and forces_pybullet.csv (check `summary`)
+  <ppo-run>/episode_summary.txt  training episodes and evaluation of a PPO run (check `summary` with --ppo-run)
   speed.txt       single-env steps per second with random actions (MuJoCo, and PyBullet if installed)
 The PyBullet side runs the fork's own reference code (assistive_gym) where it can.
 """
@@ -344,6 +346,44 @@ def check_forces_ref(out, seeds=range(100), long_steps=200):
     env.close()
 
 
+def check_summary(out, ppo_run=None):
+    """Summaries of files written by the other checks and by a PPO run (no simulation)."""
+    import glob
+    import pandas as pd
+    lines = ['random-action protocol: reset(seed=s), action_space.seed(s), 200 steps of uniform random actions, seeds 0-99']
+    for name, fname in (('mujoco ScratchItchJaco-v0', 'forces.csv'),
+                        ('pybullet ScratchItchJaco-v1 (fork 2461ad5 code in this checkout)', 'forces_pybullet.csv')):
+        d = pd.read_csv(os.path.join(out, fname))
+        c10, c200 = d.columns[1], d.columns[2]
+        lines += ['%s (%s, %d seeds)' % (name, fname, len(d)),
+                  '  peak force on human, first 10 steps: max %.1f N, seeds > 0: %d, seeds > 1000 N: %d'
+                  % (d[c10].max(), (d[c10] > 0).sum(), (d[c10] > 1000).sum()),
+                  '  peak force on human, 200 steps:       max %.1f N, median %.1f N, seeds > 0: %d, seeds > 1000 N: %d'
+                  % (d[c200].max(), d[c200].median(), (d[c200] > 0).sum(), (d[c200] > 1000).sum()),
+                  '  steps with contact on human per episode: mean %.1f, max %d'
+                  % (d.steps_with_contact_on_human.mean(), d.steps_with_contact_on_human.max()),
+                  '  peak tool force: max %.1f N, seeds > 0: %d; episodes with a scratch: %d'
+                  % (d.peak_tool_force.max(), (d.peak_tool_force > 0).sum(), (d.scratch_rewards > 0).sum())]
+    with open(os.path.join(out, 'forces_summary.txt'), 'w') as f:
+        f.write('\n'.join(lines) + '\n')
+    print('\n'.join(lines))
+    if ppo_run is None:
+        return
+    fs = sorted(glob.glob(os.path.join(ppo_run, 'monitor', '*.monitor.csv')))
+    d = pd.concat([pd.read_csv(f, skiprows=1) for f in fs]).sort_values('t').reset_index(drop=True)
+    ev = pd.read_csv(os.path.join(ppo_run, 'eval_5ep_seed100000.csv'))
+    lines = ['source: %s/monitor/*.monitor.csv (%d workers), sorted by wall time t' % (ppo_run, len(fs)),
+             'training episodes: %d, steps in completed episodes: %d' % (len(d), d.l.sum()),
+             'episode return: min %.2f, max %.2f, median %.2f' % (d.r.min(), d.r.max(), d.r.median()),
+             'episodes with return < -1e4: %d' % (d.r < -1e4).sum(),
+             'median return first 20 episodes: %.2f; last 20: %.2f' % (d.r[:20].median(), d.r[-20:].median()),
+             'eval (5 episodes, seeds 100000-100004): mean %.2f, population std %.2f, sample std %.2f, task success %d/5'
+             % (ev['return'].mean(), ev['return'].std(ddof=0), ev['return'].std(ddof=1), (ev.task_success > 0).sum())]
+    with open(os.path.join(ppo_run, 'episode_summary.txt'), 'w') as f:
+        f.write('\n'.join(lines) + '\n')
+    print('\n'.join(lines))
+
+
 def check_speed(out, n_steps=2000):
     lines = []
     env = ScratchItchJacoEnv()
@@ -383,18 +423,22 @@ def check_speed(out, n_steps=2000):
 
 
 CHECKS = dict(meshes=check_meshes, fk=check_fk, human=check_human, servo=check_servo, servo_step=check_servo_step, ik=check_ik, forces=check_forces,
-              forces_ref=check_forces_ref, speed=check_speed)
+              forces_ref=check_forces_ref, summary=check_summary, speed=check_speed)
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--out', required=True)
     ap.add_argument('--only', default=','.join(CHECKS))
+    ap.add_argument('--ppo-run', default=None, help='PPO run folder for the summary check')
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
     for name in args.only.split(','):
         t = time.time()
-        CHECKS[name](args.out)
+        if name == 'summary':
+            check_summary(args.out, args.ppo_run)
+        else:
+            CHECKS[name](args.out)
         print('%s done in %.1f s' % (name, time.time() - t), flush=True)
 
 
