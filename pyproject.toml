@@ -1,0 +1,53 @@
+# Packaging for the fork. Two packages live side by side:
+#   assistive_gym    the PyBullet reference (unchanged until parity is shown)
+#   assistive_mujoco the MuJoCo port (card #67 onwards)
+# Install the MuJoCo side with:  pip install -e ".[mujoco,train]"
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "assistive-gym"
+version = "1.1.0"
+description = "Physics simulation for assistive robotics and human-robot interaction (PyBullet reference and MuJoCo port)."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Zackory Erickson", email = "zackory@gatech.edu" }]
+keywords = ["robotics", "assistive robotics", "human-robot interaction", "physics simulation"]
+# Unchanged from setup.py (card #30): the PyBullet reference stays installable as before.
+# Card #74 splits these once the PyBullet package moves to legacy/.
+dependencies = [
+    "gymnasium>=1.0",
+    "pybullet>=3.2.5",
+    "numpy>=1.22",
+    "screeninfo==0.6.1",
+    "scipy>=1.9",
+    "h5py>=3.0",
+    "numpngw>=0.1.4",
+]
+
+[project.optional-dependencies]
+# MuJoCo port (assistive_mujoco). CPU bindings only; 3.17.0 has a cp310 aarch64 wheel.
+mujoco = ["mujoco>=3.3"]
+# torch: on a Jetson install NVIDIA's JetPack wheel first (see the hub's machines.md)
+train = ["stable-baselines3>=2.3", "torch", "pyyaml", "pandas", "matplotlib"]
+rllib = ["ray[rllib]>=2.9"]
+test = ["pytest>=7"]
+
+[project.urls]
+Homepage = "https://github.com/naveenbiitk/assistive-gym"
+Upstream = "https://github.com/Healthcare-Robotics/assistive-gym"
+
+[tool.setuptools.packages.find]
+include = ["assistive_gym*", "assistive_mujoco*"]
+
+[tool.setuptools.package-data]
+assistive_gym = ["config.ini", "envs/assets/**/*"]
+assistive_mujoco = ["config.ini", "assets/**/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "parity: compares MuJoCo against the PyBullet reference; skipped when pybullet is not installed",
+]

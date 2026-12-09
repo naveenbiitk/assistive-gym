@@ -1,0 +1,20 @@
+# Card #67: PPO smoke run of the MuJoCo port, same settings as the PyBullet smoke run
+# (configs/ppo_scratchitch_jaco.yaml, card #30) except the env. Not a result: it shows
+# the env trains end to end through the same trainer.
+env_id: assistive_mujoco/ScratchItchJaco-v0
+env_module: assistive_mujoco   # imported by train_sb3 and every worker to register env_id
+algo: ppo
+total_timesteps: 50000
+n_envs: 4                  # SubprocVecEnv workers (6 cores on the jetson)
+device: cpu
+policy: MlpPolicy
+policy_kwargs:
+  net_arch: [100, 100]
+algo_kwargs:
+  n_steps: 1024            # per env -> 4096 samples per update
+  batch_size: 128
+  n_epochs: 10
+  gae_lambda: 0.95
+  gamma: 0.99
+  learning_rate: 0.0003
+checkpoint_every_steps: 10000

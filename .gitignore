@@ -115,3 +115,4 @@ venv.bak/
 
 # experiment outputs (card #30)
 runs/
+MUJOCO_LOG.TXT
