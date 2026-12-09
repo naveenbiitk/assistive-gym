@@ -66,6 +66,7 @@ class AssistiveMujocoEnv(gym.Env):
 
         self._sims: Dict[str, Simulator] = {}
         self.sim: Optional[Simulator] = None
+        self.ik = None  # a task's IK solver; it refers to the current simulator's model and data
         self.iteration = 0
         self.task_success = 0
         self._closed = False
@@ -143,6 +144,12 @@ class AssistiveMujocoEnv(gym.Env):
                 + self.C_fd * reward_food_hit_human + self.C_fdv * reward_food_velocities + self.C_d * reward_dressing_force)
 
     def close(self):
+        """Release every simulator and everything else that refers to their model and data
+        (the IK solver: the env holds one, for the current simulator; a task closes the
+        previous one when it makes a new one). Idempotent; the env cannot be reset afterwards."""
+        if self.ik is not None:
+            self.ik.close()
+        self.ik = None
         for sim in self._sims.values():
             sim.close()
         self._sims = {}

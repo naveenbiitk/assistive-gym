@@ -14,7 +14,9 @@ static, as in ``ScratchItchJaco-v1``). Kept from the reference:
 * episode end after 200 steps through ``truncated``; never ``terminated``;
 * reset: random gender and impairment, seated pose, end effector sent by IK to
   (-0.6, 0, 0.8) +- 5 cm with 5 cm clearance from the human, random target on the
-  right upper arm or forearm.
+  right upper arm or forearm. When the IK target is out of reach the arm starts at the
+  closest pose that keeps the clearance; no pose without it is ever used
+  (:class:`InitialPoseError`).
 
 Differences are listed in docs/mujoco-migration.md.
 """
@@ -40,6 +42,11 @@ SCRATCH_REWARD = 5.0
 TARGET_CONTACT_RADIUS = 0.025          # contact within 2.5 cm of the target counts as "at the target"
 SCRATCH_MIN_MOVE = 0.01                # the contact point must move more than 1 cm to count as a scratch
 MAX_TARGET_FORCE = 10.0                # N
+
+
+class InitialPoseError(RuntimeError):
+    """reset() found no initial arm pose that keeps the clearance from the person. The env is
+    then half reset (no target, no servo targets): call reset() again before step()."""
 
 
 def _point_on_capsule(rng, p1, p2, radius, theta_range=(0, np.pi * 2)):
@@ -133,6 +140,8 @@ class ScratchItchEnv(AssistiveMujocoEnv):
         self.elbow_id = name2id(B, human_mod.body_name('right_elbow'))
         self.wrist_id = name2id(B, human_mod.body_name('right_wrist'))
         self.target_mocap = m.body_mocapid[name2id(B, TARGET_BODY)]
+        if self.ik is not None:
+            self.ik.close()  # the previous reset's solver (possibly on the other gender's simulator)
         self.ik = SiteIK(m, self.sim.data, self.ee_site, joint_ids)
 
     # ------------------------------------------------------------------ reset
@@ -179,6 +188,14 @@ class ScratchItchEnv(AssistiveMujocoEnv):
         self.ik_success, q, self.ik_restarts = self.ik.random_restarts(
             self.np_random, target_ee_pos, target_ee_quat, max_restarts=self.ik_max_restarts,
             success_threshold=self.ik_success_threshold, accept=self._clear_of_scene)
+        if q is None:
+            # Every restart's solution touched the wheelchair or came within human_clearance of
+            # the person. Never start in (or next to) contact. Not expected: on the 125 targets
+            # of seeds 0-999 the arm cannot reach, 98-100 of 100 restart solutions pass this
+            # test (card #67 run 4).
+            raise InitialPoseError('reset: no initial arm pose out of %d IK restarts keeps %.2f m from the '
+                                   'person and clear of the wheelchair (target %s)'
+                                   % (self.ik_max_restarts, self.human_clearance, np.round(target_ee_pos, 4)))
         self.target_ee_pos = target_ee_pos
         d.qpos[self.robot_qadr] = q
         d.qvel[:] = 0
