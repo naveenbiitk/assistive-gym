@@ -17,6 +17,10 @@ from .agents.panda import Panda
 from .agents.tool import Tool
 from .agents.furniture import Furniture
 
+
+class InitPoseError(RuntimeError):
+    """Card #44: no sampled initial robot pose passed the clearance check."""
+
 class AssistiveEnv(gym.Env):
     def __init__(self, robot=None, human=None, task='', obs_robot_len=0, obs_human_len=0, time_step=0.02, frame_skip=5, render=False, gravity=-9.81, seed=1001):
         self.task = task
@@ -340,18 +344,47 @@ class AssistiveEnv(gym.Env):
 
         return self.C_v*reward_velocity + self.C_f*reward_force_nontarget + self.C_hf*reward_high_target_forces + self.C_fd*reward_food_hit_human + self.C_fdv*reward_food_velocities + self.C_d*reward_dressing_force + self.C_p*reward_arm_manipulation_tool_pressures
 
-    # Card #44: an initial robot pose must keep this distance (m) from the human.
-    # A distance-0 check let ScratchItchPanda start 0.2-1.3 cm from the frozen
-    # human, and the first random actions pushed into it (1e3-3e4 N).
-    human_init_clearance = 0.05
+    # Card #44: rules for the initial robot pose in init_robot_pose.
+    # The base class keeps the upstream rules: a contact-only check (0 m) and,
+    # if all max_iterations samples are rejected, the last sample is kept.
+    # The tasks in card #44's scope (ScratchItch, BedBathing, Feeding, Drinking)
+    # override both class attributes:
+    # - human_init_clearance (m): the robot and its tools must keep this distance
+    #   from the human. A distance-0 check let ScratchItchPanda start 0.2-1.3 cm
+    #   from the frozen human, and the first random actions pushed into it
+    #   (1e3-3e4 N).
+    # - init_pose_max_samples: if not None, sampling goes on after max_iterations
+    #   up to this many samples in total, and InitPoseError is raised if none
+    #   passes, instead of keeping a rejected pose.
+    human_init_clearance = 0.0
+    init_pose_max_samples = None
+
+    def _init_pose_clear(self, tools, collision_objects):
+        # True if no tool and no robot link is within the margin of any collision
+        # object: human_init_clearance from the human, contact (0 m) from the rest
+        margin = lambda obj: self.human_init_clearance if obj is self.human else 0
+        dists_list = []
+        for tool in tools:
+            tool.reset_pos_orient()
+            for obj in collision_objects:
+                dists_list.append(tool.get_closest_points(obj, distance=margin(obj))[-1])
+        for obj in collision_objects:
+            dists_list.append(self.robot.get_closest_points(obj, distance=margin(obj))[-1])
+        return all(not d for d in dists_list)
 
     def init_robot_pose(self, target_ee_pos, target_ee_orient, start_pos_orient, target_pos_orients, arm='right', tools=[], collision_objects=[], wheelchair_enabled=True, right_side=True, max_iterations=3):
         base_position = None
-        margin = lambda obj: self.human_init_clearance if obj is self.human else 0
+        # Card #44: how the pose was chosen, kept for checks. init_robot_pose_clear
+        # is None when pose optimisation is skipped (no check is run), else whether
+        # the pose left in place passed the check.
+        self.init_robot_pose_samples = 0
+        self.init_robot_pose_clear = None
         if self.robot.skip_pose_optimization:
             return base_position
+        strict = self.init_pose_max_samples is not None
+        n_samples = max(max_iterations, self.init_pose_max_samples) if strict else max_iterations
         # Continually resample initial robot pose until we find one where the robot isn't colliding with the person
-        for _ in range(max_iterations):
+        for _ in range(n_samples):
             if self.robot.mobile:
                 # Randomize robot base pose
                 pos = np.array(self.robot.toc_base_pos_offset[self.task])
@@ -371,15 +404,14 @@ class AssistiveEnv(gym.Env):
                 # Use TOC with JLWKI to find an optimal base position for the robot near the person
                 base_position, _, _ = self.robot.position_robot_toc(self.task, arm, start_pos_orient, target_pos_orients, self.human, step_sim=False, check_env_collisions=False, max_ik_iterations=100, max_ik_random_restarts=1, randomize_limits=False, right_side=right_side, base_euler_orient=[0, 0, 0 if right_side else np.pi], attempts=50)
             # Check if the robot or tool is colliding with objects in the environment. If so, then continue sampling.
-            dists_list = []
-            for tool in tools:
-                tool.reset_pos_orient()
-                for obj in collision_objects:
-                    dists_list.append(tool.get_closest_points(obj, distance=margin(obj))[-1])
-            for obj in collision_objects:
-                dists_list.append(self.robot.get_closest_points(obj, distance=margin(obj))[-1])
-            if all(not d for d in dists_list):
+            self.init_robot_pose_samples += 1
+            self.init_robot_pose_clear = self._init_pose_clear(tools, collision_objects)
+            if self.init_robot_pose_clear:
                 break
+        if strict and not self.init_robot_pose_clear:
+            # Card #44: do not start an episode from a rejected pose
+            raise InitPoseError('%s: none of %d initial robot poses keeps %.3f m from the human and clear of the other objects'
+                                % (type(self).__name__, self.init_robot_pose_samples, self.human_init_clearance))
         return base_position
 
     def slow_time(self):

@@ -4,6 +4,12 @@ import pybullet as p
 from .env import AssistiveEnv
 
 class DrinkingEnv(AssistiveEnv):
+    # Card #44: the initial robot and tool pose keeps 5 cm from the human, and
+    # reset raises InitPoseError rather than keep a rejected pose (up to 20 samples).
+    # See AssistiveEnv.init_robot_pose; other tasks keep the upstream rules.
+    human_init_clearance = 0.05
+    init_pose_max_samples = 20
+
     def __init__(self, robot, human):
         super(DrinkingEnv, self).__init__(robot=robot, human=human, task='drinking', obs_robot_len=(18 + len(robot.controllable_joint_indices) - (len(robot.wheel_joint_indices) if robot.mobile else 0)), obs_human_len=(19 + len(human.controllable_joint_indices)))
 
