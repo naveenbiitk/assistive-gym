@@ -61,7 +61,10 @@ class Jaco:
     # servo (see module docstring)
     pybullet_position_gain: float = 0.1
     pybullet_timestep: float = 0.02
-    servo_kv: float = 200.0
+    # kp = 5 kv = 750: the largest target step (0.25 rad) asks for 187.5 N m, under the 200 N m
+    # limit, so free motion never saturates the servo. A saturated substep is integrated
+    # explicitly and kicked the elbow to 4 rad/s with kv = 200 (card #67 log).
+    servo_kv: float = 150.0
     motor_force_limit: float = 200.0   # Robot.motor_forces in the reference
     # Reflected rotor inertia (kg m^2) on each arm joint. Not in the URDF. Without it the wrist
     # joint has 8e-4 kg m^2 and the force-limited servo oscillates at a 5 ms step (card #67 log).
