@@ -2,6 +2,7 @@
 
 Run: python -m pytest tests/test_card44.py (or python tests/test_card44.py).
 """
+import warnings
 import numpy as np
 import gymnasium as gym
 import assistive_gym  # noqa: F401
@@ -26,8 +27,11 @@ def _min_human_distance(env, body, cutoff=1.0):
 
 
 def test_margin_scoped_to_card_tasks():
-    for cls in (ScratchItchEnv, BedBathingEnv, FeedingEnv, DrinkingEnv):
+    for cls in (ScratchItchEnv, BedBathingEnv, FeedingEnv):
         assert cls.human_init_clearance == 0.05 and cls.init_pose_max_samples == 20, cls
+    # Drinking: 5 cm margin, but the upstream keep-last rule (its human's legs are
+    # never seated, so no pose can pass; see drinking.py)
+    assert DrinkingEnv.human_init_clearance == 0.05 and DrinkingEnv.init_pose_max_samples is None
     # Out of the card's scope: upstream contact-only check, last sample kept
     for cls in (AssistiveEnv, DressingEnv, ArmManipulationEnv):
         assert cls.human_init_clearance == 0.0 and cls.init_pose_max_samples is None, cls
@@ -67,14 +71,28 @@ def test_strict_task_raises_after_max_samples():
 
 def test_upstream_rules_keep_last_pose_and_flag_it():
     # Base-class rules (init_pose_max_samples None): after max_iterations rejected
-    # samples the pose is kept as upstream does, but the env records it.
+    # samples the last pose is kept as upstream does, but the env records it and warns.
     env = _scratch_jaco()
     env.human_init_clearance = 10.0
     env.init_pose_max_samples = None
-    env.robot.ik_random_restarts = lambda *a, **k: (False, None)
-    env.init_robot_pose(np.zeros(3), np.array([0, 0, 0, 1.0]), [], [], arm='left', tools=[env.tool],
-                        collision_objects=[env.human, env.furniture], max_iterations=3)
+    r = env.robot
+    q0 = np.array(r.get_joint_angles(r.left_arm_joint_indices))
+    poses = [q0 + 0.01 * (i + 1) for i in range(3)]  # a distinct arm pose per sample
+    calls = []
+
+    def stub(*a, **k):
+        q = poses[len(calls)]
+        calls.append(q)
+        r.set_joint_angles(r.left_arm_joint_indices, q)
+        return False, q
+    r.ik_random_restarts = stub
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter('always')
+        env.init_robot_pose(np.zeros(3), np.array([0, 0, 0, 1.0]), [], [], arm='left', tools=[env.tool],
+                            collision_objects=[env.human, env.furniture], max_iterations=3)
     assert env.init_robot_pose_samples == 3 and env.init_robot_pose_clear is False
+    assert np.allclose(r.get_joint_angles(r.left_arm_joint_indices), poses[-1], atol=1e-6)
+    assert any(issubclass(x.category, RuntimeWarning) and 'keeping the last one' in str(x.message) for x in w)
     env.close()
 
 

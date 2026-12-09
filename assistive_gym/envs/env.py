@@ -1,4 +1,4 @@
-import os, time, configparser
+import os, time, configparser, warnings
 import numpy as np
 import gymnasium as gym
 from gymnasium import spaces
@@ -355,7 +355,9 @@ class AssistiveEnv(gym.Env):
     #   (1e3-3e4 N).
     # - init_pose_max_samples: if not None, sampling goes on after max_iterations
     #   up to this many samples in total, and InitPoseError is raised if none
-    #   passes, instead of keeping a rejected pose.
+    #   passes, instead of keeping a rejected pose. Drinking keeps None (see
+    #   drinking.py). Under the upstream rule a kept rejected pose gives a
+    #   RuntimeWarning and init_robot_pose_clear = False.
     human_init_clearance = 0.0
     init_pose_max_samples = None
 
@@ -408,10 +410,14 @@ class AssistiveEnv(gym.Env):
             self.init_robot_pose_clear = self._init_pose_clear(tools, collision_objects)
             if self.init_robot_pose_clear:
                 break
-        if strict and not self.init_robot_pose_clear:
-            # Card #44: do not start an episode from a rejected pose
-            raise InitPoseError('%s: none of %d initial robot poses keeps %.3f m from the human and clear of the other objects'
-                                % (type(self).__name__, self.init_robot_pose_samples, self.human_init_clearance))
+        if not self.init_robot_pose_clear:
+            msg = ('%s: none of %d initial robot poses keeps %.3f m from the human and clear of the other objects'
+                   % (type(self).__name__, self.init_robot_pose_samples, self.human_init_clearance))
+            if strict:
+                # Card #44: do not start an episode from a rejected pose
+                raise InitPoseError(msg)
+            # Upstream rule: the last (rejected) sample is kept; say so
+            warnings.warn(msg + '; keeping the last one', RuntimeWarning)
         return base_position
 
     def slow_time(self):

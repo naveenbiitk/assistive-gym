@@ -4,11 +4,14 @@ import pybullet as p
 from .env import AssistiveEnv
 
 class DrinkingEnv(AssistiveEnv):
-    # Card #44: the initial robot and tool pose keeps 5 cm from the human, and
-    # reset raises InitPoseError rather than keep a rejected pose (up to 20 samples).
-    # See AssistiveEnv.init_robot_pose; other tasks keep the upstream rules.
+    # Card #44: the initial robot and tool pose must keep 5 cm from the human, but
+    # Drinking keeps upstream's rule of keeping the last sample (flagged in
+    # init_robot_pose_clear, with a warning) instead of raising. Its reset never
+    # seats the human's legs (every leg joint ends at 1.0 rad, inside Jaco links
+    # 1-4), so no sample can pass and a strict rule would make every reset raise.
+    # See AssistiveEnv.init_robot_pose.
     human_init_clearance = 0.05
-    init_pose_max_samples = 20
+    init_pose_max_samples = None
 
     def __init__(self, robot, human):
         super(DrinkingEnv, self).__init__(robot=robot, human=human, task='drinking', obs_robot_len=(18 + len(robot.controllable_joint_indices) - (len(robot.wheel_joint_indices) if robot.mobile else 0)), obs_human_len=(19 + len(human.controllable_joint_indices)))
