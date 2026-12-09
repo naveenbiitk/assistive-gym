@@ -90,7 +90,7 @@ class Robot(Agent):
     def randomize_init_joint_angles(self, task, offset=0):
         return
 
-    def ik_random_restarts(self, right, target_pos, target_orient, max_iterations=1000, max_ik_random_restarts=40, success_threshold=0.03, step_sim=False, check_env_collisions=False, randomize_limits=True, collision_objects=[]):
+    def ik_random_restarts(self, right, target_pos, target_orient, max_iterations=1000, max_ik_random_restarts=40, success_threshold=0.03, step_sim=False, check_env_collisions=False, randomize_limits=True, collision_objects=[], human=None, human_clearance=0.0):
         if target_orient is not None and len(target_orient) < 4:
             target_orient = self.get_quaternion(target_orient)
         orient_orig = target_orient
@@ -105,7 +105,8 @@ class Robot(Agent):
                 if len(collision_objects) > 0:
                     dists_list = []
                     for obj in collision_objects:
-                        dists_list.append(self.get_closest_points(obj, distance=0)[-1])
+                        # Card #44: keep human_clearance (m) from the human, not just no contact
+                        dists_list.append(self.get_closest_points(obj, distance=human_clearance if (human is not None and obj is human) else 0)[-1])
                     if not all(not d for d in dists_list):
                         continue
                 gripper_pos, gripper_orient = self.get_pos_orient(self.right_end_effector if right else self.left_end_effector)

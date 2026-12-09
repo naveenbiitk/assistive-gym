@@ -329,8 +329,14 @@ class AssistiveEnv(gym.Env):
 
         return self.C_v*reward_velocity + self.C_f*reward_force_nontarget + self.C_hf*reward_high_target_forces + self.C_fd*reward_food_hit_human + self.C_fdv*reward_food_velocities + self.C_d*reward_dressing_force + self.C_p*reward_arm_manipulation_tool_pressures
 
+    # Card #44: an initial robot pose must keep this distance (m) from the human.
+    # A distance-0 check let ScratchItchPanda start 0.2-1.3 cm from the frozen
+    # human, and the first random actions pushed into it (1e3-3e4 N).
+    human_init_clearance = 0.05
+
     def init_robot_pose(self, target_ee_pos, target_ee_orient, start_pos_orient, target_pos_orients, arm='right', tools=[], collision_objects=[], wheelchair_enabled=True, right_side=True, max_iterations=3):
         base_position = None
+        margin = lambda obj: self.human_init_clearance if obj is self.human else 0
         if self.robot.skip_pose_optimization:
             return base_position
         # Continually resample initial robot pose until we find one where the robot isn't colliding with the person
@@ -349,7 +355,7 @@ class AssistiveEnv(gym.Env):
                 self.robot.randomize_init_joint_angles(self.task)
             elif self.robot.wheelchair_mounted and wheelchair_enabled:
                 # Use IK to find starting joint angles for mounted robots
-                self.robot.ik_random_restarts(right=(arm == 'right'), target_pos=target_ee_pos, target_orient=target_ee_orient, max_iterations=1000, max_ik_random_restarts=1000, success_threshold=0.01, step_sim=False, check_env_collisions=False, randomize_limits=True, collision_objects=collision_objects)
+                self.robot.ik_random_restarts(right=(arm == 'right'), target_pos=target_ee_pos, target_orient=target_ee_orient, max_iterations=1000, max_ik_random_restarts=1000, success_threshold=0.01, step_sim=False, check_env_collisions=False, randomize_limits=True, collision_objects=collision_objects, human=self.human, human_clearance=self.human_init_clearance)
             else:
                 # Use TOC with JLWKI to find an optimal base position for the robot near the person
                 base_position, _, _ = self.robot.position_robot_toc(self.task, arm, start_pos_orient, target_pos_orients, self.human, step_sim=False, check_env_collisions=False, max_ik_iterations=100, max_ik_random_restarts=1, randomize_limits=False, right_side=right_side, base_euler_orient=[0, 0, 0 if right_side else np.pi], attempts=50)
@@ -358,9 +364,9 @@ class AssistiveEnv(gym.Env):
             for tool in tools:
                 tool.reset_pos_orient()
                 for obj in collision_objects:
-                    dists_list.append(tool.get_closest_points(obj, distance=0)[-1])
+                    dists_list.append(tool.get_closest_points(obj, distance=margin(obj))[-1])
             for obj in collision_objects:
-                dists_list.append(self.robot.get_closest_points(obj, distance=0)[-1])
+                dists_list.append(self.robot.get_closest_points(obj, distance=margin(obj))[-1])
             if all(not d for d in dists_list):
                 break
         return base_position
