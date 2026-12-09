@@ -77,12 +77,34 @@ def test_joint_targets_stop_at_limits(env):
     np.testing.assert_allclose(np.delete(targets, 5), np.delete(q, 5))
 
 
-def test_joint_limits_hold_under_random_actions(env):
-    tol = 0.02  # rad; MuJoCo's soft limit constraints allow a small violation
+# Joint-limit criterion (card #67 review, finding 4; planner's decision on the card): the joint
+# targets the env commands stay within the joint limits exactly; the measured joint angles stay
+# within JOINT_LIMIT_TOL of them, because MuJoCo's joint limits are soft constraints (a joint
+# pushed against its limit by the servo can pass it slightly before the constraint stops it).
+JOINT_LIMIT_TOL = 0.02  # rad
+
+
+def test_joint_limits_hold_under_random_actions(env, monkeypatch):
+    targets = []
+    take_step = env.take_step
+
+    def recording_take_step(action):
+        q = take_step(action)
+        targets.append(q.copy())
+        return q
+    monkeypatch.setattr(env, 'take_step', recording_take_step)
+    worst = 0.0
     for seed in range(3):
         env.reset(seed=seed)
+        lo, hi = env.robot_lower, env.robot_upper
         env.action_space.seed(seed)
         for _ in range(200):
             env.step(env.action_space.sample())
+            t = targets[-1]
+            np.testing.assert_array_equal(env.sim.data.ctrl, t)       # what the servos were sent
+            assert np.all(t >= lo) and np.all(t <= hi), t            # commanded: exactly within the limits
             q = env.robot_joint_angles()
-            assert np.all(q >= env.robot_lower - tol) and np.all(q <= env.robot_upper + tol), q
+            worst = max(worst, float(np.max(np.maximum(lo - q, q - hi))))
+            assert np.all(q >= lo - JOINT_LIMIT_TOL) and np.all(q <= hi + JOINT_LIMIT_TOL), q   # measured
+    assert len(targets) == 600
+    print('largest measured excursion past a joint limit: %.5f rad' % worst)

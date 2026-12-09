@@ -3,7 +3,8 @@
 Replaces PyBullet's ``calculateInverseKinematics`` (null-space IK towards a random
 rest pose) used by ``Robot.ik_random_restarts`` in the reference. Here: damped least
 squares on position and orientation from a random start inside the joint limits,
-joint limits enforced by clipping after every step. The reference's success test is
+joint limits enforced as an active set (a joint at a limit that the step would push
+further is held there). The reference's success test is
 kept: position error below the threshold and ``|q_target - q|`` (or its antipode)
 below the same threshold.
 """
@@ -41,6 +42,12 @@ class SiteIK:
         self.damping, self.max_step = damping, max_step
         self._jacp = np.zeros((3, model.nv))
         self._jacr = np.zeros((3, model.nv))
+
+    def close(self):
+        """Drop the references to the model and data (the env's ``close()`` calls this so
+        the simulator's memory can be freed). The solver cannot be used afterwards."""
+        self.model = None
+        self.data = None
 
     def site_pose(self):
         q = np.zeros(4)
@@ -95,13 +102,14 @@ class SiteIK:
         """The reference's ``ik_random_restarts``: try random starts until the pose is reached
         within ``success_threshold`` and ``accept(q)`` holds (e.g. clearance from the human).
 
-        Returns (success, q, restarts used). When no start succeeds (the target can lie just
-        outside the arm's reach), q is the closest solution that ``accept`` allows, or, if
-        none does, the closest one. The reference keeps the closest solution whether or not
-        it collides; keeping an accepted one avoids starting in contact with the person.
+        Returns (success, q, restarts used). When no start reaches the target (it can lie just
+        outside the arm's reach), q is the closest solution that ``accept`` allows. When no
+        solution at all passes ``accept``, q is None and the joints are put back where they were:
+        an unchecked pose is never returned (the reference keeps the closest solution whether
+        or not it collides; card #67 review, finding 3).
         """
+        q_entry = self.data.qpos[self.qadr].copy()
         best_ok, best_ok_err = None, np.inf
-        best_any, best_any_err = None, np.inf
         for r in range(max_restarts):
             q0 = self.sample_lower + (self.sample_upper - self.sample_lower) * rng.random(len(self.qadr))
             q, pos_err, rot_err = self.solve(target_pos, target_quat, q0, max_iters=max_iters)
@@ -113,9 +121,10 @@ class SiteIK:
                     return True, q, r + 1
             elif err < best_ok_err and (accept is None or accept(q)):
                 best_ok, best_ok_err = q, err
-            if err < best_any_err:
-                best_any, best_any_err = q, err
-        q = best_ok if best_ok is not None else best_any
-        self.data.qpos[self.qadr] = q
+        if best_ok is None:
+            self.data.qpos[self.qadr] = q_entry
+            self._update()
+            return False, None, max_restarts
+        self.data.qpos[self.qadr] = best_ok
         self._update()
-        return False, q, max_restarts
+        return False, best_ok, max_restarts
