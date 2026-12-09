@@ -55,7 +55,7 @@ tools/card67_mujoco_checks.py  numbers for the card #67 experiment note
 | World and settings | `p.connect(DIRECT)`, `resetSimulation`, `setTimeStep(0.02)`, `setGravity` on every reset | one compiled `MjModel` per (task, gender), deep-copied per env; `Simulator.reset` = `mj_resetData` + `apply_settings` (timestep, gravity) + `mj_forward`; `Simulator.step` checks the settings every step and raises if they changed |
 | Loading bodies | `loadURDF`, `createMultiBody` at reset | `MjSpec` composition once per model (`core/scene.py`), generated MJCF only |
 | Stepping | `stepSimulation` × `frame_skip` (5 × 0.02 s) | `mj_step` × 20 (0.005 s), then `mj_forward` so poses, velocities, contacts and contact forces belong to the new state |
-| Joint control | `setJointMotorControlArray(POSITION_CONTROL, positionGains=0.1, forces=200)` | position actuator per arm joint: `kp = 5 kv`, `kv = 200`, force limit ±200 N m, gravity compensation on arm bodies, 0.1 kg m² armature (section 4) |
+| Joint control | `setJointMotorControlArray(POSITION_CONTROL, positionGains=0.1, forces=200)` | position actuator per arm joint: `kp = 5 kv`, `kv = 150`, force limit ±200 N m, gravity compensation on arm bodies, 0.1 kg m² armature (section 4) |
 | Reading joints | `getJointStates` | `data.qpos[qposadr]` |
 | Setting joints | `resetJointState` | write `data.qpos`, then `mj_kinematics`/`mj_forward` |
 | Link pose | `getLinkState(...)[4:6]` (link frame), `[0:2]` (COM frame) | `data.xpos`, `data.xquat` (body frame = URDF link frame); `data.xipos` for the COM; sites for named points |
@@ -143,11 +143,19 @@ Differences, each a deliberate choice:
    arm servo.
 2. **Arm servo.** Bullet's position motor is a velocity constraint, `q̇ = 0.1 (q* − q)/0.02
    = 5 (q* − q)`, force limit 200, no steady-state error. MuJoCo: position actuator with
-   `kp/kv = 5 s⁻¹` (same rate), `kv = 200`, force limit ±200 N m, gravity compensation
-   on the arm bodies (no sag), 0.1 kg m² armature on each arm joint. The armature is not
-   in the URDF; without it the wrist roll (8 × 10⁻⁴ kg m²) and the force-limited servo
-   oscillated and MuJoCo diverged after 0.23 s of random actions. The step response
-   against PyBullet is in the experiment note (`servo.csv`).
+   `kp/kv = 5 s⁻¹` (same rate), `kv = 150` (so `kp = 750`), force limit ±200 N m, gravity
+   compensation on the arm bodies (no sag), 0.1 kg m² armature on each arm joint.
+   * The armature is not in the URDF. Without it the wrist roll (8 × 10⁻⁴ kg m²) and the
+     force-limited servo oscillated, and MuJoCo diverged after 0.23 s of random actions.
+   * `kv` is set so that the largest target step of one control step (0.25 rad) asks for
+     750 × 0.25 = 187.5 N m, under the 200 N m limit. With `kv = 200` the elbow servo
+     saturated in the first substep, overshot at 4 rad/s and reached 50 % of a step after
+     0.1 s instead of 39 % (`1 − e^{−0.5}`, the first-order response). With `kv = 150`
+     joints 1, 4 and 7 reach 38.8 %, 39.5 % and 39.6 %.
+   * Against PyBullet, from the same start and with the same constant action, the joint
+     angles agree within 0.011 rad over the first four control steps (`servo.csv`). From
+     step 5 the MuJoCo arm touches the human (the PyBullet side of that check loads the arm
+     alone) and the two diverge.
 3. **Gripper.** Fingers frozen at the task's opening (1 rad) as static geometry; the
    reference holds them with 500 N motors. The tool never touches them (excluded pairs,
    as in the reference).
@@ -217,5 +225,3 @@ New, filed from card #67 into the inbox:
   same random-action protocol over full episodes, choose `solref`/`solimp` (and decide
   whether the 1000 N limit is the right test when contact happens).
 * Rendering and a viewer for the MuJoCo envs (`rgb_array`, `env_viewer` equivalent).
-* Servo parity: fit `kv`/armature so the step response matches PyBullet's motor more
-  closely (see `servo.csv`).

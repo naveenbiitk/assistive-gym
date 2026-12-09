@@ -1,12 +1,16 @@
 """Card #67: numbers for the MuJoCo port's experiment note, compared with the PyBullet reference.
 
-    python tools/card67_mujoco_checks.py --out runs/2026-12-09-card67/checks [--only fk,human,servo,ik,forces,speed]
+    python tools/card67_mujoco_checks.py --out runs/2026-12-09-card67/checks [--only meshes,fk,human,servo,servo_step,ik,forces,forces_ref,speed]
 
 Writes one file per check into --out:
+  meshes.txt      Jaco collision boxes in PyBullet with the URDF's .dae meshes vs the .STL twins the MJCF uses
   fk.txt          Jaco link frames, MuJoCo vs PyBullet, 20 random joint settings (worst position / angle error)
   human.txt       seated human link frames, MuJoCo vs PyBullet, male and female
   servo.csv       same start pose and the same constant action for 10 steps in both simulators (no contact):
                   joint angles after each step, and the end-effector position difference
+  servo_step.csv  MuJoCo arm servo alone: each joint's response to a 0.25 rad target step (the largest one
+                  action can ask for), for kv 150 (used) and kv 200, against the first-order response of
+                  PyBullet's motor; plus random-action rollouts with the arm armature removed
   ik.csv          initial-pose IK per seed (MuJoCo): target, success, restarts, reset time
   forces.csv      per seed: peak force on the human over 10 and over 200 random steps (MuJoCo)
   forces_pybullet.csv  the same protocol on the PyBullet reference (ScratchItchJaco-v1)
@@ -38,6 +42,45 @@ def rot_angle(q_a, q_b):
     dq = np.zeros(4)
     mujoco.mju_mulQuat(dq, np.array([q_a[0], -q_a[1], -q_a[2], -q_a[3]]), np.asarray(q_b, dtype=np.float64))
     return 2 * np.arctan2(np.linalg.norm(dq[1:]), abs(dq[0]))
+
+
+def check_meshes(out, n_poses=20):
+    """The MJCF replaces each COLLADA mesh by its STL twin. Load the reference URDF in PyBullet twice,
+    once as is and once with the .dae names changed to .STL, and compare every link's collision AABB."""
+    import re
+    import tempfile
+    import pybullet as p
+    src = os.path.join(REF_ASSETS, 'jaco', 'j2s7s300_gym.urdf')
+    with tempfile.TemporaryDirectory() as tmp:
+        os.symlink(os.path.join(REF_ASSETS, 'jaco', 'meshes'), os.path.join(tmp, 'meshes'))
+        stl = os.path.join(tmp, 'j2s7s300_stl.urdf')
+        with open(src) as f_in, open(stl, 'w') as f_out:
+            f_out.write(re.sub(r'\.dae"', '.STL"', f_in.read()))
+        cid = p.connect(p.DIRECT)
+        a = p.loadURDF(src, useFixedBase=True, physicsClientId=cid)
+        b = p.loadURDF(stl, useFixedBase=True, basePosition=[0, 0, 0], physicsClientId=cid)
+        p.setCollisionFilterGroupMask(b, -1, 0, 0, physicsClientId=cid)
+        rng = np.random.default_rng(67)
+        worst, n = 0.0, 0
+        for _ in range(n_poses):
+            for j in range(p.getNumJoints(a, physicsClientId=cid)):
+                info = p.getJointInfo(a, j, physicsClientId=cid)
+                if info[2] == p.JOINT_REVOLUTE:
+                    q = rng.uniform(info[8], info[9])
+                    p.resetJointState(a, j, q, physicsClientId=cid)
+                    p.resetJointState(b, j, q, physicsClientId=cid)
+            p.performCollisionDetection(physicsClientId=cid)
+            for j in range(-1, p.getNumJoints(a, physicsClientId=cid)):
+                box_a = np.array(p.getAABB(a, j, physicsClientId=cid))
+                box_b = np.array(p.getAABB(b, j, physicsClientId=cid))
+                worst = max(worst, float(np.abs(box_a - box_b).max()))
+                n += 1
+        p.disconnect(cid)
+    with open(os.path.join(out, 'meshes.txt'), 'w') as f:
+        f.write('Jaco URDF in PyBullet with .dae vs .STL collision meshes, %d random joint settings (seed 67), '
+                'all links incl. base\n' % n_poses)
+        f.write('link AABBs compared %d\nworst AABB corner difference %.3e m\n' % (n, worst))
+    print('meshes', worst)
 
 
 def check_fk(out):
@@ -165,6 +208,78 @@ def check_servo(out, seed=0, steps=10):
         print('servo step %d: max joint diff %.4f rad, ee diff %.4f m' % (r[0], r[-4], r[-3]))
 
 
+def _set_servo(env, kv, armature=None):
+    m = env.sim.model
+    kp = env.robot.servo_rate * kv
+    m.actuator_gainprm[:, 0] = kp
+    m.actuator_biasprm[:, 1] = -kp
+    m.actuator_biasprm[:, 2] = -kv
+    if armature is not None:
+        m.dof_armature[env.robot_dofadr] = armature
+
+
+def check_servo_step(out, step=0.25, seed=0):
+    """Each arm joint alone gets a target `step` rad away from the seed-0 start (towards the inside of its
+    range); fraction of the step reached after 1, 4, 10 and 20 substeps (5, 20, 50, 100 ms) and the
+    largest overshoot of the joint velocity over the first-order value. PyBullet's motor gives
+    1 - exp(-5 t). Then 5 random-action episodes with armature 0 on the arm joints."""
+    from assistive_mujoco.core.sim import SimulationUnstable
+    rows = []
+    for kv in (150.0, 200.0):
+        env = ScratchItchJacoEnv()
+        env.reset(seed=seed)
+        _set_servo(env, kv)
+        m, d = env.sim.model, env.sim.data
+        for j in range(7):
+            env.reset(seed=seed)
+            q0 = d.qpos[env.robot_qadr].copy()
+            lo, hi = m.jnt_range[env.robot_joint_ids[j]] if m.jnt_limited[env.robot_joint_ids[j]] else (-np.inf, np.inf)
+            sign = 1.0 if q0[j] + step <= hi else -1.0
+            tgt = q0.copy()
+            tgt[j] += sign * step
+            d.ctrl[:] = tgt
+            frac, peak_v, sat = {}, 0.0, 0
+            for k in range(1, 21):
+                mujoco.mj_step(m, d)
+                f = sign * (d.qpos[env.robot_qadr[j]] - q0[j]) / step
+                v = sign * d.qvel[env.robot_dofadr[j]]
+                peak_v = max(peak_v, v / (5.0 * step))
+                sat += abs(d.actuator_force[j]) >= env.robot.motor_force_limit - 1e-6
+                if k in (1, 4, 10, 20):
+                    frac[k] = f
+            rows.append([kv, j + 1, '%.3f' % frac[1], '%.3f' % frac[4], '%.3f' % frac[10], '%.3f' % frac[20],
+                         '%.2f' % peak_v, sat])
+        env.close()
+    first_order = [1 - np.exp(-5 * t) for t in (0.005, 0.02, 0.05, 0.1)]
+    rows.append(['pybullet_first_order', 'all'] + ['%.3f' % x for x in first_order] + ['1.00', ''])
+    # random actions with the arm armature removed
+    lines = []
+    for s in range(5):
+        env = ScratchItchJacoEnv()
+        env.reset(seed=s)
+        _set_servo(env, env.robot.servo_kv, armature=0.0)
+        env.action_space.seed(s)
+        msg = 'stable for 200 steps'
+        for k in range(200):
+            try:
+                env.step(env.action_space.sample())
+            except SimulationUnstable:
+                msg = 'unstable (BADQACC) in control step %d, t = %.1f s' % (k + 1, (k + 1) * 0.1)
+                break
+        lines.append('armature 0, kv %g, seed %d: %s' % (env.robot.servo_kv, s, msg))
+        env.close()
+    with open(os.path.join(out, 'servo_step.csv'), 'w', newline='') as f:
+        w = csv.writer(f)
+        w.writerow(['kv', 'joint', 'frac_5ms', 'frac_20ms', 'frac_50ms', 'frac_100ms',
+                    'peak_velocity_over_first_order', 'substeps_at_force_limit'])
+        w.writerows(rows)
+    with open(os.path.join(out, 'servo_armature0.txt'), 'w') as f:
+        f.write('\n'.join(lines) + '\n')
+    for r in rows:
+        print(r)
+    print('\n'.join(lines))
+
+
 def check_ik(out, seeds=range(60)):
     env = ScratchItchJacoEnv()
     with open(os.path.join(out, 'ik.csv'), 'w', newline='') as f:
@@ -267,7 +382,7 @@ def check_speed(out, n_steps=2000):
     print('\n'.join(lines))
 
 
-CHECKS = dict(fk=check_fk, human=check_human, servo=check_servo, ik=check_ik, forces=check_forces,
+CHECKS = dict(meshes=check_meshes, fk=check_fk, human=check_human, servo=check_servo, servo_step=check_servo_step, ik=check_ik, forces=check_forces,
               forces_ref=check_forces_ref, speed=check_speed)
 
 
