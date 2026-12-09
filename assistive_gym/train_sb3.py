@@ -11,20 +11,30 @@ Usage:
 
 All settings live in the YAML config; the command line only adds the seed and
 the output folder. --seed is the run seed (default 0) when training, and the
-first episode seed (default 100000, must be >= 100000) when evaluating.
+first episode seed (default 100000, must be >= 100000) when evaluating. The
+optional config key ``env_module`` names the package that registers ``env_id``
+(default ``assistive_gym``; ``assistive_mujoco`` for the MuJoCo port, card #67);
+it is imported in the trainer and in every worker.
 
 The run folder must not exist yet (write log files next to it, not into it).
 It gets: config.yaml (copy, with the seed), progress.csv (SB3 logger), monitor
 CSVs (one per worker), model.zip (final checkpoint), checkpoints/ (periodic),
 versions.txt. Worker env seeds are seed * 1000 + rank.
 """
-import argparse, os, platform, shutil, sys, time
+import argparse, importlib, os, platform, shutil, sys, time
 
 import numpy as np
 import yaml
 import gymnasium as gym
 
-import assistive_gym  # noqa: F401  (registers the envs)
+import assistive_gym  # noqa: F401  (registers the PyBullet envs; no pybullet import until gym.make)
+
+DEFAULT_ENV_MODULE = 'assistive_gym'
+
+
+def register_envs(module_name=None):
+    """Import the package that registers the config's env ids (config key ``env_module``)."""
+    return importlib.import_module(module_name or DEFAULT_ENV_MODULE)
 
 ALGOS = ('ppo', 'sac')
 
@@ -60,12 +70,14 @@ def seed_workers(model, seed):
     return model.get_env().seed(worker_seed(seed, 0))
 
 
-def make_env(env_id, rank=0, seed=0, monitor_dir=None):
+def make_env(env_id, rank=0, seed=0, monitor_dir=None, env_module=None):
     """Factory for one env, wrapped in Monitor so episode returns are logged.
-    `seed` is the run seed; the worker's env seed is worker_seed(seed, rank)."""
+    `seed` is the run seed; the worker's env seed is worker_seed(seed, rank).
+    `env_module` is imported in the worker so `env_id` is registered there."""
     from stable_baselines3.common.monitor import Monitor
 
     def _init():
+        register_envs(env_module)
         env = gym.make(env_id)
         if monitor_dir is not None:
             env = Monitor(env, os.path.join(monitor_dir, str(rank)), info_keywords=('task_success',))
@@ -75,8 +87,8 @@ def make_env(env_id, rank=0, seed=0, monitor_dir=None):
     return _init
 
 
-def write_versions(path):
-    import torch, stable_baselines3, pybullet  # noqa: F401
+def write_versions(path, env_module=None):
+    import torch, stable_baselines3  # noqa: F401
     lines = [
         'python %s' % platform.python_version(),
         'platform %s' % platform.platform(),
@@ -84,8 +96,18 @@ def write_versions(path):
         'gymnasium %s' % gym.__version__,
         'stable_baselines3 %s' % stable_baselines3.__version__,
         'torch %s (cuda available: %s)' % (torch.__version__, torch.cuda.is_available()),
-        'pybullet API %s' % pybullet.getAPIVersion(),
+        'env_module %s' % (env_module or DEFAULT_ENV_MODULE),
     ]
+    try:  # the PyBullet reference
+        import pybullet
+        lines.append('pybullet API %s' % pybullet.getAPIVersion())
+    except ImportError:
+        lines.append('pybullet not installed')
+    try:  # the MuJoCo port (card #67)
+        import mujoco
+        lines.append('mujoco %s' % mujoco.__version__)
+    except ImportError:
+        lines.append('mujoco not installed')
     try:
         import keras
         lines.append('keras %s (backend %s)' % (keras.__version__, keras.backend.backend()))
@@ -122,6 +144,8 @@ def train(cfg, seed, out_dir, resume_from=None):
     algo = cfg['algo'].lower()
     assert algo in ALGOS, 'algo must be one of %s' % (ALGOS,)
     env_id = cfg['env_id']
+    env_module = cfg.get('env_module')
+    register_envs(env_module)
     if 'Human' in env_id:
         sys.exit('%s is a cooperative (multi-agent) env; SB3 trains single-agent envs only.' % env_id)
 
@@ -137,11 +161,11 @@ def train(cfg, seed, out_dir, resume_from=None):
     cfg = dict(cfg, seed=seed)
     with open(os.path.join(out_dir, 'config.yaml'), 'w') as f:
         yaml.safe_dump(cfg, f, sort_keys=False)
-    write_versions(os.path.join(out_dir, 'versions.txt'))
+    write_versions(os.path.join(out_dir, 'versions.txt'), env_module)
     monitor_dir = os.path.join(out_dir, 'monitor')
     os.makedirs(monitor_dir, exist_ok=True)
 
-    fns = [make_env(env_id, rank=i, seed=seed, monitor_dir=monitor_dir) for i in range(n_envs)]
+    fns = [make_env(env_id, rank=i, seed=seed, monitor_dir=monitor_dir, env_module=env_module) for i in range(n_envs)]
     venv = SubprocVecEnv(fns, start_method='forkserver') if n_envs > 1 else DummyVecEnv(fns)
 
     model = build_model(cfg, seed, venv, resume_from)
@@ -168,6 +192,7 @@ def evaluate(cfg, model_path, n_episodes, seed, out_csv=None):
         sys.exit('Evaluation seed %d may replay training scenes (training uses seeds run_seed*%d+rank, below %d). Use --seed >= %d.'
                  % (seed, WORKER_SEED_STRIDE, EVAL_SEED_OFFSET, EVAL_SEED_OFFSET))
     model = _algo_class(algo).load(model_path, device=cfg.get('device', 'auto'))
+    register_envs(cfg.get('env_module'))
     env = gym.make(cfg['env_id'])
     rows = []
     for ep in range(n_episodes):
