@@ -8,7 +8,8 @@ segfault in one env does not stop the sweep, and memory is returned between envs
 Writes env_sweep.csv and env_sweep.md in --out, plus one log per env in logs/.
 Checks per env: gym.make; reset(seed=...) returns (obs, info); N random steps
 each return a 5-tuple; obs inside observation_space (single-agent envs);
-same seed gives the same first observation.
+same seed gives the same first observation (same shape and values). The API
+result does not depend on the space or seed checks.
 """
 import argparse, csv, json, os, subprocess, sys, time
 
@@ -51,10 +52,15 @@ def check_one(env_id, steps, seed):
         r['step_ok'] = True
         r['step_s_per_step'] = round((time.time() - t) / max(r['steps_done'], 1), 4)
         r['obs_in_space'] = '' if in_space is None else in_space
+        # API only: make, reset tuple, 5-tuple steps. Recorded before the repeat reset, whose result is the seed column.
+        r['api_ok'] = True
         stage = 'seed'
-        obs_a, _ = env.reset(seed=seed)
-        r['seed_repeatable'] = bool(np.allclose(np.asarray(obs0, dtype=float), np.asarray(obs_a, dtype=float))) if single else ''
-        r['api_ok'] = True  # API only: make, reset tuple, 5-tuple steps. Space and seed checks are separate columns.
+        if single:
+            r['seed_repeatable'] = False  # stays False if the repeat reset raises
+            obs_a, _ = env.reset(seed=seed)
+            a, b = np.asarray(obs0, dtype=float), np.asarray(obs_a, dtype=float)
+            r['seed_repeatable'] = bool(a.shape == b.shape and np.allclose(a, b))  # no broadcasting across shapes
+        stage = 'close'
         env.close()
     except BaseException as e:  # noqa: BLE001 - record everything, including asserts
         r['error'] = '%s at %s: %s' % (type(e).__name__, stage, str(e).strip().splitlines()[-1][:200] if str(e).strip() else '')
