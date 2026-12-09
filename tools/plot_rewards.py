@@ -2,12 +2,12 @@
 
     python tools/plot_rewards.py runs/<run> [--window 20]
 
-Episodes from all workers are ordered by finish time; x is cumulative env
+Episodes from all workers are ordered by absolute finish time (Monitor t_start + t); x is cumulative env
 steps. Plots each episode's return (points) and a rolling median (line) on a
 symlog axis, because a few episodes with contact-force blow-ups reach -1e12, and
 writes reward_curve.pdf/.png and episodes.csv into the run folder.
 """
-import argparse, glob, os
+import argparse, glob, json, os
 import pandas as pd
 import matplotlib
 matplotlib.use('Agg')
@@ -19,10 +19,13 @@ p.add_argument('--window', type=int, default=20)
 a = p.parse_args()
 frames = []
 for f in sorted(glob.glob(os.path.join(a.run, 'monitor', '*.monitor.csv'))):
+    with open(f) as fh:
+        t_start = json.loads(fh.readline().lstrip('#'))['t_start']  # Monitor header: absolute start time (s since epoch)
     d = pd.read_csv(f, skiprows=1)
+    d['t_abs'] = t_start + d['t']  # t is seconds since this worker's own start
     d['worker'] = os.path.basename(f).split('.')[0]
     frames.append(d)
-ep = pd.concat(frames).sort_values('t').reset_index(drop=True)
+ep = pd.concat(frames).sort_values('t_abs', kind='stable').reset_index(drop=True)
 ep['env_steps'] = ep['l'].cumsum()
 ep['rolling_median_r'] = ep['r'].rolling(a.window, min_periods=1).median()
 ep['blowup'] = ep['r'] < -1e4
