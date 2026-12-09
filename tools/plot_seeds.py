@@ -2,13 +2,14 @@
 
     python tools/plot_seeds.py runs/<run>/seed0 runs/<run>/seed1 runs/<run>/seed2 --out runs/<run> [--bin 50000]
 
-Reads each seed's monitor/*.monitor.csv, orders episodes by finish time, and
-bins them by cumulative env steps (--bin). Per bin and seed: median episode
+Reads each seed's monitor/*.monitor.csv, orders episodes by absolute finish
+time (header t_start + column t, which is relative to each worker's own start;
+card #44 review, finding 3), and bins them by cumulative env steps (--bin). Per bin and seed: median episode
 return. Writes seeds_binned.csv (bin end, seed, median return, episodes, share
 of episodes with return < -1e4) and reward_curve_seeds.pdf/.png: one thin line
 per seed and the mean over seeds with min-max band. Prints the last bin.
 """
-import argparse, glob, os
+import argparse, glob, json, os
 import numpy as np
 import pandas as pd
 import matplotlib
@@ -23,8 +24,14 @@ a = p.parse_args()
 
 rows = []
 for run in a.runs:
-    frames = [pd.read_csv(f, skiprows=1) for f in sorted(glob.glob(os.path.join(run, 'monitor', '*.monitor.csv')))]
-    ep = pd.concat(frames).sort_values('t').reset_index(drop=True)
+    frames = []
+    for f in sorted(glob.glob(os.path.join(run, 'monitor', '*.monitor.csv'))):
+        with open(f) as fh:
+            t_start = json.loads(fh.readline().lstrip('#'))['t_start']  # Monitor header: absolute start time (s since epoch)
+        d = pd.read_csv(f, skiprows=1)
+        d['t_abs'] = t_start + d['t']  # t is seconds since this worker's own start
+        frames.append(d)
+    ep = pd.concat(frames).sort_values('t_abs', kind='stable').reset_index(drop=True)
     ep['env_steps'] = ep['l'].cumsum()
     ep['bin_end'] = ((ep['env_steps'] - 1) // a.bin + 1) * a.bin
     for b, g in ep.groupby('bin_end'):

@@ -96,6 +96,7 @@ class Robot(Agent):
         orient_orig = target_orient
         best_ik_angles = None
         best_ik_distance = 0
+        rejected_ik_angles = None  # card #44: first candidate that reached the target but failed the collision check
         for r in range(max_ik_random_restarts):
             target_joint_angles = self.ik(self.right_end_effector if right else self.left_end_effector, target_pos, target_orient, ik_indices=self.right_arm_ik_indices if right else self.left_arm_ik_indices, max_iterations=max_iterations, half_range=self.half_range, randomize_limits=(randomize_limits and r >= 10))
             self.set_joint_angles(self.right_arm_joint_indices if right else self.left_arm_joint_indices, target_joint_angles)
@@ -108,6 +109,8 @@ class Robot(Agent):
                         # Card #44: keep human_clearance (m) from the human, not just no contact
                         dists_list.append(self.get_closest_points(obj, distance=human_clearance if (human is not None and obj is human) else 0)[-1])
                     if not all(not d for d in dists_list):
+                        if rejected_ik_angles is None:
+                            rejected_ik_angles = target_joint_angles
                         continue
                 gripper_pos, gripper_orient = self.get_pos_orient(self.right_end_effector if right else self.left_end_effector)
                 if np.linalg.norm(target_pos - np.array(gripper_pos)) < success_threshold and (target_orient is None or np.linalg.norm(target_orient - np.array(gripper_orient)) < success_threshold or np.isclose(np.linalg.norm(target_orient - np.array(gripper_orient)), 2, atol=success_threshold)):
@@ -116,6 +119,14 @@ class Robot(Agent):
             if best_ik_angles is None or np.linalg.norm(target_pos - np.array(gripper_pos)) < best_ik_distance:
                 best_ik_angles = target_joint_angles
                 best_ik_distance = np.linalg.norm(target_pos - np.array(gripper_pos))
+        if best_ik_angles is None:
+            # Card #44: every candidate reached the target but failed the collision
+            # check, so no fallback was recorded and set_joint_angles got None
+            # (TypeError). Leave the first rejected candidate in place and report
+            # failure; the caller's own pose check rejects it.
+            best_ik_angles = rejected_ik_angles
+        if best_ik_angles is None:
+            raise ValueError('ik_random_restarts: max_ik_random_restarts must be >= 1, got %r' % max_ik_random_restarts)
         self.set_joint_angles(self.right_arm_joint_indices if right else self.left_arm_joint_indices, best_ik_angles)
         return False, np.array(best_ik_angles)
 
