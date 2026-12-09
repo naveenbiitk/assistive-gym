@@ -82,8 +82,8 @@ tools/card67_mujoco_checks.py  numbers for the card #67 experiment note
   URDF importer, `fusestatic=false` so the end-effector (PyBullet link 8) and finger-tip
   frames stay bodies. MuJoCo cannot read COLLADA; each `.dae` is replaced by its `.STL`
   twin from the same folder. Loading the URDF in PyBullet with DAE and with STL meshes
-  gives link bounding boxes that agree to 0.015 mm at 5 random poses (card #67 log), so the
-  collision geometry is the same. Zero-size boxes of the end-effector link are dropped.
+  gives link collision boxes that agree to 0.015 mm at 20 random poses (`meshes.txt`), so
+  the collision geometry is the same. Zero-size boxes of the end-effector link are dropped.
   Geoms are named `<link>_collision<k>` / `<link>_visual<k>`; a site `end_effector`
   marks link 8. Actuators, armature, gravity compensation and the finger pose are task
   settings added by `robots/jaco.py`, not part of the asset.
@@ -145,13 +145,15 @@ Differences, each a deliberate choice:
    = 5 (q* − q)`, force limit 200, no steady-state error. MuJoCo: position actuator with
    `kp/kv = 5 s⁻¹` (same rate), `kv = 150` (so `kp = 750`), force limit ±200 N m, gravity
    compensation on the arm bodies (no sag), 0.1 kg m² armature on each arm joint.
-   * The armature is not in the URDF. Without it the wrist roll (8 × 10⁻⁴ kg m²) and the
-     force-limited servo oscillated, and MuJoCo diverged after 0.23 s of random actions.
+   * The armature is not in the URDF. Without it the light wrist links (8 × 10⁻⁴ kg m² about
+     the roll axis) and the force-limited servo are unstable: 3 of 5 random-action episodes
+     hit MuJoCo's QACC divergence within 1.3 s (`servo_armature0.txt`).
    * `kv` is set so that the largest target step of one control step (0.25 rad) asks for
-     750 × 0.25 = 187.5 N m, under the 200 N m limit. With `kv = 200` the elbow servo
-     saturated in the first substep, overshot at 4 rad/s and reached 50 % of a step after
-     0.1 s instead of 39 % (`1 − e^{−0.5}`, the first-order response). With `kv = 150`
-     joints 1, 4 and 7 reach 38.8 %, 39.5 % and 39.6 %.
+     750 × 0.25 = 187.5 N m, under the 200 N m limit. Response of each joint alone to a
+     0.25 rad step (`servo_step.csv`): with `kv = 150` all seven joints reach 38.8–39.6 % of
+     the step after 0.1 s (PyBullet's first-order motor: 1 − e^{−0.5} = 39.3 %) and never
+     reach the force limit; with `kv = 200` joints 3–7 saturate for 4–20 of the 20 substeps,
+     overshoot (peak speed up to 7.9 × the first-order value) and reach 51.5–72.0 %.
    * Against PyBullet, from the same start and with the same constant action, the joint
      angles agree within 0.011 rad over the first four control steps (`servo.csv`). From
      step 5 the MuJoCo arm touches the human (the PyBullet side of that check loads the arm
@@ -190,7 +192,35 @@ Differences, each a deliberate choice:
     reference returns `{}`).
 12. **No rendering yet.** `render_mode` is `None` only; no GUI path (follow-up below).
 
-## 5. Human model plan
+## 5. Checks against the reference (card #67)
+
+Produced by `tools/card67_mujoco_checks.py` and the test suite on the jetson (Orin Nano,
+CPU). The files are in the research hub under
+`projects/hri-assistive-sim/experiments/files/2026-12-09-card67-*`; the record is
+`experiments/2026-12-09-card67-mujoco-scratchitch-smoke.md`.
+
+| Check | MuJoCo port | PyBullet reference | File |
+| --- | --- | --- | --- |
+| Jaco link frames, 20 random joint settings | worst 1.0e-7 m, 1.5e-6 rad | (the reference) | `checks/fk.txt` |
+| Seated human link frames, male / female | worst 5.6e-8 / 2.4e-8 m, 8.0e-8 rad | (the reference) | `checks/human.txt` |
+| Jaco collision boxes, `.dae` vs `.STL` (in PyBullet) | 1.5e-5 m | | `checks/meshes.txt` |
+| Same start and action, joint angles after 1–4 steps | within 0.011 rad | | `checks/servo.csv` |
+| Initial-pose IK success, seeds 0–39 | 37 / 40 (fails 11, 28, 34) | 36 / 40 (fails 11, 28, 34, 35) | `checks/ik.csv`, `ref_ik_rate_0_40.jsonl` |
+| Reset time, seeds 0–39, mean | 0.26 s | 2.86 s | same |
+| Peak force on the human, 100 seeds × 10 random steps | max 312 N, 0 seeds over 1000 N | max 0 N, 0 seeds over 1000 N | `checks/forces.csv`, `checks/forces_pybullet.csv` |
+| Same, 100 seeds × 200 random steps | max 4326 N, 13 seeds over 1000 N | max 2034 N, 17 seeds over 1000 N | same |
+| Same, seeds with any contact on the human / peak tool force | 40 / 1724 N | 46 / 191 N | `checks/forces_summary.txt` |
+| Steps/s, one process, random actions incl. resets | 369 | 41.5 | `checks/speed.txt` |
+| PPO 50k steps, 4 workers (card #30 config) | 53,248 steps in 273.4 s (195 /s) | 53,248 in 924.5 s (57.6 /s; card #30, before the card #60 fix: dt 1/240, no gravity) | `ppo-smoke/` |
+
+The force numbers are not a parity result: contact parameters were not calibrated on this
+card (difference 6), and the forces depend on how hard random actions drive the arm into
+the person. Both simulators reach over 1000 N on the human in long random episodes, at
+similar rates. The tool force differs most (peak 1724 N vs 191 N): the port's tool is
+rigid, the reference's is held by a fixed constraint limited to 500 N. Whether that
+constraint is the reason was not checked; the contact-force calibration card should.
+
+## 6. Human model plan
 
 * Now (card #67): capsule human from the reference's numbers, 40 joints in the asset,
   frozen in the task's pose at build time. Two compiled models per task (male, female),
@@ -204,7 +234,7 @@ Differences, each a deliberate choice:
 * SMPL-X mesh humans (`*Mesh` envs) stay out of scope until the SMPL registration
   question is answered by the owner.
 
-## 6. Not ported, and why
+## 7. Not ported, and why
 
 * Other robots (PR2, Baxter, Sawyer, Stretch, Panda), mobile-base TOC placement: card #68.
 * Other tasks (Feeding, Drinking: #70; BedBathing, ArmManipulation: #71; Dressing on
@@ -215,7 +245,7 @@ Differences, each a deliberate choice:
 * GPU backends (MJX, Warp): later, behind `core/sim.py`.
 * `arm_manipulation` pressure terms of `human_preferences`: with #71.
 
-## 7. Follow-up cards this implies
+## 8. Follow-up cards this implies
 
 Existing: #68 robots, #69 human, #70 Feeding/Drinking, #71 BedBathing/ArmManipulation,
 #72 Dressing, #73 PPO 3 × 1M MuJoCo vs PyBullet, #74 packaging/CI/legacy.
