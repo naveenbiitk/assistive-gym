@@ -145,8 +145,9 @@ Differences, each a deliberate choice:
    = 5 (q* − q)`, force limit 200, no steady-state error. MuJoCo: position actuator with
    `kp/kv = 5 s⁻¹` (same rate), `kv = 150` (so `kp = 750`), force limit ±200 N m, gravity
    compensation on the arm bodies (no sag), 0.1 kg m² armature on each arm joint.
-   * The armature is not in the URDF. Without it the light wrist links (8 × 10⁻⁴ kg m² about
-     the roll axis) and the force-limited servo are unstable: 3 of 5 random-action episodes
+   * The armature is not in the URDF. Without it the light wrist links (principal inertias
+     9.3 × 10⁻⁵ to 5.8 × 10⁻⁴ kg m² for links 6 and 7, `assets/jaco/jaco.xml` from the
+     URDF) and the force-limited servo are unstable: 3 of 5 random-action episodes
      hit MuJoCo's QACC divergence within 1.3 s (`servo_armature0.txt`).
    * `kv` is set so that the largest target step of one control step (0.25 rad) asks for
      750 × 0.25 = 187.5 N m, under the 200 N m limit. Response of each joint alone to a
@@ -168,16 +169,19 @@ Differences, each a deliberate choice:
    human static with mass-0 links and, since card #44, sends it no motor commands; the
    sampled impairment has no effect in either. Masses and inertias are defined (COM at
    the link frame, as in the reference) but unused while frozen.
-6. **Contacts.** MuJoCo soft contacts with default `solref`/`solimp`; one contact per
-   convex pair (Bullet keeps up to 4 manifold points). The contact position is the
-   midpoint between the surfaces, not the point on the human. Forces are read after the
-   control step at the final state (`mj_forward`), Bullet reports the last substep's.
-   Per-contact numbers therefore differ; the totals are compared in the experiment note.
+6. **Contacts.** MuJoCo soft contacts with default `solref`/`solimp`. How many contact
+   points each engine reports per pair of shapes was not compared. The contact position
+   is MuJoCo's `contact.pos` (between the two surfaces), not the point on the human that
+   the reference reads. Forces are read after the control step at the final state
+   (`mj_forward`); the reference calls `getContactPoints` after its last `stepSimulation`
+   (`agent.py` `get_contact_points`). Per-contact numbers therefore differ; the totals
+   are compared in section 5.
 7. **IK.** Damped least squares with active-set joint limits, rotation error weighted ½
    (the success test compares quaternions, about half the angle), starts drawn over each
    joint's range, at most 100 restarts (reference: PyBullet's IK, 1000 restarts × 3
-   attempts, plus a quirk that narrows the limits towards 0 after 10 restarts, not
-   ported). Same success test (1 cm and `|q* − q| < 0.01`) and same clearance (robot and
+   attempts, `env.py` `init_robot_pose`; from the 11th restart it draws each IK limit
+   between 0 and the joint limit, `robot.py` `ik_random_restarts` and `agent.py` `ik`;
+   not ported). Same success test (1 cm and `|q* − q| < 0.01`) and same clearance (robot and
    tool ≥ 5 cm from the human, not touching the wheelchair). When no start succeeds the
    port keeps the closest pose that respects the clearance; the reference keeps the
    closest pose even if it touches the person. Some targets are out of reach in both
@@ -215,8 +219,8 @@ CPU). The files are in the research hub under
 
 The force numbers are not a parity result: contact parameters were not calibrated on this
 card (difference 6), and the forces depend on how hard random actions drive the arm into
-the person. Both simulators reach over 1000 N on the human in long random episodes, at
-similar rates. The tool force differs most (peak 1724 N vs 191 N): the port's tool is
+the person. Both simulators reach over 1000 N on the human in long random episodes (13 and
+17 of 100 seeds; too few to call the rates equal or different). The tool force differs most (peak 1724 N vs 191 N): the port's tool is
 rigid, the reference's is held by a fixed constraint limited to 500 N. Whether that
 constraint is the reason was not checked; the contact-force calibration card should.
 
