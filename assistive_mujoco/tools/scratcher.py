@@ -19,8 +19,15 @@ TARGET_GEOMS = (PREFIX + 'scratcher_shaft', PREFIX + 'scratcher_tip')
 
 
 def attach_to_robot(spec: mujoco.MjSpec, robot, task: str):
-    parent = spec.body(robot.n(robot.end_effector_body))
-    attach_asset(spec, ASSET, PREFIX, robot.tool_pos_offset[task], quat_from_euler(robot.tool_orient_offset[task]),
-                 parent=parent)
+    """Weld the tool to the robot's tool link (upstream ``Tool.init``): at the task's offsets from the
+    link's centre-of-mass frame (PyBullet's constraint parent frame; site ``tool_mount`` of the
+    card #68 robots, rotated on the Baxter and Sawyer; the Jaco's link 8 frame is its own). No
+    contact with upstream's gripper collision links; zero gravity on the tool for every robot."""
+    parent = spec.body(robot.n(robot.tool_body))
+    if robot.tool_mount_site is None:
+        pos, quat = robot.tool_pos_offset[task], quat_from_euler(robot.tool_orient_offset[task])
+    else:
+        pos, quat = robot.tool_pose_in_body(task)
+    attach_asset(spec, ASSET, PREFIX, pos, quat, parent=parent)
     exclude_contacts(spec, [BODY], [robot.n(b) for b in robot.gripper_bodies])
     spec.body(BODY).gravcomp = 1.0   # upstream: tool.set_gravity(0, 0, 0)

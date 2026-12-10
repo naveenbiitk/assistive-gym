@@ -16,6 +16,13 @@ What it does
   in PyBullet, to 0.015 mm; see docs/mujoco-migration.md). Zero-size boxes of the
   end-effector link are dropped. Actuators, gravity compensation and the gripper pose
   are added per task by the scene builder, not here.
+* PR2, Baxter, Sawyer, Panda, Stretch (``<robot>/<robot>.xml``, card #68): the URDFs upstream
+  loads, read with the same importer (:func:`build_robot`). Visual elements are dropped and the
+  collision geoms are drawn; each collision mesh is stored as its convex hull (what Bullet and
+  MuJoCo both collide with); zero-thickness meshes are dropped; unphysical or placeholder inertia
+  tensors are replaced by the collision shapes'. Sites ``base_frame`` and ``tool_mount`` mark the
+  root and tool links' ``<inertial>`` frames, which PyBullet uses as the base pose and as a
+  constraint's parent frame; ``end_effector`` marks the end-effector link.
 * Wheelchair (``wheelchair/wheelchair.xml``): ``wheelchair_jaco.urdf``. The VHACD
   collision OBJ is split into one mesh per convex part (Bullet builds one convex hull
   per OBJ object; MuJoCo one per mesh), the visual OBJ is copied, scale 0.15.
@@ -43,7 +50,7 @@ import numpy as np
 import mujoco
 
 from ..core.transforms import quat_from_euler, quat_mul, rotate
-from ..human.builder import build_human_spec
+from ..human.builder import build_human_spec, set_inertia_from_geometry
 from ..human.params import human_params
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -166,6 +173,206 @@ def build_jaco(out_dir: str):
     _write_xml(spec, os.path.join(out_dir, 'jaco', 'jaco.xml'), 'assistive_gym/envs/assets/jaco/j2s7s300_gym.urdf')
 
 
+# --------------------------------------------------------------------------- other robots (card #68)
+# name -> (URDF under assistive_gym/envs/assets, tool link, end-effector link). The tool and end-effector
+# links are the child links of upstream's left_tool_joint and left_end_effector joint indices
+# (``agents/<robot>.py``; ScratchItch uses robot_arm = 'left'), read off PyBullet's joint table.
+ROBOT_URDFS = {
+    'pr2': ('PR2/pr2_no_torso_lift_tall.urdf', 'l_gripper_tool_frame', 'l_gripper_tool_frame'),
+    'baxter': ('baxter/baxter_custom.urdf', 'left_gripper_base', 'left_gripper'),
+    'sawyer': ('sawyer/sawyer.urdf', 'right_gripper_base', 'right_gripper'),
+    'panda': ('panda/panda.urdf', 'panda_fingercenter', 'panda_fingercenter'),
+    'stretch': ('stretch/stretch_uncalibrated.urdf', 'link_grasp_center', 'link_grasp_center'),
+}
+
+
+FLAT_MESH_TOLERANCE = 1e-5   # m: a collision mesh thinner than this in some axis is dropped (build_robot)
+PLACEHOLDER_GYRATION = 0.3   # m: see build_robot, inertia
+PLACEHOLDER_MAX_MASS = 5.0   # kg
+
+
+def read_mesh_vertices(path: str, scale=(1.0, 1.0, 1.0)) -> np.ndarray:
+    """Vertices (n x 3, metres) of an STL (binary or ASCII), OBJ or COLLADA file, times ``scale``.
+    COLLADA: the ``<float_array>`` of every ``*-positions`` source, with the file's unit; only files
+    whose scene nodes have identity transforms are accepted (Baxter's two collision meshes)."""
+    ext = os.path.splitext(path)[1].lower()
+    if ext == '.stl':
+        with open(path, 'rb') as f:
+            data = f.read()
+        n = int(np.frombuffer(data[80:84], dtype='<u4')[0]) if len(data) >= 84 else -1
+        if len(data) == 84 + 50 * n:
+            rec = np.frombuffer(data[84:], dtype=np.dtype([('n', '<f4', 3), ('v', '<f4', (3, 3)), ('a', '<u2')]))
+            verts = rec['v'].reshape(-1, 3).astype(np.float64)
+        else:
+            verts = np.array([[float(x) for x in line.split()[1:4]] for line in data.decode('ascii', 'replace').splitlines()
+                              if line.strip().startswith('vertex')])
+    elif ext == '.obj':
+        with open(path) as f:
+            verts = np.array([[float(x) for x in line.split()[1:4]] for line in f if line.startswith('v ')])
+    elif ext == '.dae':
+        root = ET.parse(path).getroot()
+        ns = {'c': root.tag[1:root.tag.index('}')]} if root.tag.startswith('{') else {'c': ''}
+        q = (lambda t: 'c:' + t) if ns['c'] else (lambda t: t)
+        unit = root.find('%s/%s' % (q('asset'), q('unit')), ns)
+        meter = float(unit.get('meter', 1.0)) if unit is not None else 1.0
+        for m in root.iter():
+            if m.tag.endswith('matrix'):
+                if not np.allclose([float(x) for x in m.text.split()], np.eye(4).ravel()):
+                    raise ValueError('%s: node transforms are not supported' % path)
+            elif m.tag.endswith(('translate', 'rotate', 'scale')) and m.tag.split('}')[-1] in ('translate', 'rotate', 'scale'):
+                raise ValueError('%s: node transforms are not supported' % path)
+        arrays = [fa for fa in root.iter() if fa.tag.endswith('float_array') and 'position' in (fa.get('id') or '').lower()]
+        verts = np.concatenate([np.array(fa.text.split(), dtype=np.float64).reshape(-1, 3) for fa in arrays]) * meter
+    else:
+        raise ValueError('unsupported mesh format: %s' % path)
+    return verts * np.asarray(scale, dtype=np.float64)
+
+
+def write_hull_obj(path: str, verts: np.ndarray):
+    """The convex hull of ``verts`` as an OBJ (outward triangles). Bullet collides with the convex hull
+    of a URDF mesh (``btConvexHullShape``) and so does MuJoCo, so storing only the hull keeps the
+    collision geometry and drops the rest of the file (card #68: the Stretch's STLs are 9.6 MB)."""
+    from scipy.spatial import ConvexHull  # build-time dependency only
+    verts = np.round(np.asarray(verts, dtype=np.float64), 6)
+    hull = ConvexHull(verts)
+    used = sorted(set(hull.simplices.ravel()))
+    remap = {old: new + 1 for new, old in enumerate(used)}
+    centre = verts[used].mean(axis=0)
+    faces = []
+    for simplex in hull.simplices:
+        a, b, c = verts[simplex]
+        if np.dot(np.cross(b - a, c - a), a - centre) < 0:
+            simplex = simplex[[0, 2, 1]]
+        faces.append([remap[i] for i in simplex])
+    write_obj(path, [verts[i] for i in used], faces)
+
+
+def _origin(el):
+    o = el.find('origin') if el is not None else None
+    xyz = [float(v) for v in o.get('xyz', '0 0 0').split()] if o is not None else [0.0, 0.0, 0.0]
+    rpy = [float(v) for v in o.get('rpy', '0 0 0').split()] if o is not None else [0.0, 0.0, 0.0]
+    return xyz, rpy
+
+
+def build_robot(out_dir: str, name: str):
+    """One robot of :data:`ROBOT_URDFS` (card #68), read with MuJoCo's URDF importer as the Jaco:
+
+    * visual elements are dropped (most are COLLADA, which MuJoCo cannot read, and the rest are
+      large); the collision geoms are drawn instead (geom group 0);
+    * every collision mesh is replaced by its convex hull (:func:`write_hull_obj`), with the URDF's
+      mesh scale applied;
+    * sites: ``base_frame`` at the root link's ``<inertial>`` origin and ``tool_mount`` at the tool
+      link's: PyBullet's base pose (``resetBasePositionAndOrientation``, ``getBasePositionAndOrientation``)
+      and a constraint's parent frame are centre-of-mass frames, i.e. these frames (card #68 checks);
+      ``end_effector`` at the end-effector link's frame (``getLinkState(...)[4:6]``);
+    * ``<mimic>`` tags are dropped (Bullet ignores them; MuJoCo would add joint equalities);
+    * joint limits, damping and the URDF's masses and inertia tensors are kept, except tensors that
+      are not physical (below).
+    Gravity compensation, servos, frozen joints and mass changes are task settings (``robots/``)."""
+    urdf_rel, tool_link, ee_link = ROBOT_URDFS[name]
+    urdf = os.path.join(REF_ASSETS, urdf_rel)
+    src_dir = os.path.dirname(urdf)
+    meshdir = os.path.join(out_dir, name, 'meshes')
+    os.makedirs(meshdir, exist_ok=True)
+    root = ET.parse(urdf).getroot()
+    hulls = {}   # (source path, scale) -> written file name
+    for link in root.findall('link'):
+        for el in link.findall('visual'):
+            link.remove(el)
+        for el in link.findall('collision'):
+            mesh = el.find('geometry/mesh')
+            if mesh is None:
+                continue
+            src = os.path.normpath(os.path.join(src_dir, mesh.get('filename').replace('package://', '')))
+            scale = tuple(float(v) for v in mesh.get('scale', '1 1 1').split())
+            key = (src, scale)
+            if key not in hulls:
+                verts = read_mesh_vertices(src, scale)
+                if np.ptp(verts, axis=0).min() < FLAT_MESH_TOLERANCE:
+                    # a zero-thickness mesh has no volume to collide with (the Stretch's two ArUco
+                    # markers on the base, 6 x 6 cm, 0 m thick); MuJoCo cannot make a hull of it
+                    link.remove(el)
+                    continue
+                stem = os.path.splitext(os.path.basename(src))[0].lower()
+                if scale != (1.0, 1.0, 1.0):
+                    stem += '_scaled'
+                fname = stem + '.obj'
+                k = 1
+                while fname in hulls.values():
+                    k += 1
+                    fname = '%s_%d.obj' % (stem, k)
+                write_hull_obj(os.path.join(meshdir, fname), verts)
+                hulls[key] = fname
+            mesh.set('filename', hulls[key])
+            if 'scale' in mesh.attrib:
+                del mesh.attrib['scale']
+    for tag in ('transmission', 'gazebo'):
+        for el in root.findall(tag):
+            root.remove(el)
+    # Bullet ignores <mimic> (each gripper joint is set on its own); MuJoCo would make it a joint
+    # equality constraint
+    for joint in root.findall('joint'):
+        for el in joint.findall('mimic'):
+            joint.remove(el)
+    # Inertia tensors that are not physical are replaced by the collision shapes' inertia as uniform
+    # solids with the URDF's mass and centre of mass (the human's rule; a link without collision
+    # shapes gets a 1 cm ball). Not physical: not positive definite, principal moments that break
+    # the triangle inequality (the Stretch's, as upstream's stretch.py notes), or a placeholder: a
+    # radius of gyration sqrt(I_max / m) of PLACEHOLDER_GYRATION or more on a link lighter than
+    # PLACEHOLDER_MAX_MASS (the Panda's 1 kg m^2 on every link, the Rethink grippers' fingers, the
+    # PR2's sensor frames and roll links, the Stretch's grasp centre). Upstream does not read these
+    # tensors for any robot but the PR2 (URDF_USE_INERTIA_FROM_FILE): Bullet computes its own from
+    # the collision shapes, scaled to the mass. Real tensors (the arms' links) are kept, as for the Jaco.
+    bad_inertia = {}
+    for link in root.findall('link'):
+        inertia = link.find('inertial/inertia')
+        if inertia is None:
+            continue
+        g = {k: float(inertia.get(k, 0)) for k in ('ixx', 'ixy', 'ixz', 'iyy', 'iyz', 'izz')}
+        tensor = np.array([[g['ixx'], g['ixy'], g['ixz']], [g['ixy'], g['iyy'], g['iyz']], [g['ixz'], g['iyz'], g['izz']]])
+        ev = np.linalg.eigvalsh(tensor)
+        mass = float(link.find('inertial/mass').get('value'))
+        if mass <= 0:
+            # a massless frame keeps no inertia (some URDFs give them 1 kg m^2, which MuJoCo would add
+            # to the body they are welded to)
+            inertia.attrib.update(ixx='0', iyy='0', izz='0', ixy='0', ixz='0', iyz='0')
+            continue
+        invalid = ev.min() <= 1e-9 * ev.max() or ev[0] + ev[1] <= ev[2] * (1 + 1e-6)
+        placeholder = mass < PLACEHOLDER_MAX_MASS and np.sqrt(max(ev.max(), 0.0) / mass) >= PLACEHOLDER_GYRATION
+        if invalid or placeholder:
+            bad_inertia[link.get('name')] = mass
+            inertia.attrib.update(ixx='1e-6', iyy='1e-6', izz='1e-6', ixy='0', ixz='0', iyz='0')
+    links = {link.get('name'): link for link in root.findall('link')}
+    children = {j.find('child').get('link') for j in root.findall('joint')}
+    root_link = next(n for n in links if n not in children)
+    mj = ET.SubElement(root, 'mujoco')
+    ET.SubElement(mj, 'compiler', meshdir=meshdir, strippath='false', fusestatic='false',
+                  discardvisual='false', balanceinertia='true')
+    spec = mujoco.MjSpec.from_string(ET.tostring(root, encoding='unicode'))
+    spec.modelname = name
+    for body in spec.bodies:
+        for k, g in enumerate(body.geoms):
+            g.name = '%s_collision%d' % (body.name, k)
+    if bad_inertia:
+        shaped = {n: m for n, m in bad_inertia.items()
+                  if any(g.contype or g.conaffinity for g in spec.body(n).geoms)}
+        set_inertia_from_geometry(spec, shaped)
+        for n, m in bad_inertia.items():
+            body = spec.body(n)
+            body.fullinertia = [np.nan] * 6   # the importer's tensor; the diagonal one replaces it
+            body.ipos = _origin(links[n].find('inertial'))[0]   # keep the URDF's centre of mass
+            if n not in shaped:   # no collision shape (e.g. a dropped flat mesh): a 1 cm ball
+                body.explicitinertial = True
+                body.mass = m
+                body.iquat = [1, 0, 0, 0]
+                body.inertia = [0.4 * m * 0.01 ** 2] * 3
+    for site, link in (('base_frame', root_link), ('tool_mount', tool_link)):
+        xyz, rpy = _origin(links[link].find('inertial'))
+        spec.body(link).add_site(name=site, pos=xyz, quat=list(quat_from_euler(rpy)), size=[0.005, 0, 0])
+    spec.body(ee_link).add_site(name='end_effector', size=[0.005, 0, 0])
+    _write_xml(spec, os.path.join(out_dir, name, '%s.xml' % name), 'assistive_gym/envs/assets/' + urdf_rel)
+
+
 # --------------------------------------------------------------------------- wheelchair
 def build_wheelchair(out_dir: str):
     meshdir = os.path.join(out_dir, 'wheelchair', 'meshes')
@@ -258,13 +465,15 @@ def build_humans(out_dir: str):
 
 def build_all(out_dir: str = HERE):
     build_jaco(out_dir)
+    for name in ROBOT_URDFS:
+        build_robot(out_dir, name)
     build_wheelchair(out_dir)
     build_scratcher(out_dir)
     build_humans(out_dir)
     build_bed(out_dir)
 
 
-GENERATED = ('jaco', 'wheelchair', 'scratcher', 'human', 'bed')
+GENERATED = ('jaco',) + tuple(ROBOT_URDFS) + ('wheelchair', 'scratcher', 'human', 'bed')
 
 
 def check(out_dir: str = HERE) -> int:
