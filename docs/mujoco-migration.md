@@ -72,7 +72,7 @@ tools/card81_contact_checks.py contact probe and force comparisons for card #81 
 | Per-body gravity (Zackory's bullet3) | `body.set_gravity(0, 0, 0)` on robot, human and tool at the end of reset | `body_gravcomp = 1` on every robot, human and tool body (gravity compensation: MuJoCo applies the opposite of the body's weight); other bodies feel gravity |
 | Loading bodies | `loadURDF`, `createMultiBody` at reset | `MjSpec` composition once per model (`core/scene.py`), generated MJCF only |
 | Stepping | `stepSimulation` × `frame_skip` (5 × 0.02 s) | `mj_step` × 5 (0.02 s, `implicitfast`), then `mj_forward` so poses, velocities, contacts and contact forces belong to the new state |
-| Joint control | `setJointMotorControlArray(POSITION_CONTROL, positionGains=0.05, forces=1)` (robot); human right arm 0.01 / 1 × strength, tremor 0.05 / 1 | position actuator per joint with `kp = rate kv`, `rate = gain / 0.02 s`, `kv = I_j / 0.02 s` recomputed every control step, force limit ± the reference force (section 4, difference 2) |
+| Joint control | `setJointMotorControlArray(POSITION_CONTROL, positionGains=0.05, forces=1)` (robot); human right arm 0.01 / 1 × strength, tremor 0.05 / 1 | card #102: a bounded velocity row of MuJoCo's constraint solver per joint (dof friction loss = the reference force, reference acceleration `(rate (q* − q) − q̇) / dt` set before every physics step, `rate = gain / 0.02 s`), all solved together with contacts, limits and welds (`Simulator.set_servos`); the actuator only holds the target. Card #85's per-joint position actuators remain as `servo_rule='independent'` (section 4, difference 2) |
 | Human joint limits | Bullet's own limit constraint; for a human in `env.agents` also `enforce_joint_limits()` after every `stepSimulation` (`env.py:225-229`): a joint past its limit is reset to it with velocity 0 (`agents/agent.py:240`). A non-controllable human is in `env.agents` only with a tremor (`env.py:130`), so only a tremor human is clamped | MuJoCo's soft limit constraint; for a tremor human only also `Simulator.clamp_joints` after every `mj_step` on the live joints (`set_joint_clamp`, the `jnt_range`): angle set to the limit, velocity 0, with the limit kept active at the limit by a 1e-6 rad limit margin (card #85 runs 4–5; section 4, difference 3) |
 | Reading joints | `getJointStates` | `data.qpos[qposadr]` |
 | Setting joints | `resetJointState` | write `data.qpos`, then `mj_kinematics`/`mj_forward` |
@@ -222,42 +222,111 @@ rest are choices.
      after-step read with upstream's last substep; card #81 run 4 counts both the same way.
    * Card #85 run 5 limits the clamp to a tremor human; this comparison was not rerun on that
      code.
+   * **Card #102 (coupled servos, difference 2) reran it** with card #81's tool at fork
+     `d092df2`, for both servo rules on the same code (hub `card102/card81-coupled/` and
+     `card81-independent/`, `forces_comparison.txt`, against card #81's `upstream-r3`):
+
+     | Measure | Upstream | Coupled (port now) | Card #85's rule |
+     | --- | --- | --- | --- |
+     | Physics substeps with force on the person | 4766 | 4632 | 1671 |
+     | Steps with force in any substep | 1019 | 1155 | 810 |
+     | Steps with force in the last substep | 971 | 940 | 348 |
+     | Last-substep peak, 90th percentile | 8.17 N | 9.16 N | 3.54 N |
+     | Step-end peak, 90th percentile | 8.17 N | 11.68 N | 3.37 N |
+     | Step-end peak, max | 19.27 N | 33.10 N | 8.55 N |
+     | Any substep, max | 73.41 N | 47.88 N | 31.16 N |
+
+     With the coupled servos the port's total time with force on the person is 97 % of
+     upstream's, against 35 % before. Its percentiles are close to upstream's, and its largest
+     step-end peaks are higher. Each simulator makes its own reset states, so only 56 steps
+     have force in both (`step_overlap.txt`). On card #84's scripted touches the port's peaks
+     are 2.01 × upstream's (median over 10 seeds; 0.81 before) and its hold forces are close
+     (`touch_summary_default.txt`). Card #85's rule at this commit reproduces card #81 run 2's
+     numbers (8.55 N, 1671 substeps), since the tremor-only clamp seldom acts.
 
    No contact setting tried closes the gap, though friction 1.0 raises the port's time with
-   force. Stiffer person servos (difference 2; diagnostic) move the time with force most of
-   the way. The last-substep 90th percentile comes close to upstream's only with the robot's
-   servos stiffened too, and no change tried closes the gap (`docs/mujoco-contact.md`
-   sections 3–4).
-2. **Servo emulation.** Bullet's motors are velocity constraints solved together (and with
-   contacts and the tool constraint) by its sequential-impulse solver, each limited to
-   `force × dt` of impulse per step. MuJoCo has no bounded velocity constraint for
-   actuators, so each servo is a position actuator, `τ = clip(kp (q* − q) − kv q̇, ±force)`
-   with `kp = 2.5 s⁻¹ × kv` (same velocity target) and `kv = I_j / 0.02 s`, where
-   `I_j = 1 / (M⁻¹)_jj` is the inertia joint j feels with the other joints free, recomputed
-   before every control step (`AssistiveMujocoEnv.refresh_servo_damping`). That `kv` closes
-   half the gap to the velocity target per step and cannot overshoot it within one step
-   once the force is clipped. Two other rules chattered (double velocity reversals within a
-   control step, 30 seeds × 200 random steps, `checks/chatter.txt`): `kv` from the
-   mass-matrix diagonal `M_jj` at reset (30,189 robot reversals, up to 16 rad/s) and from
-   `1/(M⁻¹)_jj` fixed at reset (225, up to 4.2 rad/s; run 2, with other initial poses, saw
-   385 and 12.3 rad/s near singular poses, Jaco joints 1 and 3 aligned); the per-step rule
-   gives 0 robot and 2 human reversals, robot joints at most 1.83 rad/s (run 5 numbers, with
-   card #81's contact settings and the tremor-only clamp of difference 3; run 4 on the merged
-   code: 0 and 0; run 4 at `a2b4ad9`: 6 and 4; run 3: 4 and 3; the cause of the changes was not
-   measured).
-   **What remains** (section 5, `checks/response.txt`): from upstream's seed-0 pose, with
-   card #84's action sequences, the port reaches upstream's free-space joint speeds (peak
-   0.542 rad/s in both on the single-joint steps, `checks/response_steps.csv`) and holds
-   the arm still at zero action, but its joint angles drift from upstream's by up to 0.095
-   rad over 70 single-joint steps and 0.14 rad over 24 sine steps. Where the force limit
-   decides the acceleration (joints 1 and 2; for joints 3–7 the estimate is meaningless),
-   upstream accelerates as if the other joints were locked (joint 1 against 0.763 kg m²
-   and joint 2 against 0.699, close to the locked inertias `M_jj` 0.746 and 0.683, not the
-   free ones 0.255 and 0.186), because its solver holds the other joints with their own
-   motors; the port's other servos give way in part (0.714 and 0.605). Stiffer
-   `kv` rules reduce the drift but chatter (the clipping is applied to each actuator after
-   the fact; Bullet solves the bounded problem jointly). An exact emulation (solve the
-   bounded velocity problem every step) is a follow-up card (section 8).
+   force. Card #81 found the servos (difference 2) to be the largest cause: stiffer person
+   servos moved the time with force most of the way, and the last-substep 90th percentile
+   came close to upstream's only with the robot's servos stiffened too
+   (`docs/mujoco-contact.md` sections 3–4). Card #102's coupled servos, which emulate
+   Bullet's motors instead of stiffening them, close most of that gap (table above).
+2. **Servo emulation (card #102).** Bullet's position motor (`btMultiBodyJointMotor`, Zackory
+   bullet3 `0e932fd`) is one row of its constraint solver: in every 0.02 s step it drives the
+   joint velocity to `rate (q* − q)` (`rate = positionGain / dt`: 2.5 s⁻¹ for the robot and a
+   tremor human, 0.5 s⁻¹ for the reactive human; `q` at the start of the step) with an impulse
+   of at most `force × dt`, and its sequential-impulse solver (50 iterations) finds the motor,
+   contact, joint-limit and tool-constraint impulses together.
+
+   *The port's rule* (`servo_rule='coupled'`, the default; `Simulator.set_servos`) puts the
+   same row into MuJoCo's solver. Each of the 17 servos (7 Jaco joints, 10 live human joints)
+   is a dof friction-loss row, whose force MuJoCo bounds by `dof_frictionloss`, set to the
+   force limit. Before every physics step (between `mj_step1` and `mj_step2`) and in
+   `Simulator.forward`, the row's reference acceleration is replaced by
+   `(rate (q* − q) − q̇) / dt` (`Simulator._servo_reference`). MuJoCo's Newton solver then
+   solves, every physics step, the bounded joint-velocity problem of all servos together with
+   the contacts, joint limits and welds: every servo below its limit reaches `rate (q* − q)`
+   after the step, and every other one pushes with exactly its limit, all coupled through the
+   mass matrix and the contacts. That is the problem Bullet's solver works on, solved here to
+   Newton's tolerance. The rows have MuJoCo's largest impedance, 0.9999 (`SERVO_SOLIMP`), so
+   one step reaches the target velocity within 0.1 % (test; 0.024987 of 0.025 rad/s). Softer
+   rows lose the parity: impedance 0.99 gives 0.059 / 0.12 rad, 0.9 gives 0.21 / 0.69 rad
+   (`card102/proto/sweep_solimp.txt`). The position actuators stay in the model, with zero
+   gains, only to hold the targets in `data.ctrl`; their `forcerange` records the limit.
+   *Cost per step:* 17 more rows in each physics step's solve, and a NumPy update of their
+   reference accelerations, 6 times per control step (5 physics steps and the final
+   forward). On the jetson, `Simulator.step` takes 1085 µs per control step against 463 µs with card #85's rule (mean of 20 seeds × 100 random steps, fork `aacb554`, `card102/checks/cost.txt`). The reference updates take 44.8 µs per call, about 270 µs per control step; the remaining 350 µs was not split between the larger solve and the split forward's extra Python calls. With resets, one process runs 298.9 steps/s against 359.9 (`card102/speed-*/speed.txt`); other card runs shared the machine. Run 1 found the reference update at 101.6 µs per call while it searched the rows by type; since `aacb554` it indexes them by position (MuJoCo puts the dof friction rows first among the friction rows, in dof order), falls back to the search otherwise, and a test checks that both paths give the same reference.
+
+   *Free space* (`card102/checks/response.txt`, `response_steps.csv`): from upstream's seed-0
+   pose with card #84's sequences, the worst joint-angle difference from upstream is 0.0028
+   rad over 70 single-joint steps and 0.0020 rad over 24 sine steps (zero action: 0). Card
+   #85's rule gave 0.095 and 0.14 rad. The residual builds up only while joints 1 and 2
+   accelerate at their force limit, where the port gains about 2 % more speed per step than
+   upstream. Bullet's default link damping (0.04 linear and angular, not ported) applied to the
+   robot gives 0.0022 / 0.0017 rad, so it explains about a fifth. Bullet's robot inertias give
+   0.0030 / 0.0029 rad, so they do not explain it. The rest is not attributed
+   (`card102/proto/link_damping.txt`, `inertia_and_chatter.txt`). A saturated servo pushes
+   with exactly its limit while the other servos hold their joints: joint 1 alone then
+   accelerates against its locked inertia `M_11` (test, within 5 %), as upstream's did
+   (implied 0.763 against the locked 0.746 kg m²); card #85's servos let the other joints give
+   way (0.714).
+
+   *Blocked joints* (`card102/checks/hold.txt`): a motor holds its target velocity with any
+   force up to its limit, so it needs no angle error. Under a 2 N push on the forearm for
+   1 s, the person's live arm (strength 1) moves 9.2e-5 rad and 0.02 mm, against card #85's
+   0.076 rad and 51 mm. In card #81's probe on the live arm (`card102/card81-coupled/`) the tool
+   moves the touched point 0.02–0.41 mm, against upstream's 0.05–0.29 mm and card #85's
+   28–30 mm. Link 6 moves it 0.17–6.63 mm, against upstream's 0.02–0.19 mm and card #85's
+   21–24 mm; the 6.63 mm is at the fastest launch, 0.5 m/s. At
+   strength 0.4 (limit 0.4 N m) the push exceeds the limit and the arm gives way under both
+   rules (0.14 and 0.070 rad).
+
+   *Chatter* (`card102/checks/chatter.txt`, `chatter_events.csv`; 30 seeds × 200 random steps,
+   double velocity reversals within a control step): 15 robot and 0 human reversals, against 0
+   and 2 with card #85's rule at the same commit (card #85 run 3: 4 and 3). This is more robot
+   reversals than card #85 allowed. 12 of the 13 events happen in control steps where the tool
+   or a finger touches the wheelchair (10 events) or the person:
+   * the robot's servos push at their 1 N m limit;
+   * MuJoCo's soft contact pushes the link out within one 0.02 s step;
+   * the contact disappears, and the servos push the link back in.
+
+   For example, seed 5, step 82, wrist joint 6 runs 0.165, 0.452, −0.197, 0.237, −0.113 rad/s
+   with the tool on the wheelchair in alternate substeps
+   (`card102/proto/one_event_seed5_step82_joint6.txt`). One event (seed 24, step 194, joint 3)
+   has no contact: several servos saturate together. Bullet catches a contact before the
+   bodies overlap (speculative contact, difference 1), so upstream may not bounce this way;
+   that was not measured. Softer rows remove the reversals only by losing the parity (above),
+   so the rule keeps hard rows and leaves the contact side to follow-up hub card #120.
+
+   *Rules not chosen.* A standalone box-constrained solve over the 17 servo dofs before each
+   step, applied as joint torques, gives the same free-space parity (0.0027 / 0.0020 rad), but
+   the contacts are not in that solve, so a blocked servo would not push up to its limit. In
+   Python (projected Gauss–Seidel) it took 9.63 s for the three sequences, against 0.29 s
+   (`card102/proto/coupled.txt`). Card #85's rule stays selectable for comparisons
+   (`servo_rule='independent'`, not upstream's behaviour): position actuators
+   `τ = clip(kp (q* − q) − kv q̇, ±force)` with `kp = rate kv`, `kv = I_j / dt` and
+   `I_j = 1 / (M⁻¹)_jj`, recomputed every control step (`refresh_servo_damping`), each force
+   clipped on its own. Its rules for choosing `kv`, and why stiffer ones chattered, are in card
+   #85's record (`checks/chatter.txt`).
 3. **Constraint solver.** Bullet: sequential impulses, 50 iterations (card #84). MuJoCo:
    Newton (default 100 iterations, tolerance 1e-8), pyramidal friction cone, integrator
    `implicitfast`. Joint limits are MuJoCo soft constraints, so a joint pushed against its
@@ -308,7 +377,9 @@ rest are choices.
    do (the elbow on 61, the wrist on 3), pushed by the robot. Within a substep the largest
    excursion is 0.0495 rad (seed 214), and at control-step ends it is 0.0323 rad; 16 seeds
    end a step more than 0.02 rad past. Seed 152 is 0.048 rad past within step 1 and 0.031 rad
-   at its end. This is the soft limits' behaviour, as upstream has Bullet's limit alone
+   at its end. These are card #85's servos; with card #102's coupled servos seed 152 goes
+   0.0586 rad past within a substep and 0.0360 rad at a step end (`card102/pytest-all.txt`), and
+   the sweep over seeds 0–999 was not rerun. This is the soft limits' behaviour, as upstream has Bullet's limit alone
    there; how far upstream's joints pass their limits was not measured. With the clamp on
    every impairment (run 4, merged code `fd7b02d`) no joint was past a limit after a substep.
    The forces of the tremor, `none` and weakness seeds are identical to run 4's. On the
@@ -331,7 +402,9 @@ rest are choices.
      inertias 0.00247, 0.00247, 0.00038 kg m², Bullet's 0.00506, 0.00113, 0.00503 (card #84
      `bodies.csv`). Putting Bullet's values into the port changes the arm-response drift
      of difference 2 only from 0.095 to 0.083 rad and from 0.14 to 0.12 rad
-     (`checks/response.txt`), so the drift is the solver's, not the inertia's.
+     (`checks/response.txt`), so the drift is the solver's, not the inertia's. With card
+     #102's coupled servos they give 0.0030 and 0.0029 rad, against 0.0028 and 0.0020 rad with
+     the URDF's (`card102/proto/inertia_and_chatter.txt`).
    * **Human:** collision shapes as uniform solids scaled to the body's mass, centre of mass
      in the shape. E.g. male right upper arm: port COM 0.1395 m below the shoulder,
      principal inertias 0.0258, 0.0258, 0.0023 kg m²; PyBullet COM at the shoulder,
@@ -517,6 +590,39 @@ first-substep force, not upstream's reset state: Bullet computes it during the f
 recordings give upstream's force on the person in its reset state (card #81's summary labels
 the first-substep row "the reset state"; Codex review 3, finding 2).
 
+### Card #102: the coupled servos
+
+The table above was measured with card #85's servo rule, which is now `servo_rule='independent'`.
+Card #102 made the coupled rule the default (difference 2). Its rows on chatter, arm response,
+forces, resets, gravity, steps/s, PPO and the tests are superseded by the table below; the
+masses, the initial poses' IK and the human joint limits are unchanged. In this document
+`card102/` means the hub's `experiments/files/2026-12-10-card102-coupled-servos/`: every check
+there was run by its `run_all.sh` at fork `aacb554` (run 2; run 1 at `d092df2`, before the fast
+path of `_servo_reference`, gave the same physics files except wall-time columns). The record is
+`experiments/2026-12-10-card102-coupled-servos.md`.
+
+| Check | Coupled (default) | Card #85's rule, same commit | Upstream | File |
+| --- | --- | --- | --- | --- |
+| Free-space arm response, card #84's sequences: zero / joint steps (70) / sine (24) | 0 / 0.0028 / 0.0020 rad | 0 / 0.0952 / 0.1415 rad | (the reference) | `card102/checks/response.txt`, `response_steps.csv` |
+| Double velocity reversals, 30 seeds × 200 random steps: robot / human; fastest robot joint | 15 / 0; 1.35 rad/s (13 events, 12 with a contact) | 0 / 2; 1.83 rad/s | not recorded | `card102/checks/chatter.txt`, `chatter_events.csv` |
+| Live arm under a 2 N push on the forearm, 1 s: strength 1 / strength 0.4 | 9.2e-5 rad, 0.020 mm / 0.139 rad, 54.6 mm | 0.076 rad, 51.5 mm / 0.070 rad, 51.7 mm | | `card102/checks/hold.txt` |
+| Card #81 tool, 100 seeds × 200 steps (`RandomState(s)`), matched: substeps with force; steps with force in any / last substep | 4632; 1155 / 940 | 1671; 810 / 348 | 4766; 1019 / 971 | `card102/card81-*/forces_comparison.txt` |
+| Same: last-substep peak, 90th percentile; step-end peak, 90th percentile and max | 9.16; 11.68, 33.10 N | 3.54; 3.37, 8.55 N | 8.17; 8.17, 19.27 N | same |
+| Card #85 forces, 100 seeds × 200 steps (`action_space.sample`): step-end max, 90th percentile; seeds with contact; reset state; substeps of steps 2–200; seeds over 1000 N | 39.27 N (seed 94), 10.81 N; 31; 47.87 N (seed 0); 23.84 N; 0 | (run 5 above: 8.74, 4.20 N; 26; 31.13; 24.11 N; 0) | 19.27, 8.17 N; 26 | `card102/card85-coupled/forces_summary.txt`, `forces_vs_upstream.txt` |
+| Resets 0–999: touching resets, their reset-state force max; IK reached | 53, 198.66 N (seed 831); 875 | (run 5: 53, 172.41 N; 875) | | `card102/card85-coupled/resets_summary.txt` |
+| Gravity, 2 s zero action, `gravcomp` off: hand / end effector fall | 0.068 / 0.739 m (on: 0 / 0) | (run 5: 0.081 / 0.744 m) | | `card102/card85-coupled/gravity.txt` |
+| Steps/s, one process, random actions incl. resets | 298.9 | 359.9 | | `card102/speed-*/speed.txt` |
+| `Simulator.step` per control step; servo reference update per call | 1085 µs (median 1104); 44.8 µs | 463 µs (median 448); n/a | | `card102/checks/cost.txt` |
+| PPO 50k steps, 4 workers | 53,248 steps in 284.6 s (187.1 /s); eval 5 episodes mean −53.23, population std 15.49, 0/5 successes; one seed, not a learning result | (run 5 above: 210.1 /s, −58.81) | | `card102/ppo/episode_summary.txt` |
+| Tests (`tests/`) | 117 passed, 256.3 s; the arm-response test now holds the parity bound 0.005 rad | | | `card102/pytest-all.txt` |
+
+The speed, cost and PPO rows were measured while other card runs used the same jetson
+(`card102/load.txt`); the two rules' speeds and costs were measured back to back. Card #85's
+figures quoted on card #102, 430.7 steps/s in one process and 223.4 with PPO, are its run 2
+(shorter resets, before card #81's sessions shared the machine); its run 5 gave 369.9 and 210.1.
+Against the independent rule at the same commit and load, the coupled servos cost 17 % of the
+single-process speed (298.9 against 359.9 steps/s).
+
 ### Reference files for the parity tests
 
 `tests/mujoco/test_upstream_reference.py` (marker `parity`) reads card #84's output folder
@@ -545,8 +651,10 @@ against the README's SHA-256. Columns it uses:
   0.200 rad; `checks/target_test_run1_vs_run2.txt`).
 
 Tolerances: 1e-6 for values set rather than simulated, 1e-5 rad for joint limits (6
-significant digits in the generated XML), 0.15 rad for the arm response. That last one is a
-regression bound, not a parity claim (difference 2).
+significant digits in the generated XML), 0.005 rad for the arm response. That last one is a
+parity bound since card #102 (difference 2): the coupled servos differ from upstream by at most
+0.0028 rad (joint steps) and 0.0020 rad (sine); card #85's independent servos (0.095 and
+0.14 rad) were held to a 0.15 rad regression bound.
 
 ### Acceptance criteria of the tests
 
@@ -555,15 +663,25 @@ regression bound, not a parity claim (difference 2).
   human bodies; compensated bodies drift less than 1e-4 m in 20 steps, uncompensated ones
   fall more than 0.05 m; a free body falls under world gravity.
 * **Masses**: URDF masses, `m × fraction`, totals 78.4 / 62.5 kg, tool 0.3 kg.
-* **Actuators**: robot `kp/kv = 2.5 s⁻¹`, force limit ±1 N m, no armature; human servos as
-  the impairment says (reactive 0.5 s⁻¹ and 1 N m × strength; tremor 2.5 s⁻¹, 1 N m,
-  alternating targets); `kv` follows the configuration.
+* **Actuators** (coupled servo rule, card #102): robot rate 2.5 s⁻¹, force limit ±1 N m (the
+  servo row's bound), no armature, actuators with zero gains that hold the targets; human
+  servos as the impairment says (reactive 0.5 s⁻¹ and 1 N m × strength; tremor 2.5 s⁻¹, 1 N m,
+  alternating targets). One physics step drives an unsaturated servo's joint velocity to
+  `rate (q* − q)` within 0.1 % and holds the other joints
+  (`test_servo_reaches_its_velocity_target_in_one_step`); a saturated servo's row force is
+  exactly its limit and joint 1 then accelerates against its locked inertia `M_11` within 5 %
+  (`test_saturated_servo_pushes_at_its_limit_against_held_joints`); the live arm under a 2 N
+  push on the forearm for 1 s moves less than 1e-3 rad, and more than 0.02 rad with card #85's
+  rule (`test_live_arm_holds_under_a_push`); 5 seeds × 100 random steps have at most 5 double
+  velocity reversals (`test_servos_do_not_chatter`). Card #85's rule keeps its own test
+  (`test_independent_rule_damping_follows_the_configuration`: `kv` follows the configuration).
 * **Force bound**: 100 seeds × 200 random steps, total force on the person under 1000 N in
   each of three samples, reported apart (`test_force_bound_100_seeds_200_random_steps`). The
-  reset state's force: 31.13 N (seed 0). Every physics substep, read through
-  `Simulator.on_substep`, which includes the first substep of step 1: 31.04 N (seed 0). Every
-  control-step end: 8.74 N. Steps 2–200 alone peak at 24.11 N. All are run 5 numbers
-  (`checks/pytest-all.txt`, `forces_summary.txt`).
+  reset state's force: 47.87 N (seed 0). Every physics substep, read through
+  `Simulator.on_substep`, which includes the first substep of step 1: 47.66 N (seed 0). Every
+  control-step end: 39.27 N (seed 94). Steps 2–200 alone peak at 23.84 N. These are card #102's
+  numbers with the coupled servos (`card102/pytest-all.txt`, `card102/card85-coupled/forces_summary.txt`);
+  card #85 run 5's rule gave 31.13, 31.04, 8.74 and 24.11 N (`checks/pytest-all.txt`).
 * **Initial-pose IK** (card #67's criteria, with difference 8): every reset keeps the moving
   links and tool 5 cm from the person and off the wheelchair; resets with the whole robot
   within 5 cm are exactly the `limits` resets listed in the test (seeds 0, 16, 20, 27, 30 of
@@ -579,12 +697,14 @@ regression bound, not a parity claim (difference 2).
   alone (`test_clamp_sets_joints_past_a_limit_back_with_zero_velocity`). Seed 152 (`limits`)
   has no clamp; under 200 random steps the robot pushes its elbow past the soft limit by more
   than 0.03 rad and less than 0.06 rad within a substep, and less than 0.04 rad at step ends
-  (`test_limits_seed_has_soft_limits_alone_as_upstream`; measured 0.0476 and 0.0314 rad; the
-  bounds are regression bounds, not parity). On tremor seeds 126 and 5, which have contact (130 and 60 substeps; 126 has the most of
-  the tremor seeds),
+  (`test_limits_seed_has_soft_limits_alone_as_upstream`; measured 0.0586 and 0.0360 rad with the
+  coupled servos, close to the 0.06 rad bound, and 0.0476 and 0.0314 rad with card #85's rule; the
+  bounds are regression bounds, not parity). On tremor seeds 126 and 5, which have contact (38 and
+  60 substeps with the coupled servos; 130 and 60 with card #85's rule, under which 126 had the most
+  of the tremor seeds),
   each live joint is within its limits exactly after every substep and at every step end
   (`test_tremor_arm_stays_within_its_limits_under_contact`). Because no tremor seed reaches a
-  limit, the clamp under contact is tested on seed 152 with the clamp switched on by hand:
+  limit (card #85 run 5, its rule; not rechecked with the coupled servos), the clamp under contact is tested on seed 152 with the clamp switched on by hand:
   every joint within its limits exactly, and clamps while the robot touches the person
   (`test_clamp_holds_the_arm_under_contact`). With `gravcomp` off on the arm and contacts
   switched off (a tremor human at `limit_scale` 1, and the clamp by hand at 0.6; 5 s), the hand
@@ -643,4 +763,11 @@ New, filed from card #85 into the inbox:
 
 * #102, exact emulation of Bullet's position motors in MuJoCo: solve the bounded joint-velocity
   problem of all servos together every step (difference 2), then rerun the arm-response
-  parity test with a parity tolerance.
+  parity test with a parity tolerance. Done (section 5, "Card #102"): the coupled servo rule,
+  0.0028 / 0.0020 rad from upstream, test bound 0.005 rad.
+
+New, filed from card #102 into the inbox:
+
+* #120, the contact side of the coupled servos' reversals: do the port's contacts bounce where
+  Bullet's hold still (speculative contact), and does a contact setting that acts before the
+  bodies overlap remove it (difference 2, "Chatter").

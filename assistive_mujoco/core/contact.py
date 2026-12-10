@@ -29,9 +29,13 @@ geometry, masses and joints only, and these are simulator choices.
 What the settings cannot match: Bullet can catch a contact before the bodies touch (speculative
 contact) and stop them at the surface; MuJoCo sees a contact once the bodies overlap, so at 0.02 s a
 body moving at v can go up to v x 0.02 s into the person before the contact acts (9 mm at about
-0.45 m/s in the probe). The port's env-level forces on the person stay below upstream's (per-seed
-peak's 90th percentile 3.37 against 8.17 N); these settings do not explain it, and stiffer servos
-(card #102) are what most lengthens the port's contacts.
+0.45 m/s in the probe). With card #85's servos the port's env-level forces on the person stayed
+below upstream's (per-seed peak's 90th percentile 3.37 against 8.17 N), and these settings did not
+explain it. Card #113 found that stiffer person servos are what most raises the port's total time
+with force (physics substeps with force 1793 -> 3513, upstream 4766); the count does not show whether
+contacts get longer or more frequent. With card #102's coupled servos (``Simulator.set_servos``) the
+same 100 random-action episodes have 4632 substeps with force and a 90th percentile of 9.16 N on the
+last-substep read (upstream 4766 and 8.17 N); see ``docs/mujoco-migration.md``, difference 1.
 """
 from typing import Iterable, List, Optional
 

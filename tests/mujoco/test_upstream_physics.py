@@ -533,8 +533,8 @@ def test_limits_seed_has_soft_limits_alone_as_upstream(shared_env):
     print('seed %d, soft limits: past a limit by up to %.5f rad after a substep, %.5f rad at a step end'
           % (SOFT_LIMIT_SEED, sub, end))
     assert clamped == 0
-    assert 0.03 < sub < SOFT_LIMIT_SUBSTEP_BOUND      # passes the soft limit (run 5: 0.0476 rad)
-    assert 0.0 < end < SOFT_LIMIT_STEP_END_BOUND       # run 5: 0.0314 rad
+    assert 0.03 < sub < SOFT_LIMIT_SUBSTEP_BOUND      # passes the soft limit (coupled: 0.0586; card #85 run 5: 0.0476 rad)
+    assert 0.0 < end < SOFT_LIMIT_STEP_END_BOUND       # coupled: 0.0360; card #85 run 5: 0.0314 rad
 
 
 def test_tremor_arm_stays_within_its_limits_under_contact(shared_env):
