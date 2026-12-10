@@ -215,6 +215,10 @@ def main(argv=None):
             axes[1].plot([end * offset] * len(d), d[key], MARKER[sim], color=COLOR[sim], markerfacecolor='none',
                          markersize=4, linestyle='none')
     axes[1].set_ylim(-3, 103)
+    axes[1].text(0.98, 0.97, 'lines: training episodes (sampled actions)\nopen markers, right: final policies on\nheld-out seeds (mean action)',
+                 transform=axes[1].transAxes, ha='right', va='top', fontsize=6.5, color='0.25')
+    for ax in axes:
+        ax.set_xlim(0, end * 1.08)
     handles, labels = axes[0].get_legend_handles_labels()
     fig.legend(handles, labels, loc='upper center', ncol=3, bbox_to_anchor=(0.5, 1.08))
     fig.tight_layout()

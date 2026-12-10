@@ -14,14 +14,19 @@ set -u -o pipefail
 [ $# -eq 3 ] || { echo "usage: $0 OUT_DIR COMMIT PAPER_CSV"; exit 2; }
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 mkdir -p "$1"
-OUT=$(realpath "$1"); COMMIT=$2; PAPER=$(realpath "$3")
+OUT=$(realpath "$1"); PAPER=$(realpath "$3")
+# resolved once: "HEAD" must not move with the checkout while the runs go on
+COMMIT=$(git -C "$ROOT" rev-parse --verify "$2^{commit}") || exit 2
+# one driver per output folder; the training processes inherit the lock, so it also holds if only the driver died
+exec 9> "$OUT/lock"
+flock -n 9 || { echo "another card73_run_all.sh (or its training) is still running on $OUT"; exit 1; }
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 cd "$OUT"
 rm -f DONE FAILED
 
 say() { echo "$(date '+%F %T') $*" | tee -a status.txt; }
 check_code() {
-    [ "$(git -C "$ROOT" rev-parse HEAD)" = "$(git -C "$ROOT" rev-parse "$COMMIT")" ] &&
+    [ "$(git -C "$ROOT" rev-parse HEAD)" = "$COMMIT" ] &&
     [ -z "$(git -C "$ROOT" status --porcelain)" ] || { say "FAILED: $ROOT is not a clean checkout of $COMMIT"; touch FAILED; exit 1; }
 }
 python_of() { if [ "$1" = mujoco ]; then echo "$HOME/venvs/assistive-mj/bin/python"; else echo "$HOME/venvs/agym-upstream-sb3/bin/python"; fi; }

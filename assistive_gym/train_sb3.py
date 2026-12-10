@@ -298,9 +298,9 @@ def train(cfg, seed, out_dir, resume_from=None):
     t0 = time.time()
     model.learn(total_timesteps=int(cfg['total_timesteps']), callback=callbacks or None, progress_bar=False,
                 reset_num_timesteps=not resume_from)
-    model.save(os.path.join(out_dir, 'model.zip'))
-    if cfg.get('normalize'):
+    if cfg.get('normalize'):  # before model.zip: its presence marks a finished run
         venv.save(os.path.join(out_dir, VECNORMALIZE_FILE))
+    model.save(os.path.join(out_dir, 'model.zip'))
     venv.close()
     print('Saved %s after %.1f s' % (os.path.join(out_dir, 'model.zip'), time.time() - t0))
     return os.path.join(out_dir, 'model.zip')
