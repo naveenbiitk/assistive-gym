@@ -661,3 +661,10 @@ New, filed from card #85 into the inbox:
 * #102, exact emulation of Bullet's position motors in MuJoCo: solve the bounded joint-velocity
   problem of all servos together every step (difference 2), then rerun the arm-response
   parity test with a parity tolerance.
+
+New, filed from card #69 into the inbox (`docs/mujoco-human.md` section 6):
+
+* #123, the bed settle's arm and head joints against upstream's (difference 7; the chest agrees
+  within 17 mm, the arm and head joints differ by up to 2 rad, cause open), before #71.
+* #124, force spikes after a controllable arm's realistic-limit reset (difference 8: 219 kN in
+  the port against 7.6 kN upstream at most, over 100 paired seeds), before any cooperative env.

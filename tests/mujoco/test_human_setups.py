@@ -170,8 +170,9 @@ def test_seeding(setup):
 
 def test_passive_lying_human_rests_on_the_bed():
     """Beyond upstream: the settled human with every joint free and real gravity (-9.81, no gravcomp)
-    for 5 s: the bed carries its weight and it comes to rest (card #69 setups_summary.txt: support /
-    weight 0.992, last-second joint speeds 0.13-0.57 rad/s, penetration at most 8.5 mm)."""
+    for 5 s: the bed carries its weight and, from this settle draw, it comes to rest (card #69
+    setups_summary.txt, noise seed 0: support / weight 0.992, last-second speeds 0.13-0.57 rad/s,
+    penetration at most 8.5 mm; with 3 of the 10 draws there an undamped arm keeps swinging)."""
     s = setups.BedSettler('male')
     settled = s.settle(setups.draw_settle_noise(np.random.RandomState(0)))   # as setups_summary.txt
     model = setups.build_passive_scene('lying', 'male')

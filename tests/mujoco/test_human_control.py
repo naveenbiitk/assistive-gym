@@ -99,7 +99,7 @@ def test_position_control_is_upstream_take_step(testing_env):
 
 def test_action_moves_a_joint_at_the_motor_gain(testing_env):
     """Action -1: the target is 0.25 rad past the joint every step, and a Bullet position motor with
-    gain 0.05 closes about 5 % of the error per 0.02 s substep: about 0.05 rad per step (0.0497 for
+    gain 0.05 closes about 5 % of the error per 0.02 s substep: about 0.05 rad per step (0.04-0.054 for
     the elbow in card #69 control.txt)."""
     env = testing_env
     env.reset(seed=3)

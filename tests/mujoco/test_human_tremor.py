@@ -6,10 +6,10 @@ import pytest
 
 mujoco = pytest.importorskip('mujoco')
 
-from assistive_mujoco.human.model import group_joints  # noqa: E402
+from assistive_mujoco.human.model import draw_human, group_joints  # noqa: E402
 from assistive_mujoco.tasks.human_testing import HumanSceneEnv  # noqa: E402
 
-# Card #69 tremor_summary.txt: largest peak force over 100 seeds 32 N (port) and 16 N (upstream,
+# Card #69 tremor_summary.txt: largest peak force over 100 seeds 34.5 N (port) and 16 N (upstream,
 # seated right arm); a bound well above both and far below the kN of a diverging solver.
 FORCE_BOUND = 100.0
 
@@ -47,16 +47,16 @@ def test_tremor_human_trembles_with_bounded_forces(name, setup, group, seeds):
     finally:
         env.close()
     assert peaks.max() < FORCE_BOUND, name
-    assert speed < 5.0, name   # tremor speeds: up to about 1 rad/s (tremor_summary.txt)
-    # it trembles: each joint swings over a part of its +-tremor target range (median 0.07-0.09 in
-    # the port, 0.11-0.13 upstream: the servo emulation, card #85 difference 2 / card #102)
+    assert speed < 5.0, name   # tremor speeds: at most 1.5 rad/s (tremor_summary.txt)
+    # it trembles: each joint swings over a part of its +-tremor target range (median 0.04 lying and
+    # 0.08 seated in the port, 0.11-0.13 upstream: the servo emulation, card #85 difference 2 / #102)
     assert 0.03 < np.median(ratios) < 0.5, name
 
 
 def test_tremor_amplitude_matches_the_servo_rule():
     """The tremor target flips sign every control step; each joint swings at a fraction of the target
     swing set by the servos. Over 10 seeds, the median per-seed ratio lies within 0.06-0.11 (port
-    0.085 over 100 seeds; upstream 0.128, which is Bullet's motor theory (1 - 0.95^5) / (1 + 0.95^5))."""
+    0.08 over 100 seeds; upstream 0.128, which is Bullet's motor rule (1 - 0.95^5) / (1 + 0.95^5))."""
     env = HumanSceneEnv(setup='seated', controllable_joints=group_joints('right_arm'), human_impairment='tremor')
     try:
         _, ratios, _ = _run(env, range(10), steps=60)
@@ -65,15 +65,32 @@ def test_tremor_amplitude_matches_the_servo_rule():
     assert 0.06 < np.median(ratios) < 0.11
 
 
+def _upstream_draws(env, seed):
+    """The human upstream draws for ``seed`` (``RandomState(seed)``: floor friction, then
+    ``Human.init``), as ``tools/card69_human_checks.py`` pairs its runs with upstream's."""
+    rs = np.random.RandomState(seed)
+    rs.uniform(0.025, 0.5)
+    d = draw_human(rs, env.controllable_indices, env.gender_arg, env.impairment_arg)
+    return dict(gender=d.gender, impairment=d.impairment, limit_scale=d.limit_scale, strength=d.strength,
+                tremors=d.tremors, skin_value=d.skin_value)
+
+
 def test_controllable_tremor_arm_stays_finite():
-    """A controllable tremor arm with random actions: no NaN and no solver failure, seeds 35-44.
-    Seed 39 drives the arm into the welded waist and the wheelchair (in upstream too: 7.6 kN there,
-    48 kN in the port at step ends after realistic-limit resets; card #69 pinch.txt), so this checks
-    only that the simulation stays finite."""
+    """A controllable tremor arm with random actions, upstream's humans for seeds 50-54 and 90-94: no
+    NaN and no solver failure. With seeds 52 and 92 a realistic-limit reset puts the upper arm into
+    the wheelchair and the step-end force reaches 219 kN and 25 kN (card #69 pinch.txt; upstream has
+    such spikes too, up to 7.6 kN), so this checks only that the simulation stays finite."""
     env = HumanSceneEnv(setup='seated', controllable_joints=group_joints('right_arm'), controllable=True,
                         human_impairment='tremor')
     try:
-        peaks, _, speed = _run(env, range(35, 45), random_actions=True)
+        for seed in list(range(50, 55)) + list(range(90, 95)):
+            env.reset(seed=seed, options=dict(human_draws=_upstream_draws(env, seed)))
+            rng = np.random.RandomState(seed)
+            for _ in range(200):
+                env.step(rng.uniform(-1, 1, size=env.action_space.shape))
+                d = env.sim.data
+                assert np.all(np.isfinite(d.qpos)) and np.all(np.isfinite(d.qvel)), 'seed %d' % seed
+                assert np.isfinite(env.total_force_on_human)
+                assert np.abs(d.qvel[env.human.dofadr]).max() < 500
     finally:
         env.close()
-    assert np.isfinite(peaks).all() and speed < 500
