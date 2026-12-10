@@ -258,9 +258,12 @@ rest are choices.
    constraint active while a joint rests on its limit (meant to act like Bullet's limit
    constraint, which is part of its solver; Bullet's behaviour was not measured). The solver
    then holds the joint and its children together, and the clamp removes only what the soft
-   constraint lets through. In that gravity test the arm then sinks and never rises more than
-   3 mm (`test_clamped_arm_under_gravity_sinks_and_never_rises`, which fails with margin 0;
-   energy was checked in this setup only). Before run 4 the port had
+   constraint lets through. In that gravity test, with contacts switched off, the arm then
+   sinks and never rises (`test_clamped_arm_under_gravity_sinks_and_never_rises`, which fails
+   with margin 0; energy was checked in this setup only). With contacts on, the falling hand
+   touches the robot's links 1 and 2 at `limit_scale` 0.6 and bounces up: 3 mm at `a2b4ad9`,
+   1.15 cm with card #81's softer contact settings (fork PR #13); with contacts off it does not
+   rise (measured at `56f43c5`). That rise is the contact, not the clamp. Before run 4 the port had
    only the soft limits. Under contact the robot pushed the right elbow up to 0.050 rad past
    its limit: 64 of 1000 seeds went past a limit, and 17 of them were more than 0.02 rad past at
    a control-step end. Seed 152 ended step 1 0.037 rad past it (Codex review 2). Now,
@@ -509,9 +512,9 @@ regression bound, not a parity claim (difference 2).
   on seeds 152, 0 and 16 under 200 random steps each live joint is within its limits exactly
   after every substep and at every step end, and seed 152 clamps while the robot touches the
   person (`test_live_arm_stays_within_its_limits_under_contact`). With `gravcomp` off on the arm
-  (`limit_scale` 1 and 0.6, 5 s), the hand sinks more than 0.1 m and never rises more than 1 cm
-  above its start (`test_clamped_arm_under_gravity_sinks_and_never_rises`; with the limit margin
-  set to 0 it fails, +0.73 and +0.62 m).
+  and contacts switched off (`limit_scale` 1 and 0.6, 5 s), the hand sinks more than 0.1 m and
+  never rises more than 1 cm above its start (`test_clamped_arm_under_gravity_sinks_and_never_rises`;
+  with the limit margin set to 0 it fails, +0.73 and +0.59 m).
 * **`close()`** and **vec-env seeds**: as card #67.
 
 ## 6. Human model plan

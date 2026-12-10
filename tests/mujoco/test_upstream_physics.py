@@ -365,9 +365,16 @@ def test_clamped_arm_under_gravity_sinks_and_never_rises(env, limit_scale):
     where it started. MuJoCo activates a joint limit only below the joint's margin; with margin
     0 a joint the clamp had put on its limit fell past it freely in the next substep, its
     children got no reaction from the limit, and the hand rose up to 0.73 m (hub probe
-    arm_gravity_probe.py). Simulator.CLAMP_LIMIT_MARGIN keeps the limit active."""
+    arm_gravity_probe.py). Simulator.CLAMP_LIMIT_MARGIN keeps the limit active.
+
+    Contacts are switched off here so only gravity, the servos, the limits and the clamp act. With
+    card #81's contact settings (solref 0.04 s, merged first in fork PR #13) the falling hand at
+    limit_scale 0.6 hits the robot's links 1 and 2 (about 30 N in substeps 3-4) and bounces up
+    1.15 cm, which is the contact, not the clamp: with contacts off the hand never rises (hub probe
+    run4-probes/merge_with_81/nocontact.txt). This test checks the clamp only."""
     _reset_with(env, 'limits' if limit_scale < 1 else 'none', limit_scale=limit_scale)
     m, d = env.sim.model, env.sim.data
+    m.opt.disableflags |= mujoco.mjtDisableBit.mjDSBL_CONTACT   # env fixture: this env's own model copy
     jids = np.array(env.human_joint_ids)
     assert np.all(m.jnt_margin[jids] >= env.sim.CLAMP_LIMIT_MARGIN)
     arm = {int(m.jnt_bodyid[j]) for j in jids}
