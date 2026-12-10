@@ -70,11 +70,7 @@ def save_gif(frames, path, fps):
                      loop=0, optimize=False, disposal=1)
 
 
-def record(env_id, out, model_path=None, algo='ppo', seed=100000, episodes=1, width=640, height=360):
-    env = gym.make(env_id, render_mode='rgb_array', width=width, height=height)
-    policy = load_policy(model_path, algo) if model_path else None
-    env.action_space.seed(seed)
-    frames, rows, summary = [], [], []
+def _play(env, policy, seed, episodes, frames, rows, summary):
     for ep in range(episodes):
         obs, info = env.reset(seed=seed + ep)
         frames.append(env.render())
@@ -96,8 +92,18 @@ def record(env_id, out, model_path=None, algo='ppo', seed=100000, episodes=1, wi
                         'reset_info': {k: (v if isinstance(v, (bool, int, float, str)) else str(v)) for k, v in info.items()}})
         print('episode %d (seed %d): return %.2f, mean force %.2f, task success %d'
               % (ep, seed + ep, ret, summary[-1]['mean_force_on_human'], summary[-1]['task_success']))
-    fps = env.metadata['render_fps']
-    env.close()
+
+
+def record(env_id, out, model_path=None, algo='ppo', seed=100000, episodes=1, width=640, height=360):
+    env = gym.make(env_id, render_mode='rgb_array', width=width, height=height)
+    policy = load_policy(model_path, algo) if model_path else None
+    env.action_space.seed(seed)
+    frames, rows, summary = [], [], []
+    try:
+        _play(env, policy, seed, episodes, frames, rows, summary)
+        fps = env.metadata['render_fps']
+    finally:
+        env.close()
     save_gif(frames, out, fps)
     stem = os.path.splitext(out)[0]
     with open(stem + '.csv', 'w', newline='') as f:

@@ -57,6 +57,45 @@ def test_glfw_probe_without_display(monkeypatch):
         ScratchItchJacoEnv(render_mode='human')
 
 
+def test_viewer_check_on_a_display_that_does_not_exist(monkeypatch):
+    """The real monitor probe (child process): an X display nobody serves has no monitor, so
+    human mode raises at construction instead of the viewer aborting the process."""
+    monkeypatch.setenv('DISPLAY', ':4321')
+    monkeypatch.delenv('WAYLAND_DISPLAY', raising=False)
+    monkeypatch.setattr(render, '_monitor_checked', {})
+    with pytest.raises(render.RenderingUnavailable, match='no monitor'):
+        ScratchItchJacoEnv(render_mode='human')
+    assert render._monitor_checked == {':4321': False}
+
+
+def test_close_twice_and_render_after_close():
+    env = ScratchItchJacoEnv(render_mode='rgb_array')
+    env.reset(seed=0)
+    env.close()
+    env.close()
+    with pytest.raises(RuntimeError, match='closed'):
+        env.render()
+
+
+@pytest.mark.skipif(not sys.platform.startswith('linux'), reason='GLFW without a display: Linux only')
+def test_render_without_gl_raises_with_hint():
+    """No headless backend and no display: render() raises RenderingUnavailable with the
+    MUJOCO_GL hint (child process, since mujoco fixes its backend on import)."""
+    code = ('import assistive_mujoco.core.render as r\n'
+            'from assistive_mujoco.tasks.scratch_itch import ScratchItchJacoEnv\n'
+            'e = ScratchItchJacoEnv(render_mode="rgb_array"); e.reset(seed=0)\n'
+            'try:\n'
+            '    e.render(); print("RENDERED")\n'
+            'except r.RenderingUnavailable as ex:\n'
+            '    print("UNAVAILABLE", "MUJOCO_GL=egl" in str(ex))\n'
+            'e.close()\n')
+    env = {k: v for k, v in os.environ.items() if k not in ('DISPLAY', 'WAYLAND_DISPLAY', 'MUJOCO_GL', 'PYOPENGL_PLATFORM')}
+    env['PYTHONPATH'] = REPO
+    res = subprocess.run([sys.executable, '-c', code], cwd=REPO, env=env, capture_output=True, text=True, timeout=300)
+    assert res.returncode == 0, res.stderr[-3000:]
+    assert res.stdout.strip().splitlines()[-1] == 'UNAVAILABLE True'
+
+
 # ---------------------------------------------------------------------- rgb_array (child process)
 
 @pytest.fixture(scope='module')
@@ -108,6 +147,10 @@ env.close()
 plain.close()
 gc.collect()
 out['models_freed'] = all(r() is None for r in refs)
+big = gym.make(sys.argv[1], render_mode='rgb_array', width=800, height=600)  # above the default 640 x 480 buffer
+big.reset(seed=0)
+out['shape_big'] = list(big.render().shape)
+# no close(): the atexit hook must free it before mujoco terminates EGL (stderr checked)
 print(json.dumps(out))
 '''
 
@@ -119,18 +162,42 @@ def test_rgb_array_frame(gl_backend):
     res = subprocess.run([sys.executable, '-c', _CHILD, ENV_ID], cwd=REPO, env=env, capture_output=True,
                          text=True, timeout=300)
     assert res.returncode == 0, res.stderr[-3000:]
+    assert 'Traceback' not in res.stderr and 'EGLError' not in res.stderr, res.stderr[-3000:]
     out = json.loads(res.stdout.strip().splitlines()[-1])
     assert out['render_mode'] == 'rgb_array'
     assert out['shapes'] == [[120, 160, 3]] * 6 and set(out['dtypes']) == {'uint8'}
     assert out['std_first'] > 1.0                       # not a blank frame
     assert out['pixels_changed_after_steps'] > 50       # the frame follows the state
     # rendering the same state twice: equal up to GPU rasterisation noise (on the jetson's
-    # EGL, at most 1 intensity level in a few dozen pixels; card #82 log)
+    # EGL, at most 1 intensity level, in tens to a few hundred pixels; card #82 log)
     assert out['repeat_max_diff'] <= 2
     assert all(out['same_obs_as_no_render'])            # same observations and rewards: physics untouched
     assert (out['gender_first'], out['gender_second']) == ('female', 'male')
     assert out['shape_second'] == [120, 160, 3] and out['renderers'] == 2
     assert out['models_freed']
+    assert out['shape_big'] == [600, 800, 3]
+
+
+def test_record_video_tool(gl_backend, tmp_path):
+    """tools/record_mujoco_video.py with random actions: GIF of reset + 200 frames, CSV of 200
+    steps, JSON summary; refuses to overwrite."""
+    from PIL import Image
+    env = dict(os.environ, MUJOCO_GL=gl_backend, PYOPENGL_PLATFORM=gl_backend)
+    out = tmp_path / 'ep.gif'
+    cmd = [sys.executable, os.path.join(REPO, 'tools', 'record_mujoco_video.py'), '--seed', '0',
+           '--width', '96', '--height', '64', '--out', str(out)]
+    res = subprocess.run(cmd, cwd=REPO, env=env, capture_output=True, text=True, timeout=600)
+    assert res.returncode == 0, res.stderr[-3000:]
+    assert 'Traceback' not in res.stderr, res.stderr[-3000:]
+    with Image.open(out) as im:
+        assert (im.n_frames, im.size, im.info['duration']) == (201, (96, 64), 100)
+    rows = (tmp_path / 'ep.csv').read_text().strip().splitlines()
+    assert rows[0] == 'episode,seed,step,reward,total_force_on_human,task_success' and len(rows) == 201
+    meta = json.loads((tmp_path / 'ep.json').read_text())
+    assert meta['algo'] == 'random' and meta['frames'] == 201 and meta['fps'] == 10
+    assert len(meta['results']) == 1 and meta['results'][0]['steps'] == 200
+    again = subprocess.run(cmd, cwd=REPO, env=env, capture_output=True, text=True, timeout=600)
+    assert again.returncode == 2 and 'exists' in again.stderr
 
 
 # ---------------------------------------------------------------------- human (stub viewer)
@@ -194,6 +261,7 @@ def test_human_mode_syncs_viewer(fake_viewer):
         h.cam.azimuth = 100.0                        # the user turns the camera
         env.reset(seed=2)                            # male: another model, so a new window
         assert h.closed and len(handles) == 2
+        assert env._viewer in render._LIVE          # closed at exit if the user never calls close()
         h2 = handles[1]
         assert h2.model is env.sim.model and h2.model is not h.model and h2.syncs == 1
         assert h2.cam.azimuth == 100.0               # camera kept across the switch

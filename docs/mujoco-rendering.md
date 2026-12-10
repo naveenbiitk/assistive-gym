@@ -26,17 +26,18 @@ are random.
 
 * **`rgb_array`**: `env.render()` returns an `(height, width, 3)` uint8 frame of the current
   state (`width`, `height` are `gym.make` arguments, default 640 x 360). One offscreen
-  `mujoco.Renderer` per gender model, made on first use; `close()` frees them. Rendering reads
+  `mujoco.Renderer` per gender model, made on first use; `close()` frees them (renderers and
+  viewers never closed are closed at exit, before mujoco terminates EGL). Rendering reads
   model and data only: observations and rewards are the same with and without it (test,
   seed 0, 5 steps).
-  Rendering the same state twice gives frames that differ by at most 1 intensity level in
-  up to about a hundred pixels of a 160 x 120 frame on the jetson's EGL (GPU noise); they are
-  not bit for bit equal.
+  Rendering the same state twice gives frames that differ by at most 1 intensity level, in
+  tens to a few hundred pixels of a 160 x 120 frame, on the jetson's EGL (GPU noise); they
+  are not bit for bit equal (the test allows 2 levels).
 * **OpenGL backend.** MuJoCo picks it from `MUJOCO_GL` when `mujoco` is first imported, so set
   it before Python starts. Headless: `egl` (works on the jetson, NVIDIA EGL) or `osmesa`
   (software; not installed on the jetson); with a display: unset or `glfw`.
   With `MUJOCO_GL` unset and no display, `render()` raises `RenderingUnavailable` with this
-  hint. A backend named in `MUJOCO_GL` whose library is missing makes `import mujoco` itself
+  hint (test). A backend named in `MUJOCO_GL` whose library is missing makes `import mujoco` itself
   fail, before any env exists (`osmesa` on the jetson: `AttributeError ... glGetError`).
 * **Look.** The scene differs from the reference's GUI: grey floor without the checker
   texture, black instead of light-blue sky, MuJoCo's lights and shadows; the window is

@@ -166,6 +166,8 @@ class AssistiveMujocoEnv(gym.Env):
             gym.logger.warn('render() called with render_mode None; pass render_mode="rgb_array" or '
                             '"human" to gym.make')
             return None
+        if self._closed:
+            raise RuntimeError('environment is closed')
         if self.sim is None:
             raise RuntimeError('call reset() before render()')
         if self.render_mode == 'rgb_array':

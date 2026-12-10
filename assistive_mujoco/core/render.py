@@ -111,18 +111,18 @@ class FrameRenderer:
         self._renderers = {}
 
 
-# Renderers the user did not close (no env.close()) are closed at exit while OpenGL still
-# works; otherwise mujoco.Renderer.__del__ runs after mujoco's EGL module has terminated its
-# display and prints EGLError tracebacks. mujoco registers that eglTerminate with atexit when
-# it makes its first context, and atexit runs the last-registered handler first, so this hook
-# is registered after the first renderer exists.
+# Renderers and viewers the user did not close (no env.close()) are closed at exit while
+# OpenGL still works; otherwise mujoco.Renderer.__del__ runs after mujoco's EGL module has
+# terminated its display and prints EGLError tracebacks. mujoco registers that eglTerminate with
+# atexit when it makes its first context, and atexit runs the last-registered handler first,
+# so this hook is registered after the first renderer or viewer exists.
 _LIVE = weakref.WeakSet()
 _exit_hook = []
 
 
 def _close_live_renderers():
-    for frames in list(_LIVE):
-        frames.close()
+    for obj in list(_LIVE):
+        obj.close()
 
 
 def _register_exit_hook():
@@ -160,6 +160,8 @@ class InteractiveViewer:
         with handle.lock():
             _copy_camera(self._camera, handle.cam)
         self.handle, self.model = handle, model
+        _LIVE.add(self)
+        _register_exit_hook()
 
     def _drop(self):
         if self.handle is not None:
