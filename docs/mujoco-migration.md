@@ -267,7 +267,7 @@ rest are choices.
    with margin 0; energy was checked in this setup only). With contacts on, the falling hand
    touches the robot's links 1 and 2 at `limit_scale` 0.6 and bounces up: 3 mm at `a2b4ad9`,
    1.15 cm with card #81's softer contact settings (fork PR #13); with contacts off it does not
-   rise (measured at `56f43c5`). That rise is the contact, not the clamp. (Card #81 run 3
+   rise (measured on the merged code, `fd7b02d`). That rise is the contact, not the clamp. (Card #81 run 3
    adds: with the clamp off and contacts on the hand does not rise either, so the rise needs a
    contact pushing a clamped joint. Of card #81's settings only the friction changes behaviour
    (0.25 instead of 1.0), and it alone takes the rise from 2.9 mm to 1.15 cm. Hub
