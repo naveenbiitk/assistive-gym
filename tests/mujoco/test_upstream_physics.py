@@ -1,0 +1,330 @@
+"""Card #85: ScratchItchJaco on upstream Assistive Gym's physics (fb799c3), built the MuJoCo way.
+
+Masses, gravity compensation, actuator gains and limits, the human's impairments and joint
+limits, self-collision, the observed tool link, a gravity test and the 100 x 200 force bound.
+Upstream values are quoted from its code (``git show fb799c3:assistive_gym/envs/...``).
+"""
+import os
+import xml.etree.ElementTree as ET
+
+import numpy as np
+import pytest
+import mujoco
+
+from assistive_mujoco.core.sim import SimulationUnstable
+from assistive_mujoco.core.transforms import to_frame, wxyz_to_xyzw
+from assistive_mujoco.human import human as human_mod
+from assistive_mujoco.human.human import SeatedPoser, upstream_self_collision
+from assistive_mujoco.human.params import RIGHT_ARM_JOINTS, human_params
+from assistive_mujoco.tasks.scratch_itch import ScratchItchJacoEnv
+from assistive_mujoco.tools import scratcher
+
+from conftest import REPO
+
+JACO_URDF = os.path.join(REPO, 'assistive_gym', 'envs', 'assets', 'jaco', 'j2s7s300_gym.urdf')
+FORCE_LIMIT = 1000.0  # N, the card #44 threshold
+
+
+def _body(model, name):
+    bid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, name)
+    assert bid >= 0, name
+    return bid
+
+
+def _subtree(model, root):
+    out = []
+    for b in range(model.nbody):
+        x = b
+        while x not in (0, root):
+            x = model.body_parentid[x]
+        if x == root:
+            out.append(b)
+    return out
+
+
+def _reset_with(env, impairment, limit_scale=1.0, strength=1.0, tremors=None, gender='male'):
+    draws = dict(gender=gender, impairment=impairment, limit_scale=limit_scale, strength=strength,
+                 tremors=np.zeros(10) if tremors is None else np.asarray(tremors, dtype=np.float64))
+    return env.reset(seed=1, options={'human_draws': draws})
+
+
+# --------------------------------------------------------------------------- masses
+@pytest.mark.parametrize('gender', ['male', 'female'])
+def test_real_masses(gender):
+    """Robot links have the URDF's masses, human bodies the reference's ``m * fraction`` (78.4 /
+    62.5 kg in total), the tool upstream's 3 x 0.1 kg. Nothing is made massless."""
+    model = ScratchItchJacoEnv.compiled_model(gender)
+    urdf = ET.parse(JACO_URDF).getroot()
+    for link in urdf.findall('link'):
+        mass = link.find('inertial/mass')
+        if mass is None:
+            continue
+        bid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, 'robot/' + link.get('name'))
+        if bid < 0:
+            continue  # links MuJoCo's importer merged (none with mass expected)
+        assert model.body_mass[bid] == pytest.approx(float(mass.get('value')), rel=1e-9), link.get('name')
+    params = human_params(gender)
+    total = 0.0
+    for b in params.bodies:
+        bid = _body(model, human_mod.PREFIX + b.name)
+        assert model.body_mass[bid] == pytest.approx(b.mass_fraction * params.mass, rel=1e-9), b.name
+        assert model.body_mass[bid] > 0 or b.mass_fraction == 0
+        total += model.body_mass[bid]
+    assert total == pytest.approx(78.4 if gender == 'male' else 62.5, rel=1e-9)
+    tool = _body(model, scratcher.BODY)
+    assert model.body_mass[tool] == pytest.approx(0.3, rel=1e-9)
+    # the right arm's four moving bodies (upstream links 2, 5, 7, 9): 0.05, 0.033, 0.019, 0.0065 of m
+    for name, frac in (('right_pecs', 0.05), ('right_upperarm', 0.033), ('right_forearm', 0.019), ('right_hand', 0.0065)):
+        assert model.body_mass[_body(model, human_mod.PREFIX + name)] == pytest.approx(frac * params.mass, rel=1e-9)
+
+
+@pytest.mark.parametrize('gender', ['male', 'female'])
+def test_gravity_compensation_where_upstream_zeroes_gravity(gender):
+    """Upstream ScratchItchEnv.reset: robot.set_gravity(0, 0, 0) (fixed base), human.set_gravity,
+    tool.set_gravity. Here gravcomp = 1 on exactly those bodies; nothing else is compensated."""
+    model = ScratchItchJacoEnv.compiled_model(gender)
+    robot = set(_subtree(model, _body(model, 'robot/root')))
+    human = set(_subtree(model, _body(model, human_mod.PREFIX + 'chest')))
+    tool = set(_subtree(model, _body(model, scratcher.BODY)))
+    assert tool <= robot  # the tool is welded to the end effector
+    for b in range(1, model.nbody):
+        expected = 1.0 if b in robot | human else 0.0
+        assert model.body_gravcomp[b] == expected, model.body(b).name
+    np.testing.assert_array_equal(model.opt.gravity, [0, 0, -9.81])
+
+
+# --------------------------------------------------------------------------- gravity
+def _drift(env, steps=20):
+    m, d = env.sim.model, env.sim.data
+    hand = _body(m, human_mod.PREFIX + 'right_hand')
+    ee = env.ee_site
+    hand0, ee0 = d.xpos[hand].copy(), d.site_xpos[ee].copy()
+    for _ in range(steps):
+        env.step(np.zeros(7, dtype=np.float32))
+    return float(np.linalg.norm(d.xpos[hand] - hand0)), float(np.linalg.norm(d.site_xpos[ee] - ee0))
+
+
+def test_gravity_compensated_bodies_hold_uncompensated_fall(env):
+    """With zero actions for 2 s, the compensated arm and the person's right arm stay put
+    (the servos send the measured angles, as upstream's take_step does). Turn gravcomp off
+    and the 1 N m servos cannot hold them: both fall."""
+    _reset_with(env, 'none')
+    hand_moved, ee_moved = _drift(env)
+    assert hand_moved < 1e-4 and ee_moved < 1e-4, (hand_moved, ee_moved)
+    _reset_with(env, 'none')
+    m = env.sim.model
+    m.body_gravcomp[:] = 0.0
+    try:
+        hand_moved, ee_moved = _drift(env)
+    finally:
+        env.close()  # the model was changed; never reuse it
+    assert hand_moved > 0.05 and ee_moved > 0.05, (hand_moved, ee_moved)
+
+
+def test_world_gravity_acts_on_a_free_body():
+    """The scene's options give an uncompensated free body g = 9.81 m/s^2."""
+    from assistive_mujoco.core import scene
+    spec = scene.new_world(ScratchItchJacoEnv.TIME_STEP, (0, 0, ScratchItchJacoEnv.GRAVITY))
+    body = spec.worldbody.add_body(pos=[0, 0, 1])
+    body.add_freejoint()
+    body.add_geom(type=mujoco.mjtGeom.mjGEOM_SPHERE, size=[0.05, 0, 0], mass=1.0)
+    model = spec.compile()
+    data = mujoco.MjData(model)
+    for _ in range(25):  # 0.5 s
+        mujoco.mj_step(model, data)
+    assert data.qvel[2] == pytest.approx(-9.81 * 0.5, rel=1e-9)
+
+
+# --------------------------------------------------------------------------- actuators
+def _servo(model, a):
+    kp = model.actuator_gainprm[a, 0]
+    assert model.actuator_biasprm[a, 1] == pytest.approx(-kp)
+    kv = -model.actuator_biasprm[a, 2]
+    return kp, kv, tuple(model.actuator_forcerange[a])
+
+
+def test_robot_actuators_are_upstreams(env):
+    """Upstream Robot.motor_gains = 0.05 and motor_forces = 1.0 at a 0.02 s step: velocity target
+    2.5 (q* - q), at most 1 N m. Position actuators with kp / kv = 2.5 /s and force range +-1."""
+    env.reset(seed=0)
+    m = env.sim.model
+    assert len(env.robot_actuators) == 7
+    for a in env.robot_actuators:
+        kp, kv, fr = _servo(m, a)
+        assert kv > 0 and kp / kv == pytest.approx(2.5, rel=1e-12)
+        assert fr == (-1.0, 1.0)
+        assert m.actuator_forcelimited[a] and m.actuator_ctrllimited[a]
+        assert m.actuator_trntype[a] == mujoco.mjtTrn.mjTRN_JOINT
+        assert m.dof_armature[m.jnt_dofadr[m.actuator_trnid[a, 0]]] == 0.0  # as the URDF and upstream
+
+
+@pytest.mark.parametrize('impairment,strength,rate,force', [
+    ('none', 1.0, 0.5, 1.0), ('weakness', 0.4, 0.5, 0.4), ('limits', 1.0, 0.5, 1.0), ('tremor', 1.0, 2.5, 1.0)])
+def test_human_servos_follow_the_impairment(env, impairment, strength, rate, force):
+    """Upstream setup_joints(reactive_force=1, reactive_gain=0.01): gain 0.01 (rate 0.5 /s),
+    force 1 * strength, target the seated pose. A tremor human is driven by take_step instead
+    with Human.motor_gains 0.05 and motor_forces 1.0."""
+    _reset_with(env, impairment, limit_scale=0.8 if impairment == 'limits' else 1.0, strength=strength)
+    m, d = env.sim.model, env.sim.data
+    for a in env.human_actuators:
+        kp, kv, fr = _servo(m, a)
+        assert kv > 0 and kp / kv == pytest.approx(rate, rel=1e-12)
+        assert fr == pytest.approx((-force, force))
+    np.testing.assert_array_equal(d.ctrl[env.human_actuators], d.qpos[env.human_qadr])
+
+
+def test_tremor_targets_alternate(env):
+    """Upstream take_step: target = seated pose + tremors * (+1 if iteration is even else -1)."""
+    tremors = np.deg2rad(np.linspace(-10, 10, 10))
+    _reset_with(env, 'tremor', tremors=tremors)
+    seated = env.human_target_angles.copy()
+    for i in range(1, 5):
+        env.step(np.zeros(7, dtype=np.float32))
+        sign = 1.0 if i % 2 == 0 else -1.0
+        np.testing.assert_allclose(env.sim.data.ctrl[env.human_actuators], seated + sign * tremors, atol=0, rtol=0)
+
+
+def test_non_tremor_human_targets_stay(env):
+    _reset_with(env, 'weakness', strength=0.3)
+    seated = env.sim.data.ctrl[env.human_actuators].copy()
+    for _ in range(3):
+        env.step(env.action_space.sample())
+        np.testing.assert_array_equal(env.sim.data.ctrl[env.human_actuators], seated)
+
+
+def test_servo_damping_follows_the_configuration(env):
+    """kv = I_j / dt with I_j = 1 / (M^-1)_jj at the current state, refreshed every control step."""
+    env.reset(seed=4)
+    for _ in range(5):
+        env.step(env.action_space.sample())
+        env.refresh_servo_damping()
+        m, d = env.sim.model, env.sim.data
+        full = np.zeros((m.nv, m.nv))
+        mujoco.mj_fullM(m, d, full)
+        inertia = 1.0 / np.diag(np.linalg.inv(full))
+        for a, dof in zip(env.servo_ids, env.servo_dofs):
+            assert -m.actuator_biasprm[a, 2] == pytest.approx(inertia[dof] / env.time_step, rel=1e-12)
+
+
+def test_servos_do_not_chatter(env):
+    """Within a control step (constant targets) no joint velocity reverses twice (+, -, + over
+    three substeps, above 0.05 rad/s), on 5 seeds x 100 random steps. Card #85 log: with kv from
+    the mass-matrix diagonal, or fixed for an episode, thousands of such reversals."""
+    count = 0
+    for seed in range(5):
+        env.reset(seed=seed)
+        env.action_space.seed(seed)
+        sim = env.sim
+        m, d = sim.model, sim.data
+        substeps = []
+
+        def recording_step(ctrl=None):
+            # Simulator.step with the velocities of every substep recorded
+            sim.check_settings()
+            vs = []
+            for _ in range(sim.n_substeps):
+                mujoco.mj_step(m, d)
+                vs.append(d.qvel.copy())
+            mujoco.mj_forward(m, d)
+            substeps.append(np.array(vs))
+        sim.step = recording_step
+        try:
+            for _ in range(100):
+                env.step(env.action_space.sample())
+        finally:
+            del sim.step
+        for vs in substeps:
+            sg = np.sign(vs) * (np.abs(vs) > 0.05)
+            flips = sg[1:] * sg[:-1] < 0
+            count += int((flips[1:] & flips[:-1]).sum())
+    assert count <= 5, count
+
+
+# --------------------------------------------------------------------------- human
+def test_seated_pose_is_upstreams_clipped_pose():
+    """Upstream setup_joints: right shoulder x 30, elbows -90, hips x -90, knees 80 degrees, every
+    other joint 0, each clipped to its (limit_scale-scaled) range."""
+    model = ScratchItchJacoEnv.compiled_model('male')
+    poser = SeatedPoser('male', model, RIGHT_ARM_JOINTS)
+    a = poser.seated_angles(1.0)
+    deg = {k: np.rad2deg(v) for k, v in a.items()}
+    assert deg['j_right_shoulder_x'] == pytest.approx(30) and deg['j_right_elbow'] == pytest.approx(-90)
+    assert deg['j_left_elbow'] == pytest.approx(-90) and deg['j_right_knee'] == pytest.approx(80)
+    assert deg['j_right_hip_x'] == pytest.approx(-90) and deg['j_left_hip_x'] == pytest.approx(-90)
+    assert deg['j_left_shoulder_x'] == pytest.approx(-5)       # range [-198, -5]: 0 is clipped
+    b = {k: np.rad2deg(v) for k, v in poser.seated_angles(0.55).items()}
+    assert b['j_right_elbow'] == pytest.approx(-128 * 0.55) and b['j_left_elbow'] == pytest.approx(-128 * 0.55)
+    assert b['j_left_shoulder_x'] == pytest.approx(-5 * 0.55) and b['j_right_shoulder_x'] == pytest.approx(30)
+    assert b['j_right_knee'] == pytest.approx(80)               # leg limits are not scaled
+    others = set(a) - {'j_right_shoulder_x', 'j_right_elbow', 'j_left_elbow', 'j_right_hip_x', 'j_right_knee',
+                       'j_left_hip_x', 'j_left_knee', 'j_left_shoulder_x'}
+    assert all(a[k] == 0.0 for k in others)
+
+
+@pytest.mark.parametrize('limit_scale', [1.0, 0.6])
+def test_right_arm_limits_scale_and_pose(env, limit_scale):
+    _reset_with(env, 'limits' if limit_scale < 1 else 'none', limit_scale=limit_scale)
+    m, d = env.sim.model, env.sim.data
+    defs = {j.name: j for b in human_params('male').bodies for j in b.joints}
+    for name, qadr in zip(RIGHT_ARM_JOINTS, env.human_qadr):
+        jid = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, human_mod.PREFIX + name)
+        lo, hi = np.deg2rad([defs[name].lower_deg, defs[name].upper_deg]) * limit_scale
+        # the generated asset XML stores limits to 6 significant digits
+        np.testing.assert_allclose(m.jnt_range[jid], [lo, hi], atol=1e-5)
+        assert m.jnt_range[jid, 0] <= d.qpos[qadr] <= m.jnt_range[jid, 1]
+    assert len(env.human_qadr) == 10
+
+
+def test_self_collision_rules_are_upstreams():
+    """human_creation.py: only arms and legs collide with other body parts."""
+    assert upstream_self_collision(5, -1) and upstream_self_collision(7, 27)        # right arm with chest, hips
+    assert not upstream_self_collision(2, -1) and not upstream_self_collision(7, 2)  # right pecs with chest; within the arm
+    assert upstream_self_collision(2, 15) and upstream_self_collision(2, 31)        # right pecs with left arm, right leg
+    assert not upstream_self_collision(20, 23) and not upstream_self_collision(2, 12)
+    model = ScratchItchJacoEnv.compiled_model('female')
+    pairs = {(int(model.exclude_signature[i]) >> 16, int(model.exclude_signature[i]) & 0xFFFF) for i in range(model.nexclude)}
+    b = lambda n: _body(model, human_mod.PREFIX + n)
+    excluded = lambda x, y: (b(x), b(y)) in pairs or (b(y), b(x)) in pairs
+    assert excluded('right_forearm', 'right_pecs') and excluded('right_hand', 'right_upperarm')
+    assert excluded('right_pecs', 'chest') and excluded('right_pecs', 'head')
+    assert not excluded('right_forearm', 'chest') and not excluded('right_hand', 'right_thigh')
+    assert not excluded('right_pecs', 'left_forearm')
+
+
+# --------------------------------------------------------------------------- observation
+def test_observation_uses_the_tool_tip_link(env):
+    """Upstream _get_obs: tool.get_pos_orient(1), the tool_tip link frame (handle frame moved
+    7.5 cm along x, same orientation), in the robot base frame."""
+    obs, _ = env.reset(seed=2)
+    d = env.sim.data
+    base_pos, base_quat = env.sim.body_pose(env.robot_base_id)
+    tip_pos, tip_quat = env.sim.site_pose(env.tool_tip_site)
+    handle_pos, handle_quat = env.sim.body_pose(env.tool_body)
+    p, q = to_frame(base_pos, base_quat, tip_pos, tip_quat)
+    np.testing.assert_allclose(obs[0:3], p, atol=1e-6)
+    np.testing.assert_allclose(np.abs(np.dot(obs[3:7], wxyz_to_xyzw(q))), 1.0, atol=1e-6)
+    np.testing.assert_allclose(np.abs(np.dot(handle_quat, tip_quat)), 1.0, atol=1e-9)
+    assert np.linalg.norm(tip_pos - handle_pos) == pytest.approx(0.075, abs=1e-9)
+
+
+# --------------------------------------------------------------------------- force bound
+def test_force_bound_100_seeds_200_random_steps(shared_env):
+    """100 seeds x 200 random steps: no NaN, no unstable step, total force on the person under
+    1000 N on every step (card #44's threshold). Card #85 measured a peak of 8.0 N (seeds 0-99)."""
+    env = shared_env
+    worst = []
+    for seed in range(100):
+        obs, _ = env.reset(seed=seed)
+        env.action_space.seed(seed)
+        peak = 0.0
+        for _ in range(200):
+            try:
+                obs, reward, _, _, info = env.step(env.action_space.sample())
+            except SimulationUnstable as e:  # pragma: no cover - reported as a failure
+                pytest.fail('seed %d: %s' % (seed, e))
+            assert np.all(np.isfinite(obs)) and np.isfinite(reward)
+            peak = max(peak, info['total_force_on_human'])
+        worst.append(peak)
+    worst = np.array(worst)
+    print('peak total force on the person over 100 x 200 steps: %.2f N (seed %d)' % (worst.max(), worst.argmax()))
+    assert worst.max() < FORCE_LIMIT, np.flatnonzero(worst >= FORCE_LIMIT)
