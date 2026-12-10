@@ -1,30 +1,35 @@
 """Contact settings of the MuJoCo port (card #81).
 
 Chosen against upstream Assistive Gym (``fb799c3`` on Zackory's bullet3, card #84) with card #81's
-probes and force comparisons (research hub ``experiments/2026-12-10-card81-contact-calibration.md``;
-``docs/mujoco-migration.md`` section 4, difference 1):
+probes and force comparisons. The evidence is in ``docs/mujoco-contact.md`` and the research hub's
+``experiments/2026-12-10-card81-contact-calibration.md``.
 
 * ``SOLREF`` (0.04 s, damping ratio 1). MuJoCo's default 0.02 s is raised to 2 x the 0.02 s step by
   ``refsafe`` anyway, so this changes no number; it writes down the value the port runs with. At this
-  step a stiffer contact is not usable: with 0.02 or 0.03 s (``refsafe`` off) a free tool dropped on the
-  arm bounced off with 40-490 N peaks, against upstream's 7-12 N, and in 100 random-action episodes
-  the reset transient reached 143 N. With 0.04 s the port's impact peaks are 1.0-1.5 x upstream's and
-  the impulses agree within 2 %.
-* ``SOLIMP``: MuJoCo's default (0.9, 0.95, 0.001, 0.5, 2). Raising dmin and dmax to 0.99 changed the
-  probe's resting penetration and the env forces by less than the run-to-run spread.
+  step a stiffer contact is worse: with 0.02 s (``refsafe`` off) a free tool pushed onto the arm hit
+  with 21-24 N, against upstream's 7-12 N, and was thrown 9-25 cm back; in 100 random-action episodes
+  the reset transient reached 123 N (31 N with 0.04 s). With 0.04 s the tool's impact peaks are
+  1.07-1.61 x upstream's, the impulses agree within 1.4 % and the resting force under a 2 N push
+  within 1.5 %.
+* ``SOLIMP``: MuJoCo's default (0.9, 0.95, 0.001, 0.5, 2). dmin and dmax 0.99 bring the resting
+  penetration under a 2 N push from 0.5-0.8 mm to 0.0-0.2 mm (upstream 0.0-0.2 mm), but changed no
+  env-level force beyond the run-to-run spread; harder contacts at a 0.02 s step are a risk for the
+  tasks with many contacts, so the default stays.
 * ``FRICTION`` sliding 0.25 (torsional and rolling as MuJoCo's default; ``condim`` 3 uses sliding
   only). Upstream leaves every link at Bullet's default 0.5 and Bullet multiplies the two values of a
   pair, so robot-human, tool-human, robot-tool and wheelchair pairs have 0.25. MuJoCo takes the larger
-  of a pair's two values, so 0.25 on every geom gives the same pairs 0.25 (it was 1.0).
+  of a pair's two values, so 0.25 on every geom gives the same pairs 0.25 (it was 1.0). This is the
+  only one of the three that changes the port's behaviour.
 
 The settings go on every colliding geom of a compiled task model except the floor, whose friction each
 reset draws (``ScratchItchEnv.reset``). They are not in the generated assets: ``assets/build.py`` writes
 geometry, masses and joints only, and these are simulator choices.
 
-What the settings cannot match: Bullet catches a contact before the bodies touch (speculative contact)
-and stops them at the surface; MuJoCo sees a contact once the bodies overlap, so at 0.02 s a body
-moving at v can go up to v x 0.02 s into the person before the contact acts (9 mm at 0.45 m/s), and is
-pushed back out within about 0.2 s.
+What the settings cannot match: Bullet can catch a contact before the bodies touch (speculative
+contact) and stop them at the surface; MuJoCo sees a contact once the bodies overlap, so at 0.02 s a
+body moving at v can go up to v x 0.02 s into the person before the contact acts (9 mm at about
+0.45 m/s in the probe). The port's env-level forces on the person are about half of upstream's; the
+largest cause found is the servo emulation, not these settings (card #102).
 """
 from typing import Iterable, List, Optional
 
