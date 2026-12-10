@@ -43,6 +43,9 @@ class Simulator:
         # optional, for measurements: called after every physics substep, when data.contact and
         # data.efc_force hold the contacts and forces that acted during that substep
         self.on_substep: Optional[Callable[[], None]] = None
+        # per-substep rules of the model itself, called after the joint clamp and before on_substep,
+        # in order (card #69: upstream's realistic arm limits for a controllable human); cleared by reset()
+        self.substep_hooks: List[Callable[[], object]] = []
         # joints held inside their limits after every substep (set_joint_clamp); cleared by reset()
         self._clamp: Optional[Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = None
         # the model's own joint-limit margins, restored by reset() (set_joint_clamp raises them)
@@ -74,6 +77,7 @@ class Simulator:
         mujoco.mj_resetData(self.model, self.data)
         self.apply_settings()
         self._clamp = None
+        self.substep_hooks = []
         self.model.jnt_margin[:] = self._jnt_margin0
         self.forward()
 
@@ -247,10 +251,11 @@ class Simulator:
 
     def step(self, ctrl: Optional[np.ndarray] = None):
         """One control step: hold ``ctrl`` for ``n_substeps`` physics steps, clamping the joints
-        of :meth:`set_joint_clamp` after each, then recompute positions, velocities, contacts and
-        contact forces for the new state. Contact forces read after this are those of the new
-        state (the ones the next substep applies), not the ones that acted during the substeps;
-        :attr:`on_substep` (called after the clamp) sees those."""
+        of :meth:`set_joint_clamp` and running :attr:`substep_hooks` after each, then recompute
+        positions, velocities, contacts and contact forces for the new state. Contact forces read
+        after this are those of the new state (the ones the next substep applies), not the ones
+        that acted during the substeps; :attr:`on_substep` (called after the clamp and the hooks)
+        sees those."""
         self._assert_open()
         self.check_settings()
         if ctrl is not None:
@@ -259,6 +264,8 @@ class Simulator:
         for _ in range(self.n_substeps):
             self.physics_step()
             self.clamp_joints()
+            for hook in self.substep_hooks:
+                hook()
             if self.on_substep is not None:
                 self.on_substep()
         if self.data.warning[mujoco.mjtWarning.mjWARN_BADQACC].number != bad:

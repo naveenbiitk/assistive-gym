@@ -2,7 +2,10 @@
 
 Upstream ``agents/robot.py`` (``fb799c3``) is the specification; ScratchItch uses each robot's
 **left** arm (``scratch_itch_envs.py``: ``robot_arm = 'left'``; the single-arm robots have the
-same indices for both). What the port takes from upstream, per robot module:
+same indices for both). The PR2 and the Baxter also have their right arm (``arm='right'``, upstream's
+``controllable_joints='right'``): :attr:`URDFRobot.right_arm` swaps in upstream's right-arm joints,
+gripper, tool and end-effector links, and the left arm is then frozen at upstream's reset pose (card #68
+review, finding 1). What the port takes from upstream, per robot module:
 
 * the controlled joints (``left_arm_joint_indices``, plus the wheels for the mobile Stretch), in
   upstream's order, one action each, and the joints the servos drive (the Stretch duplicates its
@@ -41,6 +44,11 @@ PLACEMENTS = ('wheelchair', 'toc', 'mobile')
 class URDFRobot:
     # set by each robot module (values from upstream's agents/<robot>.py, left arm)
     name: str = ''
+    arm: str = 'left'                   # upstream's controllable_joints: 'left' or 'right'
+    # the right arm of a two-armed robot: the fields below that change with the arm (arm_joints,
+    # gripper_joints, gripper_bodies, tool_body, end_effector_body and the two sites); None for a
+    # robot with one arm, which upstream gives the same indices for both arms
+    right_arm: Optional[Dict[str, object]] = None
     asset: str = ''
     base_body: str = ''
     tool_body: str = ''                 # upstream left_tool_joint's child link (holds site tool_mount)
@@ -75,6 +83,19 @@ class URDFRobot:
     base_frame_site: str = 'base_frame'
     tool_mount_site: str = 'tool_mount'
     end_effector_site: str = 'end_effector'
+
+    ARM_FIELDS = ('arm_joints', 'gripper_joints', 'gripper_bodies', 'tool_body', 'end_effector_body',
+                  'tool_mount_site', 'end_effector_site')
+
+    def __post_init__(self):
+        if self.arm not in ('left', 'right'):
+            raise ValueError("%s: arm must be 'left' or 'right', not %r" % (self.name, self.arm))
+        if self.arm == 'right' and self.right_arm is not None:
+            unknown = set(self.right_arm) - set(self.ARM_FIELDS)
+            if unknown:
+                raise ValueError('%s: right_arm sets fields that do not depend on the arm: %s' % (self.name, sorted(unknown)))
+            for key, value in self.right_arm.items():
+                setattr(self, key, list(value) if isinstance(value, list) else value)
 
     # ------------------------------------------------------------------ names and settings
     def n(self, local_name: str) -> str:

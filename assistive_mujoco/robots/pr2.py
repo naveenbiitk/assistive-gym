@@ -7,9 +7,13 @@ left arm 64, 65, 66, 68, 69, 71, 72 are the joints below; the end effector and t
 ``l_gripper_tool_frame``; the gripper joints 79-82 open to 0.25 rad for ScratchItch;
 ``left_gripper_collision_indices`` 71-85 are the bodies in :attr:`PR2.gripper_bodies`.
 ``l_forearm_roll_joint`` and ``l_wrist_roll_joint`` are continuous (upstream's limits +-1e10).
+
+The right arm (``PR2(arm='right')``, card #68 review): joints 42-44, 46, 47, 49, 50, end effector and
+tool joint 54 (``r_gripper_tool_frame``, sites ``right_tool_mount`` and ``right_end_effector``), gripper
+joints 57-60 and ``right_gripper_collision_indices`` 49-63, with the same gripper opening and tool offsets.
 """
 from dataclasses import dataclass, field
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 import numpy as np
 
@@ -55,3 +59,14 @@ class PR2(URDFRobot):
         'scratch_itch': [0, 0, 0], 'feeding': [np.pi / 2.0, 0, 0], 'drinking': [0, 0, 0], 'bed_bathing': [0, 0, 0],
         'dressing': [[0, 0, np.pi], [0, 0, np.pi * 3 / 2.0]], 'arm_manipulation': [0, 0, 0]})
     placement: str = 'toc'
+    right_arm: Optional[Dict[str, object]] = field(default_factory=lambda: dict(
+        arm_joints=list(RIGHT_ARM),
+        gripper_joints=['r_gripper_l_finger_joint', 'r_gripper_l_finger_tip_joint', 'r_gripper_r_finger_joint',
+                        'r_gripper_r_finger_tip_joint'],
+        gripper_bodies=[
+            'r_wrist_flex_link', 'r_wrist_roll_link', 'r_gripper_palm_link', 'r_gripper_led_frame',
+            'r_gripper_motor_accelerometer_link', 'r_gripper_tool_frame', 'r_gripper_motor_slider_link',
+            'r_gripper_motor_screw_link', 'r_gripper_l_finger_link', 'r_gripper_l_finger_tip_link', 'r_gripper_r_finger_link',
+            'r_gripper_r_finger_tip_link', 'r_gripper_l_finger_tip_frame', 'r_forearm_cam_frame', 'r_forearm_cam_optical_frame'],
+        tool_body='r_gripper_tool_frame', end_effector_body='r_gripper_tool_frame',
+        tool_mount_site='right_tool_mount', end_effector_site='right_end_effector'))
