@@ -569,7 +569,12 @@ def check_probe(out, variant, **_):
     env = ProbeEnv()
     reset_like_upstream(env, refs[0])
     m, d = env.sim.model, env.sim.data
-    apply_variant(m, variant, _env_geoms(env))
+    B = mujoco.mjtObj.mjOBJ_BODY
+    bodies = {'tool': mujoco.mj_name2id(m, B, 'probe_tool/scratcher'), 'link6': mujoco.mj_name2id(m, B, 'probe_link6')}
+    pgeoms = {k: geoms_of_bodies(m, [b]) for k, b in bodies.items()}
+    # the probes stand in for the robot and tool: a variant changes their geoms as it changes the robot's
+    apply_variant(m, variant, (env.robot_geoms + env.tool_geoms + pgeoms['tool'] + pgeoms['link6'], env.human_geoms,
+                               list(env.human_dofadr)))
     for g in env.robot_geoms + env.tool_geoms:      # the mounted robot and tool collide with nothing
         m.geom_contype[g] = 0
         m.geom_conaffinity[g] = 0
@@ -580,12 +585,9 @@ def check_probe(out, variant, **_):
     y6 = zref - (zref @ n) * n
     y6 /= np.linalg.norm(y6)
     R6 = np.column_stack([-n, y6, np.cross(-n, y6)])
-    B = mujoco.mjtObj.mjOBJ_BODY
-    bodies = {'tool': mujoco.mj_name2id(m, B, 'probe_tool/scratcher'), 'link6': mujoco.mj_name2id(m, B, 'probe_link6')}
     far = {'tool': np.array([5.0, 5.0, 1.0]), 'link6': np.array([-5.0, 5.0, 1.0])}
     qadr = {k: m.jnt_qposadr[m.body_jntadr[b]] for k, b in bodies.items()}
     vadr = {k: m.jnt_dofadr[m.body_jntadr[b]] for k, b in bodies.items()}
-    pgeoms = {k: geoms_of_bodies(m, [b]) for k, b in bodies.items()}
     quats = {'tool': _mat2quat(R_tool), 'link6': _mat2quat(R6)}
     frame = {'tool': lambda s: P + n * s - R_tool @ np.array([0.075, 0.0, 0.0]),
              'link6': lambda s: P + n * (0.12 + s) - 0.05 * y6}
@@ -723,8 +725,9 @@ def summarize_probe(out, variant):
     lines = ['# probe, port variant %s / upstream' % variant,
              '# prescribed: peak = largest force before the hold ends; hold = mean over the last 10 of 25 hold steps;'
              ' impulse = sum of force x dt over approach and hold',
-             '# free: peak = largest force; impulse over the first 10 steps; rest = mean force over the last 10 steps'
-             ' (push 2 N); deepest = largest com_past_touch (m); steps with force > 0',
+             '# free: the first 10 steps (0.2 s) are the impact: largest force, impulse (sum of force x dt), deepest point'
+             ' (centre of mass past first touch, m); then the mean force and depth over the last 10 of 50 steps (push 2 N;'
+             ' link 6 rolls off the round arm in both simulators, so its last steps are not a resting contact)',
              '# contacts = most contacts at once']
     for k in keys:
         a = [r for r in rows if key(r) == k]
@@ -735,9 +738,11 @@ def summarize_probe(out, variant):
                                sum(f(rs, ('approach', 'hold'))) * dt, max(int(r['n_contacts']) for r in rs))
             fmt = '%s %s %s v %s D %s | peak %.2f / %.2f N; hold %.3f / %.3f N; impulse %.4f / %.4f N s; contacts %d / %d'
         else:
-            stat = lambda rs: (max(f(rs)), sum(f(rs)[:10]) * dt, float(np.mean(f(rs)[-10:])),
-                               max(float(r['com_past_touch_m']) for r in rs), max(int(r['n_contacts']) for r in rs))
-            fmt = '%s %s %s v %s | peak %.2f / %.2f N; impulse %.4f / %.4f N s; rest %.3f / %.3f N; deepest %.4f / %.4f m; contacts %d / %d'
+            depth = lambda rs: [float(r['com_past_touch_m']) for r in rs]
+            stat = lambda rs: (max(f(rs)[:10]), sum(f(rs)[:10]) * dt, max(depth(rs)[:10]), float(np.mean(f(rs)[-10:])),
+                               float(np.mean(depth(rs)[-10:])), max(int(r['n_contacts']) for r in rs[:10]))
+            fmt = ('%s %s %s v %s | impact peak %.2f / %.2f N; impulse %.4f / %.4f N s; deepest %.4f / %.4f m; '
+                   'last 10 steps: force %.3f / %.3f N, depth %.4f / %.4f m; contacts %d / %d')
         sa = stat(a)
         sb = stat(b) if b else (float('nan'),) * len(sa)
         vals = [x for pair in zip(sa, sb) for x in pair]
@@ -759,12 +764,17 @@ def main():
     ap.add_argument('--variant', default='default', help='comma-separated variants, each run in turn')
     ap.add_argument('--seeds', type=int, default=None, help="number of seeds (default: each part's own)")
     ap.add_argument('--reference', default=REFERENCE, help="card #84's output folder")
+    ap.add_argument('--summarize', action='store_true', help='only rewrite the summaries from existing CSVs')
     ap.add_argument('--upstream', default=None, help="upstream_contact.py's output folder(s), comma-separated")
     args = ap.parse_args()
     REFERENCE, UPSTREAM = args.reference, args.upstream
     os.makedirs(args.out, exist_ok=True)
+    summaries = dict(forces=summarize_forces, replay=summarize_replay, touch=summarize_touch, probe=summarize_probe)
     for variant in args.variant.split(','):
         for name in args.only.split(','):
+            if args.summarize:
+                summaries[name](args.out, variant)
+                continue
             t = time.time()
             print('== %s (%s)' % (name, variant), flush=True)
             kw = {} if args.seeds is None else dict(seeds=range(args.seeds))
