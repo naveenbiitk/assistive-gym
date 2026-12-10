@@ -194,7 +194,9 @@ rest are choices.
    the surface before the bodies overlap (speculative contact); MuJoCo acts once they
    overlap. Card #81's probe pushed the same tool onto the same arm in both: impulses agree
    within 1.4 %, the resting force under a 2 N push within 1.5 %, the impact peaks are
-   1.07–1.61 × upstream's, and stiffer contacts (0.02 or 0.03 s) bounce. **Friction**:
+   1.07–1.61 × upstream's. Stiffer contacts are worse: 0.03 s gives 1.4–2.2 × upstream's
+   peaks and a tool that never settles, and 0.02 s gives 2.1–3.5 × and throws the tool back
+   (card #81 run 3). **Friction**:
    upstream leaves every robot, human, tool and wheelchair link at Bullet's default lateral
    friction 0.5 (the tool's rolling and spinning friction 0.001; card #84 `bodies.csv`), and
    Bullet multiplies the values of a pair (`btManifoldResult::calculateCombinedFriction`,
@@ -208,10 +210,12 @@ rest are choices.
    wheelchair as max(draw, 0.25) in the port and draw × 0.5 upstream; the wheelchair is
    fixed, so that has no effect here. The contact position is MuJoCo's `contact.pos`
    (between the surfaces), not the point on the human the reference reads. **What remains**:
-   with random actions the port's forces on the person are about half of upstream's (peak
-   over 100 seeds 8.55 against 19.27 N); the contact settings do not explain it, and the
-   largest cause card #81 found is the servo emulation (difference 2;
-   `docs/mujoco-contact.md` section 4).
+   with random actions the port's forces on the person are lower than upstream's. With card
+   #85 run 4's joint clamp, the per-seed peak's 90th percentile is 3.37 against 8.17 N and
+   contact steps 402 against 973 (peak over 100 seeds 15.14 against 19.27 N). The contact
+   settings do not explain it. Stiffer servos (difference 2; diagnostic) move contact
+   duration most of the way, but on the step-end 90th percentile a stiffer contact moves it
+   as far, and no change tried closes the gap (`docs/mujoco-contact.md` section 4).
 2. **Servo emulation.** Bullet's motors are velocity constraints solved together (and with
    contacts and the tool constraint) by its sequential-impulse solver, each limited to
    `force × dt` of impulse per step. MuJoCo has no bounded velocity constraint for
@@ -263,7 +267,11 @@ rest are choices.
    with margin 0; energy was checked in this setup only). With contacts on, the falling hand
    touches the robot's links 1 and 2 at `limit_scale` 0.6 and bounces up: 3 mm at `a2b4ad9`,
    1.15 cm with card #81's softer contact settings (fork PR #13); with contacts off it does not
-   rise (measured on the merged code, `fd7b02d`). That rise is the contact, not the clamp. Before run 4 the port had
+   rise (measured on the merged code, `fd7b02d`). That rise is the contact, not the clamp. (Card #81 run 3
+   adds: with the clamp off and contacts on the hand does not rise either, so the rise needs a
+   contact pushing a clamped joint. Of card #81's settings only the friction changes behaviour
+   (0.25 instead of 1.0), and it alone takes the rise from 2.9 mm to 1.15 cm. Hub
+   `…card81-contact/port-r3/clamp-contact-rise/`; follow-up hub card #109.) Before run 4 the port had
    only the soft limits. Under contact the robot pushed the right elbow up to 0.050 rad past
    its limit: 64 of 1000 seeds went past a limit, and 17 of them were more than 0.02 rad past at
    a control-step end. Seed 152 ended step 1 0.037 rad past it (Codex review 2). Now,
@@ -305,8 +313,11 @@ rest are choices.
    chest) mass 0 from creation (`baseMass=0 if static else m*0.1`). Upstream's static links
    did not move in card #84's 200-step hold test; welded bodies cannot.
 6. **Tool attachment.** A child body of the end effector: exactly rigid. Upstream uses a
-   fixed constraint limited to 500 N; card #81 measured it at no more than 21.24 N (100
-   seeds × 200 random steps) and 14.57 N (card #84's touch), so the limit never acts.
+   fixed constraint limited to 500 N per row; card #81 measured its rows at no more than
+   19.60 N and 0.72 N m (100 seeds × 200 random steps) and 14.18 N and 0.30 N m (card #84's
+   touch), so the limit never acts. The constraint is not rigid: upstream's tool tip drifts
+   up to 2.9 mm from the rigid pose (at most 1.07 mm while the tool pushes on the person).
+   Whether that changes the tool's forces is not tested (card #81 run 3).
 7. **Gripper.** Fingers frozen at the task's opening (1 rad) as static geometry; upstream
    holds them with position motors (gain 0.05, force 500 N m). The tool never touches them
    (excluded pairs, as upstream).
@@ -568,9 +579,8 @@ New, filed from card #67 into the inbox:
   1000 N limit is the right test when contact happens. Done as card #81
   (`docs/mujoco-contact.md`): settings in `core/contact.py`; the 1000 N bound only catches
   blow-ups. Its finding for #102: the port's servos give way under contact (the person's arm
-  moves 31–32 mm under a 2 N push, upstream's at most 0.3 mm), and that, not the contact
-  settings, is the largest cause found for the port's lower forces, so #102 should cover the
-  person's servos too.
+  moves 28–30 mm under a 2 N push, upstream's at most 0.3 mm), and stiffer servos are what
+  most lengthens the port's contacts, so #102 should cover the person's servos too.
 * Rendering and a viewer for the MuJoCo envs (`rgb_array`, `env_viewer` equivalent).
 
 New, filed from card #85 into the inbox:

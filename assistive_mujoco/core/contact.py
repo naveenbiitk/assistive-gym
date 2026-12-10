@@ -6,11 +6,12 @@ probes and force comparisons. The evidence is in ``docs/mujoco-contact.md`` and 
 
 * ``SOLREF`` (0.04 s, damping ratio 1). MuJoCo's default 0.02 s is raised to 2 x the 0.02 s step by
   ``refsafe`` anyway, so this changes no number; it writes down the value the port runs with. At this
-  step a stiffer contact is worse: with 0.02 s (``refsafe`` off) a free tool pushed onto the arm hit
-  with 21-24 N, against upstream's 7-12 N, and was thrown 9-25 cm back; in 100 random-action episodes
-  the reset transient reached 123 N (31 N with 0.04 s). With 0.04 s the tool's impact peaks are
-  1.07-1.61 x upstream's, the impulses agree within 1.4 % and the resting force under a 2 N push
-  within 1.5 %.
+  step a stiffer contact is worse (card #81 run 3, a free tool with upstream's mass properties pushed
+  onto the locked arm): with 0.03 s (``refsafe`` off) it hit with 14-16 N, against upstream's 7-12 N,
+  and never settled, bouncing and sliding off the arm; with 0.02 s it hit with 21-24 N and was thrown
+  9-28 cm back, and in 100 random-action episodes the reset transient reached 165 N (41 N with 0.04 s,
+  upstream 73 N). With 0.04 s the tool's impact peaks are 1.07-1.61 x upstream's, the impulses agree
+  within 1.4 % and the resting force under a 2 N push within 1.5 %.
 * ``SOLIMP``: MuJoCo's default (0.9, 0.95, 0.001, 0.5, 2). dmin and dmax 0.99 bring the resting
   penetration under a 2 N push from 0.5-0.8 mm to 0.0-0.2 mm (upstream 0.0-0.2 mm), but changed no
   env-level force beyond the run-to-run spread; harder contacts at a 0.02 s step are a risk for the
@@ -28,8 +29,9 @@ geometry, masses and joints only, and these are simulator choices.
 What the settings cannot match: Bullet can catch a contact before the bodies touch (speculative
 contact) and stop them at the surface; MuJoCo sees a contact once the bodies overlap, so at 0.02 s a
 body moving at v can go up to v x 0.02 s into the person before the contact acts (9 mm at about
-0.45 m/s in the probe). The port's env-level forces on the person are about half of upstream's; the
-largest cause found is the servo emulation, not these settings (card #102).
+0.45 m/s in the probe). The port's env-level forces on the person stay below upstream's (per-seed
+peak's 90th percentile 3.37 against 8.17 N); these settings do not explain it, and stiffer servos
+(card #102) are what most lengthens the port's contacts.
 """
 from typing import Iterable, List, Optional
 
