@@ -34,6 +34,8 @@ class Simulator:
         # optional, for measurements: called after every physics substep, when data.contact and
         # data.efc_force hold the contacts and forces that acted during that substep
         self.on_substep: Optional[Callable[[], None]] = None
+        # joints held inside their limits after every substep (set_joint_clamp); cleared by reset()
+        self._clamp: Optional[Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = None
         self.apply_settings()
 
     # ------------------------------------------------------------------ settings
@@ -55,7 +57,39 @@ class Simulator:
         self._assert_open()
         mujoco.mj_resetData(self.model, self.data)
         self.apply_settings()
+        self._clamp = None
         mujoco.mj_forward(self.model, self.data)
+
+    def set_joint_clamp(self, joint_ids: Sequence[int]):
+        """Hold these hinge or slide joints inside their limits (``model.jnt_range`` now; call
+        again after changing the range) after every physics substep, as upstream does for the
+        human (card #85 run 4): ``AssistiveEnv.take_step`` calls ``Agent.enforce_joint_limits``
+        after every ``stepSimulation``, which resets a joint past a limit to the limit with
+        velocity 0. Joints without limits are ignored. Cleared by :meth:`reset`."""
+        m = self.model
+        ids = np.array([j for j in joint_ids if m.jnt_limited[j]], dtype=int)
+        if np.any((m.jnt_type[ids] != mujoco.mjtJoint.mjJNT_HINGE) & (m.jnt_type[ids] != mujoco.mjtJoint.mjJNT_SLIDE)):
+            raise ValueError('only hinge and slide joints can be clamped')
+        self._clamp = (m.jnt_qposadr[ids].copy(), m.jnt_dofadr[ids].copy(),
+                       m.jnt_range[ids, 0].copy(), m.jnt_range[ids, 1].copy())
+
+    def clamp_joints(self) -> int:
+        """Upstream ``Agent.enforce_joint_limits`` for the joints of :meth:`set_joint_clamp`: a
+        joint below its lower limit (above its upper limit) is set to that limit with velocity 0.
+        :meth:`step` calls it after every substep. Returns the number of joints clamped."""
+        if self._clamp is None:
+            return 0
+        qadr, dofadr, lower, upper = self._clamp
+        q = self.data.qpos[qadr]
+        below = q < lower
+        above = q > upper
+        out = below | above
+        if not out.any():
+            return 0
+        self.data.qpos[qadr[below]] = lower[below]
+        self.data.qpos[qadr[above]] = upper[above]
+        self.data.qvel[dofadr[out]] = 0.0
+        return int(out.sum())
 
     def forward(self):
         mujoco.mj_forward(self.model, self.data)
@@ -65,10 +99,11 @@ class Simulator:
         mujoco.mj_kinematics(self.model, self.data)
 
     def step(self, ctrl: Optional[np.ndarray] = None):
-        """One control step: hold ``ctrl`` for ``n_substeps`` physics steps, then recompute
-        positions, velocities, contacts and contact forces for the new state. Contact forces
-        read after this are those of the new state (the ones the next substep applies), not
-        the ones that acted during the substeps; :attr:`on_substep` sees those."""
+        """One control step: hold ``ctrl`` for ``n_substeps`` physics steps, clamping the joints
+        of :meth:`set_joint_clamp` after each, then recompute positions, velocities, contacts and
+        contact forces for the new state. Contact forces read after this are those of the new
+        state (the ones the next substep applies), not the ones that acted during the substeps;
+        :attr:`on_substep` (called after the clamp) sees those."""
         self._assert_open()
         self.check_settings()
         if ctrl is not None:
@@ -76,6 +111,7 @@ class Simulator:
         bad = self.data.warning[mujoco.mjtWarning.mjWARN_BADQACC].number
         for _ in range(self.n_substeps):
             mujoco.mj_step(self.model, self.data)
+            self.clamp_joints()
             if self.on_substep is not None:
                 self.on_substep()
         if self.data.warning[mujoco.mjtWarning.mjWARN_BADQACC].number != bad:

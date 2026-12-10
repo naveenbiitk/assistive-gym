@@ -217,9 +217,11 @@ def test_1000_random_steps(env):
 
 def test_substep_hook_sees_the_forces_of_every_substep(shared_env):
     """Simulator.on_substep runs once per physics substep (5 per control step). Seed 0 starts
-    with the hand touching link 1 (MOUNT_CONTACT_SEEDS): the first substep applies the reset
-    state's force, and the force falls within the first control step, so the
-    end-of-step sample alone would miss it (card #85 review, finding 2)."""
+    with the hand touching link 1 (MOUNT_CONTACT_SEEDS). With a zero action the first substep
+    starts from the reset state and its force equals the reset state's (with another action
+    MuJoCo recomputes it with that action's servo targets; card #85 review 2, finding 2), and
+    the force falls within the first control step, so the end-of-step sample alone would miss
+    it (card #85 review, finding 2)."""
     env = shared_env
     env.reset(seed=0)
     reset_force = env.total_force_on_human
@@ -231,5 +233,5 @@ def test_substep_hook_sees_the_forces_of_every_substep(shared_env):
     finally:
         env.sim.on_substep = None
     assert len(seen) == env.n_substeps == 5
-    assert seen[0] == pytest.approx(reset_force, rel=0.05)
+    assert seen[0] == pytest.approx(reset_force, rel=1e-6)
     assert max(seen) > env.total_force_on_human

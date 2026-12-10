@@ -275,6 +275,89 @@ def test_right_arm_limits_scale_and_pose(env, limit_scale):
     assert len(env.human_qadr) == 10
 
 
+# Upstream AssistiveEnv.take_step calls human.enforce_joint_limits() after every stepSimulation
+# (env.py:225): a joint past its limit is reset to the limit with velocity 0 (agents/agent.py:240).
+# The port does the same with Simulator.clamp_joints (card #85 review 2, finding 1).
+# Seed 152 (limits, limit_scale 0.52): the robot pushes the right elbow past its limit in the
+# first control step; without the clamp it ended that step 0.037 rad past it (Codex review 2).
+CLAMP_SEEDS = (152, 0, 16)
+
+
+def test_clamp_sets_joints_past_a_limit_back_with_zero_velocity(env):
+    _reset_with(env, 'limits', limit_scale=0.6)
+    sim = env.sim
+    m, d = sim.model, sim.data
+    jids = np.array(env.human_joint_ids)
+    qadr, dofadr = env.human_qadr, env.human_dofadr
+    lo, hi = m.jnt_range[jids, 0].copy(), m.jnt_range[jids, 1].copy()
+    # the clamp holds exactly the 10 live joints at their limit_scale-scaled ranges
+    np.testing.assert_array_equal(np.sort(sim._clamp[0]), np.sort(qadr))
+    order = np.argsort(sim._clamp[0])
+    np.testing.assert_array_equal(sim._clamp[2][order], lo[np.argsort(qadr)])
+    np.testing.assert_array_equal(sim._clamp[3][order], hi[np.argsort(qadr)])
+    elbow = RIGHT_ARM_JOINTS.index('j_right_elbow')
+    wrist = RIGHT_ARM_JOINTS.index('j_right_wrist_x')
+    d.qvel[:] = 0.3
+    d.qpos[qadr[elbow]] = hi[elbow] + 0.05
+    d.qpos[qadr[wrist]] = lo[wrist] - 0.01
+    inside = d.qpos[qadr].copy()
+    assert sim.clamp_joints() == 2
+    assert d.qpos[qadr[elbow]] == hi[elbow] and d.qpos[qadr[wrist]] == lo[wrist]
+    assert d.qvel[dofadr[elbow]] == 0.0 and d.qvel[dofadr[wrist]] == 0.0
+    others = [i for i in range(10) if i not in (elbow, wrist)]
+    np.testing.assert_array_equal(d.qpos[qadr[others]], inside[others])      # inside: untouched
+    assert np.all(np.delete(d.qvel, dofadr[[elbow, wrist]]) == 0.3)         # every other dof: untouched
+    assert sim.clamp_joints() == 0
+    sim.reset()
+    d.qpos[qadr[elbow]] = 10.0
+    assert sim.clamp_joints() == 0                                         # reset() clears the clamp
+
+
+def test_live_arm_stays_within_its_limits_under_contact(shared_env):
+    """The force bound's protocol (seeded random actions, 200 steps) on seeds where the robot
+    pushes the live arm: after every physics substep and at every control-step end each live
+    joint is within its limits exactly, and a clamped joint has velocity 0. Seed 152 must
+    clamp while the robot touches the person, so the test exercises contact."""
+    env = shared_env
+    clamped_in_contact = {}
+    for seed in CLAMP_SEEDS:
+        env.reset(seed=seed)
+        env.action_space.seed(seed)
+        sim = env.sim
+        m, d = sim.model, sim.data
+        jids = np.array(env.human_joint_ids)
+        lo, hi = m.jnt_range[jids, 0].copy(), m.jnt_range[jids, 1].copy()
+        within = lambda: bool(np.all(d.qpos[env.human_qadr] >= lo) and np.all(d.qpos[env.human_qadr] <= hi))
+        last = [0]
+        clamp = sim.clamp_joints
+
+        def checked_clamp():
+            out = (d.qpos[env.human_qadr] < lo) | (d.qpos[env.human_qadr] > hi)
+            n = clamp()
+            assert n == out.sum()
+            assert np.all(d.qvel[env.human_dofadr[out]] == 0.0)
+            last[0] = n
+            return n
+        sim.clamp_joints = checked_clamp
+        count = [0]
+
+        def substep():
+            assert within(), (seed, env.iteration, d.qpos[env.human_qadr] - np.clip(d.qpos[env.human_qadr], lo, hi))
+            if last[0] and env.get_total_force()[0] > 0:
+                count[0] += 1
+        sim.on_substep = substep
+        try:
+            for _ in range(200):
+                env.step(env.action_space.sample())
+                assert within(), (seed, env.iteration)
+        finally:
+            sim.on_substep = None
+            del sim.clamp_joints
+        clamped_in_contact[seed] = count[0]
+    print('substeps with a clamp while the robot touches the person:', clamped_in_contact)
+    assert clamped_in_contact[152] > 0
+
+
 def test_self_collision_rules_are_upstreams():
     """human_creation.py: only arms and legs collide with other body parts."""
     assert upstream_self_collision(5, -1) and upstream_self_collision(7, 27)        # right arm with chest, hips
@@ -310,20 +393,21 @@ def test_observation_uses_the_tool_tip_link(env):
 # --------------------------------------------------------------------------- force bound
 def test_force_bound_100_seeds_200_random_steps(shared_env):
     """100 seeds x 200 random steps: no NaN, no unstable step, total force on the person under
-    1000 N (card #44's threshold) in every physics substep, the reset transient of these seeds
-    included (the first substep applies the reset state's contact force). Forces are read after each substep
-    (``Simulator.on_substep``), not only at the end of each control step (card #85 review,
-    finding 2). Measured peaks: experiments/2026-12-09-card85-upstream-physics.md in the hub."""
+    1000 N (card #44's threshold) in every sample, read three ways and reported apart (card #85
+    review 2, finding 2): the reset state's force (what reset() computes, before any action),
+    every physics substep (``Simulator.on_substep``; the first one starts from the reset state
+    but its force is recomputed with the first action's servo targets) and every control-step
+    end (card #85 review, finding 2). Measured peaks: experiments/2026-12-09-card85-upstream-physics.md
+    in the hub."""
     env = shared_env
-    worst = []
+    reset_peak, first_peak, sub_peak, end_peak = [], [], [], []
     for seed in range(100):
         obs, _ = env.reset(seed=seed)
         env.action_space.seed(seed)
-        peak = [env.total_force_on_human]
-
-        def record():
-            peak[0] = max(peak[0], env.get_total_force()[0])
-        env.sim.on_substep = record
+        reset_peak.append(env.total_force_on_human)
+        sub = []
+        env.sim.on_substep = lambda: sub.append(env.get_total_force()[0])
+        end = 0.0
         try:
             for _ in range(200):
                 try:
@@ -331,11 +415,16 @@ def test_force_bound_100_seeds_200_random_steps(shared_env):
                 except SimulationUnstable as e:  # pragma: no cover - reported as a failure
                     pytest.fail('seed %d: %s' % (seed, e))
                 assert np.all(np.isfinite(obs)) and np.isfinite(reward)
-                peak[0] = max(peak[0], info['total_force_on_human'])
+                end = max(end, info['total_force_on_human'])
         finally:
             env.sim.on_substep = None
-        worst.append(peak[0])
-    worst = np.array(worst)
-    print('peak total force on the person over 100 x 200 steps, every substep: %.2f N (seed %d)' % (
-        worst.max(), worst.argmax()))
-    assert worst.max() < FORCE_LIMIT, np.flatnonzero(worst >= FORCE_LIMIT)
+        assert len(sub) == 200 * env.n_substeps
+        first_peak.append(sub[0])
+        sub_peak.append(max(sub))
+        end_peak.append(end)
+    for name, values in (('reset state', reset_peak), ('first substep', first_peak), ('every substep', sub_peak),
+                         ('control-step ends', end_peak)):
+        values = np.array(values)
+        print('peak total force on the person over 100 x 200 steps, %s: %.2f N (seed %d)' % (
+            name, values.max(), values.argmax()))
+        assert values.max() < FORCE_LIMIT, (name, np.flatnonzero(values >= FORCE_LIMIT))

@@ -77,10 +77,12 @@ def test_joint_targets_stop_at_limits(env):
     np.testing.assert_allclose(np.delete(targets, 5), np.delete(q, 5))
 
 
-# Joint-limit criterion (card #67 review, finding 4; planner's decision on the card): the joint
-# targets the env commands stay within the joint limits exactly; the measured joint angles stay
-# within JOINT_LIMIT_TOL of them, because MuJoCo's joint limits are soft constraints (a joint
-# pushed against its limit by the servo can pass it slightly before the constraint stops it).
+# Joint-limit criterion for the robot (card #67 review, finding 4; planner's decision on the card):
+# the joint targets the env commands stay within the joint limits exactly; the measured joint
+# angles stay within JOINT_LIMIT_TOL of them, because MuJoCo's joint limits are soft constraints (a
+# joint pushed against its limit by the servo can pass it slightly before the constraint stops it).
+# Upstream does not clamp the robot's joints. The human's live joints are clamped after every
+# substep as upstream does (card #85 run 4; test_upstream_physics.py), so they hold exactly.
 JOINT_LIMIT_TOL = 0.02  # rad
 
 
