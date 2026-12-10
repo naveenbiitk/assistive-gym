@@ -1,9 +1,8 @@
 """Parity with reference values recorded from upstream Assistive Gym (fb799c3) on Zackory's bullet3.
 
-Card #84 records them. Until its files are present every test here is skipped with a message.
-Where the files are read from: ``$ASSISTIVE_UPSTREAM_REFERENCE`` if set, else
-``tests/mujoco/reference/upstream_fb799c3/``. The files are card #84's output folder as written
-by its recorder (``physics.json``, ``bodies.csv``, ``joints.csv``, ``resets.jsonl``,
+Card #84 recorded them; a copy is in ``tests/mujoco/reference/upstream_fb799c3/`` (provenance and
+SHA-256 in its README). Another folder can be given with ``$ASSISTIVE_UPSTREAM_REFERENCE``; a test
+whose file is missing is skipped with a message. The files are as card #84's recorder wrote them (``physics.json``, ``bodies.csv``, ``joints.csv``, ``resets.jsonl``,
 ``arm_response.csv``); docs/mujoco-migration.md, section "Reference files for the parity tests",
 lists the columns used here. Angles in radians, positions in metres, world frame.
 
