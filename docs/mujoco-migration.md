@@ -24,6 +24,8 @@ assistive_mujoco/
   __init__.py          registers assistive_mujoco/ScratchItchJaco-v0
   config.ini           task weights (copied; a test fails if they drift from assistive_gym/config.ini)
   core/sim.py          Simulator: the only code that steps MuJoCo; owns timestep, gravity, substeps
+  core/contact.py      contact settings (solref, solimp, friction) for every colliding geom but the floor
+                       (card #81, docs/mujoco-contact.md)
   core/scene.py        MjSpec scene building: load generated assets, attach, freeze poses, excludes
   core/ik.py           damped-least-squares IK for a site, random restarts
   core/transforms.py   quaternion and Euler helpers (PyBullet conventions where the reference uses them)
@@ -44,6 +46,7 @@ tests/mujoco/          pytest suite (parity tests marked `parity`, skipped witho
 tools/card67_mujoco_checks.py  numbers for the card #67 experiment note (fork physics; its servo
                                check no longer runs against the card #85 robot settings)
 tools/card85_checks.py         numbers for the card #85 experiment note (upstream physics)
+tools/card81_contact_checks.py contact probe and force comparisons for card #81 (docs/mujoco-contact.md)
 ```
 
 | PyBullet reference (`assistive_gym/envs/`) | MuJoCo port (`assistive_mujoco/`) |
@@ -181,28 +184,33 @@ Same as upstream `fb799c3` (`scratch_itch.py`, `env.py`, `agents/jaco.py`, `agen
 Differences, each with its reason. 1–3 are the simulators' contact model and solver; the
 rest are choices.
 
-1. **Contact model.** MuJoCo soft contacts with the default `solref` (0.02 s, 1) and
-   `solimp`. At the 0.02 s step MuJoCo's `refsafe` raises the time constant to 2 × 0.02 =
-   0.04 s, so contacts are softer than at card #67's 0.005 s. Bullet resolves contacts as
-   rigid constraints with error reduction. Contact parameters were not tuned (out of scope;
-   the contact-force calibration card, #81, does it). The contact position is MuJoCo's
-   `contact.pos` (between the surfaces), not the point on the human the reference reads.
-   **Friction differs by a factor of 4** (card #85 review, finding 3; `checks/friction.txt`).
-   Upstream leaves every robot, human, tool and wheelchair link at Bullet's default lateral
+1. **Contact model.** MuJoCo soft contacts with the settings of `core/contact.py` (card #81,
+   `docs/mujoco-contact.md`) on every colliding geom but the floor: `solref` (0.04 s, 1),
+   the time constant MuJoCo's `refsafe` enforces at the 0.02 s step anyway (2 × dt; at card
+   #67's 0.005 s step MuJoCo's default 0.02 s applied); MuJoCo's default `solimp`; sliding
+   friction 0.25.
+   Bullet resolves contacts as rigid constraints with error reduction and can stop a body at
+   the surface before the bodies overlap (speculative contact); MuJoCo acts once they
+   overlap. Card #81's probe pushed the same tool onto the same arm in both: impulses agree
+   within 1.4 %, the resting force under a 2 N push within 1.5 %, the impact peaks are
+   1.07–1.61 × upstream's, and stiffer contacts (0.02 or 0.03 s) bounce. **Friction**:
+   upstream leaves every robot, human, tool and wheelchair link at Bullet's default lateral
    friction 0.5 (the tool's rolling and spinning friction 0.001; card #84 `bodies.csv`), and
    Bullet multiplies the values of a pair (`btManifoldResult::calculateCombinedFriction`,
    Zackory bullet3 `0e932fd`, `src/BulletCollision/CollisionDispatch/btManifoldResult.cpp`
    lines 56–66), so robot–human, tool–human and robot–tool pairs have friction
-   0.5 × 0.5 = 0.25. The port's geoms keep MuJoCo's default (1, 0.005, 0.0001) with `condim`
-   3 (sliding friction only), and MuJoCo gives a pair the larger of its two values, so the
-   same pairs have sliding friction 1.0 (seen on the compiled hand–link 1 contact of seed
-   0). A contact can therefore carry four times upstream's tangential force before it slides,
-   which changes how the tool drags on the skin; the normal forces compared in section 5
-   come from runs with this difference. Not changed on this card (contact parameters are
-   out of its scope and belong to card #81; sliding friction 0.25 on the robot, human, tool and wheelchair geoms
-   would give upstream's pair values among them). The
-   floor's randomised friction pairs with the wheelchair as max(draw, 1) in the port and
-   draw × 0.5 upstream; the wheelchair is fixed, so that has no effect here.
+   0.5 × 0.5 = 0.25. MuJoCo gives a pair the larger of its two values, so 0.25 on every
+   geom gives the same pairs 0.25 (`condim` 3, sliding friction only). Until card #81 the
+   port kept MuJoCo's default 1.0, four times upstream's (card #85 review, finding 3;
+   `checks/friction.txt`); the card #85 force numbers in section 5 come from runs with 1.0.
+   The floor keeps MuJoCo's defaults and its randomised friction, which pairs with the
+   wheelchair as max(draw, 0.25) in the port and draw × 0.5 upstream; the wheelchair is
+   fixed, so that has no effect here. The contact position is MuJoCo's `contact.pos`
+   (between the surfaces), not the point on the human the reference reads. **What remains**:
+   with random actions the port's forces on the person are about half of upstream's (peak
+   over 100 seeds 8.55 against 19.27 N); the contact settings do not explain it, and the
+   largest cause card #81 found is the servo emulation (difference 2;
+   `docs/mujoco-contact.md` section 4).
 2. **Servo emulation.** Bullet's motors are velocity constraints solved together (and with
    contacts and the tool constraint) by its sequential-impulse solver, each limited to
    `force × dt` of impulse per step. MuJoCo has no bounded velocity constraint for
@@ -259,7 +267,8 @@ rest are choices.
    chest) mass 0 from creation (`baseMass=0 if static else m*0.1`). Upstream's static links
    did not move in card #84's 200-step hold test; welded bodies cannot.
 6. **Tool attachment.** A child body of the end effector: exactly rigid. Upstream uses a
-   fixed constraint limited to 500 N.
+   fixed constraint limited to 500 N; card #81 measured it at no more than 21.24 N (100
+   seeds × 200 random steps) and 14.57 N (card #84's touch), so the limit never acts.
 7. **Gripper.** Fingers frozen at the task's opening (1 rad) as static geometry; upstream
    holds them with position motors (gain 0.05, force 500 N m). The tool never touches them
    (excluded pairs, as upstream).
@@ -481,7 +490,12 @@ New, filed from card #67 into the inbox:
 * Contact-force calibration MuJoCo vs PyBullet: compare force distributions under the
   same random-action protocol over full episodes, choose `solref`/`solimp` and friction
   (upstream's pairs have 0.25, the port's 1.0; difference 1), and decide whether the
-  1000 N limit is the right test when contact happens. Now card #81.
+  1000 N limit is the right test when contact happens. Done as card #81
+  (`docs/mujoco-contact.md`): settings in `core/contact.py`; the 1000 N bound only catches
+  blow-ups. Its finding for #102: the port's servos give way under contact (the person's arm
+  moves 31–32 mm under a 2 N push, upstream's at most 0.3 mm), and that, not the contact
+  settings, is the largest cause found for the port's lower forces, so #102 should cover the
+  person's servos too.
 * Rendering and a viewer for the MuJoCo envs (`rgb_array`, `env_viewer` equivalent).
 
 New, filed from card #85 into the inbox:
