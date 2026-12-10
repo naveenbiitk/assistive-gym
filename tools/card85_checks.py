@@ -283,8 +283,9 @@ def check_forces(out, seeds=range(100), long_steps=200):
     * every physics substep (the forces that acted during it, via ``Simulator.on_substep``).
       The first substep of step 1 starts from the reset state's positions, but MuJoCo
       recomputes its forces with the first action's servo targets, so its value is not the
-      reset state's (seed 0: 35.72 N at reset; 35.61 N in the first substep of the first
-      random action, 35.72 N with a zero action);
+      reset state's (seed 0, run 4: 38.46 N at reset; 38.36 N in the first substep of the
+      first random action, 38.46 N with a zero action; run 3, before the joint clamp: 35.72
+      and 35.61 N);
     * at the end of each control step (``info['total_force_on_human']``, the force of the new
       state, as the reward and card #84's upstream numbers use it).
 
