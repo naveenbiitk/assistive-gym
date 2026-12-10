@@ -506,9 +506,13 @@ def check(out_dir: str = HERE) -> int:
             stack = [cmp]
             while stack:
                 c = stack.pop()
-                for name in c.left_only + c.right_only + c.diff_files:
-                    print('differs: %s/%s' % (os.path.relpath(c.right, out_dir), name))
-                    diffs += 1
+                for side, names in ((c.left, c.left_only), (c.right, c.right_only), (c.right, c.diff_files)):
+                    for name in names:
+                        path = os.path.join(side, name)
+                        if os.path.isdir(path) and not os.listdir(path):
+                            continue   # git keeps no empty folder (the Sawyer has no mesh, card #68)
+                        print('differs: %s/%s' % (os.path.relpath(c.right, out_dir), name))
+                        diffs += 1
                 stack.extend(c.subdirs.values())
         return diffs
     finally:

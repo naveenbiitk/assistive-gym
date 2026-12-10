@@ -706,7 +706,14 @@ opening, tool offsets, base offsets, gains, forces and action multipliers (copie
 
 * **Arm and joints.** PR2 and Baxter drive the left arm (upstream ScratchItch's
   `Robot.left` choice; the right arm is frozen in upstream's pose), Sawyer `right_j0`–`j6`,
-  Panda joints 1–7. Every joint no servo drives is welded at upstream's value
+  Panda joints 1–7. The PR2's and the Baxter's right arm is there too (card #68 review,
+  finding 1): `PR2(arm='right')` and `Baxter(arm='right')` swap in upstream's right-arm joints,
+  gripper joints, gripper collision links, tool link and end-effector link (`URDFRobot.right_arm`;
+  sites `right_tool_mount` and `right_end_effector` from `assets/build.py` `ROBOT_RIGHT_ARMS`),
+  and the left arm is then welded at upstream's reset pose. A scene with it is a subclass with
+  `robot_kwargs = {'arm': 'right'}`. No right-arm env is registered, because upstream's ScratchItch
+  attaches its tool to the left arm (`scratch_itch.py:112`, `right=False`); in the port's right-arm
+  scene the tool is on the right gripper. Every joint no servo drives is welded at upstream's value
   (`URDFRobot.frozen_pose`: the robot's reset pose, the task's gripper opening, else 0,
   clipped to the limits), as `freeze_joints` does for the Jaco's fingers. Joint limits come
   from the URDF; continuous joints (PR2 forearm and wrist roll, Stretch wheels) have no
@@ -734,7 +741,9 @@ opening, tool offsets, base offsets, gains, forces and action multipliers (copie
   of 100 iterations per goal (end-effector pose, then the person's shoulder, elbow, wrist;
   threshold 0.03); a pose counts if the end-effector goal is reached; the best has most goals,
   then the largest summed JLWKI. Stretch: base at offset ± 0.1 m in x and y, yaw π/2 ± 30°,
-  lift 0.75 ± 0.1 m. The wheelchair's arm-mount post and bar exist only for mounted robots.
+  lift 0.75 ± 0.1 m, and no IK, as upstream: its reset reports `ik_success = None` (card #68
+  review, finding 2; run 1 reported `True`). Its reach is a separate check,
+  `ScratchItchEnv.mobile_reach`, below. The wheelchair's arm-mount post and bar exist only for mounted robots.
 * **Self-collision.** Sawyer and Panda collide with themselves (`URDF_USE_SELF_COLLISION`;
   parent-child pairs skipped in both simulators; Sawyer's upstream filter as excludes); PR2,
   Baxter and Stretch do not (robot geoms `contype 2`, `conaffinity 1`).
@@ -775,16 +784,24 @@ opening, tool offsets, base offsets, gains, forces and action multipliers (copie
 
 * FK in the ScratchItch scene, 20 random settings of the driven joints, every link, the base
   frame and the tool pose vs PyBullet: worst 5.1e-6 m and 2.7e-6 rad (PR2, Stretch).
-* Joint limits of the 43 driven joints: same limited flag as PyBullet, values within 4.7e-6 rad
-  (6-digit rounding).
+* FK of the PR2's and the Baxter's right arm, the tool on it: worst 5.1e-6 m and 1.9e-6 rad.
+* Joint limits of 57 driven joints (the Jaco and the right arms included): same limited flag as
+  PyBullet, values within 4.7e-6 rad (6-digit rounding).
 * Resets, seeds 0–19: TOC robots reach the end-effector goal and all 4 goals on every seed
   (end effector within 0.03 m of its target), mean reset 1.0–1.4 s; Panda IK reaches every
-  target; Stretch 0.02 s.
-* 200 random-action steps, seeds 0–4, all six robots: no instability, no non-finite value,
-  peak force on the person 6.8 N (Panda; the 1000 N bound), joints at most 0.0067 rad past a
-  limit (Sawyer; soft limits), fixed bases unmoved, the Stretch's base within 2.2 mm of its
-  height, 645–853 steps/s single-process on the jetson.
-* `tests/mujoco/test_robots.py` (44 tests): physics settings,
+  target; Stretch 0.02 s, no IK. The right arm, same scene: PR2 all 4 goals on 20 of 20 seeds,
+  Baxter on 18 (3 goals on 2), the end-effector goal on all.
+* Stretch reach (`mobile_reach`: position only, within 0.03 m), seeds 0–19: with the base where
+  reset put it, the start goal 20 of 20, the person's shoulder 11, elbow 16, wrist 6; with the
+  base's planar pose free, all four goals 20 of 20. The path of the base is not checked.
+* 200 random-action steps, seeds 0–4, all six robots and the two right arms: no instability, no
+  non-finite value, joints at most 0.0067 rad past a limit (Sawyer; soft limits), fixed bases
+  unmoved, the Stretch's base within 2.2 mm of its height. Force on the person (1000 N bound):
+  the five robots' largest is 6.8 N read at control-step ends (what the reward sees) and 10.9 N
+  after any physics substep (both Panda); the Jaco's are 2.8 N and 31.0 N. Single-process speed
+  645–853 steps/s on the jetson (run 1; later runs read the force every substep, which slows them).
+* `tests/mujoco/test_robots.py` (50 tests): physics settings,
   gravcomp, spaces, seeding, joint limits, reward terms, two 200-step episodes per robot
-  (finite, under 1000 N, fixed base unmoved, Stretch upright), placement ranges, the Stretch's
-  action mapping and hold, the Sawyer's reset without self-penetration, FK parity (`parity`).
+  (finite, under 1000 N at step ends and substeps, fixed base unmoved, Stretch upright),
+  placement ranges, the Stretch's action mapping, hold and reach, the right arm of the PR2 and
+  Baxter, the Sawyer's reset without self-penetration, FK parity (`parity`).
