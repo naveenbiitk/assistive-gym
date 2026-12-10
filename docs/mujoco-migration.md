@@ -300,8 +300,9 @@ MuJoCo 3.17.0. The files are in the research hub under
 `projects/hri-assistive-sim/experiments/files/2026-12-09-card85-*`; the record is
 `experiments/2026-12-09-card85-upstream-physics.md`. Upstream values are card #84's
 recordings (upstream `fb799c3` on Zackory's bullet3 `0e932fd`), read from its output
-folder while card #84 was still running: they are provisional until card #84 is merged
-(SHA-256 of the six files read: `files/2026-12-09-card85-card84-inputs.sha256`). They cover
+folder before card #84 merged; the six files read are byte-identical to the merged ones in
+the hub's `experiments/files/2026-12-09-card84-upstream-ref/` (SHA-256 in
+`files/2026-12-09-card85-card84-inputs.sha256`). They cover
 20 resets (seeds 0–19), bodies and joints of seeds 0 and 1 (`limit_scale` 1) and three arm
 sequences from seed 0.
 Card #67's numbers (fork physics) are in its own record.
@@ -327,8 +328,9 @@ port's forces are of upstream's order (card #67's fork physics reached 4326 N).
 ### Reference files for the parity tests
 
 `tests/mujoco/test_upstream_reference.py` (marker `parity`) reads card #84's output folder
-from `$ASSISTIVE_UPSTREAM_REFERENCE`, else `tests/mujoco/reference/upstream_fb799c3/`, and
-skips each test with a message naming the missing file. Columns it uses:
+from `$ASSISTIVE_UPSTREAM_REFERENCE`, else `tests/mujoco/reference/upstream_fb799c3/` (a copy of
+the five files below, with their provenance and SHA-256 in its `README.md`), and skips each test
+with a message naming a missing file. Columns it uses:
 
 * `physics.json`: `time_step_s`, `frame_skip`, `world_gravity`,
   `per_body_gravity_calls_in_reset` (robot, human and tool set to 0 → `gravcomp` 1),
