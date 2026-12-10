@@ -7,7 +7,9 @@
 # Run from a checkout of this fork at COMMIT that nobody edits while it runs (each training run loads the code
 # anew). Safe to start again: finished runs and evaluations are kept; a run folder without model.zip is renamed to
 # *.interrupted-<time> and trained again from step 0. OUT_DIR gets status.txt, one log per run, DONE or FAILED.
-# Order: original code first, then the MuJoCo port (planner's note on card #73).
+# Order: original code first, then the MuJoCo port (planner's note on card #73). After each simulator's first
+# policy update its start states are checked (seedcheck_first_<sim>.txt).
+# For a short trial only: CARD73_TIMESTEPS=14400 CARD73_EPISODES=2 (noted in status.txt).
 set -u -o pipefail
 [ $# -eq 3 ] || { echo "usage: $0 OUT_DIR COMMIT PAPER_CSV"; exit 2; }
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -28,6 +30,7 @@ failed=0
 
 check_code
 say "start: commit $(git -C "$ROOT" rev-parse HEAD), upstream $(git -C "$HOME/src/assistive-gym-upstream" rev-parse HEAD), host $(hostname)"
+[ -z "${CARD73_TIMESTEPS:-}${CARD73_EPISODES:-}" ] || say "TRIAL RUN: CARD73_TIMESTEPS=${CARD73_TIMESTEPS:-} CARD73_EPISODES=${CARD73_EPISODES:-}"
 for sim in upstream mujoco; do
     PY=$(python_of $sim); CFG="$ROOT/configs/card73_ppo_scratchitch_jaco_$sim.yaml"
     "$PY" -m pip freeze > "pip_freeze_$sim.txt" 2>/dev/null
@@ -42,25 +45,40 @@ one_seed() {
     if [ ! -f "$run/model.zip" ]; then
         [ -d "$run" ] && mv "$run" "$run.interrupted-$(date +%s)"
         say "train $run (load: $(cut -d' ' -f1-3 /proc/loadavg))"
-        "$PY" "$ROOT/tools/card73_run.py" train --config "$CFG" --seed $seed --out "$run" > "$run.log" 2>&1 ||
+        "$PY" "$ROOT/tools/card73_run.py" train --config "$CFG" --seed $seed --out "$run" ${CARD73_TIMESTEPS:+--timesteps $CARD73_TIMESTEPS} > "$run.log" 2>&1 ||
             { say "FAILED: train $run, see $run.log"; return 1; }
         say "trained $run (load: $(cut -d' ' -f1-3 /proc/loadavg))"
     fi
     for policy in deterministic sampled; do
         csv=eval_${sim}_s${seed}_$policy.csv
         [ -f "$csv" ] && continue
-        "$PY" "$ROOT/tools/card73_run.py" eval --config "$CFG" --model "$run/model.zip" --policy $policy --out "$csv" >> "eval_${sim}_s$seed.log" 2>&1 ||
+        "$PY" "$ROOT/tools/card73_run.py" eval --config "$CFG" --model "$run/model.zip" --policy $policy --out "$csv" ${CARD73_EPISODES:+--episodes $CARD73_EPISODES} >> "eval_${sim}_s$seed.log" 2>&1 ||
             { say "FAILED: $csv"; return 1; }
     done
+}
+
+# once every seed has finished its first policy update: do all workers' episodes so far start differently?
+first_rollout_check() {
+    local sim=$1 seed ready pid
+    [ -f "seedcheck_first_$sim.txt" ] && return 0
+    while :; do
+        ready=1
+        for seed in $SEEDS; do [ "$(cat "$sim-s$seed/progress.csv" 2>/dev/null | wc -l)" -ge 2 ] || ready=0; done
+        [ $ready = 1 ] && break
+        for pid in "${pids[@]}"; do kill -0 "$pid" 2>/dev/null || return 0; done  # one ended early: the final check covers it
+        sleep 30
+    done
+    "$(python_of mujoco)" "$ROOT/tools/card73_seedcheck.py" $sim-s0 $sim-s1 $sim-s2 --out "seedcheck_first_$sim.txt" > "seedcheck_first_$sim.log" 2>&1
 }
 
 for sim in upstream mujoco; do
     PY=$(python_of $sim); CFG="$ROOT/configs/card73_ppo_scratchitch_jaco_$sim.yaml"
     check_code
     pids=()
-    for seed in $SEEDS; do one_seed $sim $seed & pids+=($!); sleep 60; done
+    for seed in $SEEDS; do one_seed $sim $seed & pids+=($!); done
+    first_rollout_check $sim || { say "FAILED: start states after the first update, see seedcheck_first_$sim.txt"; failed=1; }
     for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
-    [ -f "eval_${sim}_random.csv" ] || "$PY" "$ROOT/tools/card73_run.py" eval --config "$CFG" --policy random --out "eval_${sim}_random.csv" >> "eval_${sim}_random.log" 2>&1 ||
+    [ -f "eval_${sim}_random.csv" ] || "$PY" "$ROOT/tools/card73_run.py" eval --config "$CFG" --policy random --out "eval_${sim}_random.csv" ${CARD73_EPISODES:+--episodes $CARD73_EPISODES} >> "eval_${sim}_random.log" 2>&1 ||
         { say "FAILED: eval_${sim}_random.csv"; failed=1; }
 done
 

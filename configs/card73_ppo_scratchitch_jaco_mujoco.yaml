@@ -5,7 +5,7 @@
 env_id: assistive_mujoco/ScratchItchJaco-v0
 env_module: assistive_mujoco
 algo: ppo
-total_timesteps: 10000800      # paper: 10,000,000; 1389 updates of 7200
+total_timesteps: 5004000       # paper: 10,000,000; here half, 695 updates of 7200 (original code about 37 h on the jetson)
 n_envs: 2                      # paper: 36 actors x 200 steps; here 2 x 3600: the same 36 episodes (7200 steps) per update
 device: cpu
 policy: MlpPolicy
