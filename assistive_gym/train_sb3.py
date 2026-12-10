@@ -28,7 +28,7 @@ Optional config keys (card #73; all off by default):
                                (and beside each checkpoint); evaluation loads them
     time_limit_is_terminal: true   an episode cut at its step limit is reported as terminated, so PPO
                                    does not bootstrap from the last state
-    log_episode_starts: true   starts/<rank>.csv: one row per training reset with a hash of the start
+    log_episode_starts: true   starts/<rank>.csv: one row per training episode with a hash of its start
                                observation, to check from the run itself that workers differ
     torch_threads: 1           torch.set_num_threads in the training process
 """
@@ -90,12 +90,15 @@ class TimeLimitIsTerminal(gym.Wrapper):
 
 
 class EpisodeStartLog(gym.Wrapper):
-    """One CSV row per reset: the start observation's SHA-256 and values (config key log_episode_starts)."""
+    """One CSV row per episode that is stepped: the SHA-256 and values of its start observation (config key
+    log_episode_starts). A row is written at the first step, so a reset nothing follows (the factory's reset, which
+    SB3 repeats with the same seed when training starts) is not an episode."""
 
     def __init__(self, env, path, env_module=None):
         super().__init__(env)
         self.path = path
         self.episode = 0
+        self.pending = None
         module = sys.modules.get(env_module or DEFAULT_ENV_MODULE)
         with open(path, 'w') as f:
             f.write('# env_module %s from %s\n' % (env_module or DEFAULT_ENV_MODULE, getattr(module, '__file__', '?')))
@@ -105,12 +108,17 @@ class EpisodeStartLog(gym.Wrapper):
     def reset(self, *, seed=None, options=None):
         obs, info = self.env.reset(seed=seed, options=options)
         values = np.asarray(obs, dtype=np.float64)
-        with open(self.path, 'a') as f:
-            f.write('%d,%s,%s,%s\n' % (self.episode, '' if seed is None else seed,
-                                        hashlib.sha256(values.tobytes()).hexdigest(),
-                                        ' '.join('%.9g' % v for v in values)))
-        self.episode += 1
+        self.pending = ('' if seed is None else seed, hashlib.sha256(values.tobytes()).hexdigest(),
+                        ' '.join('%.9g' % v for v in values))
         return obs, info
+
+    def step(self, action):
+        if self.pending is not None:
+            with open(self.path, 'a') as f:
+                f.write('%d,%s,%s,%s\n' % ((self.episode,) + self.pending))
+            self.episode += 1
+            self.pending = None
+        return self.env.step(action)
 
 
 def make_env(env_id, rank=0, seed=0, monitor_dir=None, env_module=None, terminal_time_limit=False, start_log_dir=None):

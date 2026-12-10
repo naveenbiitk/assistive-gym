@@ -3,7 +3,7 @@
     python tools/card73_seedcheck.py --out <new>.txt RUN_DIR... [--eval EVAL.csv ...]
 
 RUN_DIR is a training run of ``assistive_gym/train_sb3.py`` with ``log_episode_starts: true``: ``starts/<rank>.csv``
-holds one row per reset with a hash of the start observation. The check, per simulator (``env_id``):
+holds one row per stepped episode with a hash of its start observation. The check, per simulator (``env_id``):
 
 * every worker's first training episode (the start of the first rollout) is distinct across all runs and workers;
 * every training episode's start is distinct across all runs, workers and episodes;
