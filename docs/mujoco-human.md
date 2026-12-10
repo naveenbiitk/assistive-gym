@@ -109,10 +109,10 @@ Upstream's rules, kept:
 * **Joint order.** `controllable_joints` may be listed in any order. Actions, tremor draws and
   `joint_angles()` follow it; the reset angles are matched to it by joint name.
 
-Servos are position actuators with card #85's Bullet-motor emulation
-(`AssistiveMujocoEnv.refresh_servo_damping`: `kv = I_j / dt`, `kp = (gain / 0.02 s) kv`, force
-limit ± force). `HumanSceneEnv` puts the human's actuators into the env's servo lists, so a
-change to the emulation (card #102) applies to the human as well.
+Servos emulate Bullet's position motor as the robot's do. `HumanSceneEnv` passes the live joints'
+rates and force limits to `set_servo_gains`: by default card #102's coupled rule (each servo a
+bounded velocity row of MuJoCo's solver; `docs/mujoco-migration.md` difference 2), or card #85's
+independent one with `servo_rule='independent'`.
 
 ## 5. Set-ups
 
@@ -138,16 +138,12 @@ change to the emulation (card #102) applies to the human as well.
    the port's 0.25 (card #81).
 5. **Standing gravity.** Upstream sets the world's gravity to 0 in HumanTesting. The port keeps
    one convention: world gravity -9.81, with the human's gravity removed by `gravcomp`.
-6. **Tremor amplitude.** The tremor target flips sign every step, and each joint swings over a
-   fraction of the target swing (range over the last 20 steps / (2 × tremor), the median over
-   joints and then seeds). Upstream: 0.128 for the seated right arm, which is exactly Bullet's
-   position-motor rule (1 - 0.95⁵) / (1 + 0.95⁵) = 0.128, and 0.111 for the head. Port: 0.08
-   seated and 0.04 lying (`tremor_summary.txt`). The cause is presumably the servo emulation
-   (card #85 difference 2): by its rule, `kv = I_j / dt` closes half a servo's velocity gap per
-   substep, where Bullet's constraint closes all of it. This was not measured on the human. The
-   tremble ratio does depend on the emulation: 4× the damping gives 0.141, and 20× gives 0.749
-   (seated right arm, 20 seeds, `damping.txt`), so no single factor reproduces upstream. Card #102 is replacing the
-   emulation, and its change reaches the human through the env's servo lists.
+6. **Tremor amplitude: matches since card #102.** The tremor target flips sign every step, and
+   each joint swings over a fraction of the target swing (range over the last 20 steps /
+   (2 × tremor), the median over joints and then seeds). Upstream: 0.128 for the seated right arm,
+   which is exactly Bullet's position-motor rule (1 - 0.95⁵) / (1 + 0.95⁵) = 0.128, and 0.111 for
+   the head. Port: 0.13 seated right arm, 0.12 head, 0.13 left arm, 0.12 lying. With card #85's
+   servos it was 0.08 seated and 0.04 lying (card #69's record; `servo_rule='independent'`).
 7. **Bed settle.** With upstream's own joint noise replayed (seeds 0–9), the chest ends within
    17.4 mm (median 7.2 mm) and 9.9° (median 2.0°) of upstream's, 1.4–11.9 mm lower. The leg and
    trunk joints agree well (hips and knees: median differences 0.005–0.095 rad). The arm and
@@ -159,26 +155,23 @@ change to the emulation (card #102) applies to the human as well.
 8. **Force spikes of a controllable arm: the card's force bound is not met.** Random actions on a
    controllable tremor arm, 100 seeds × 200 steps, with upstream's humans and actions for each
    seed (`tremor_summary.txt`, `pinch.txt`). Card #69 excludes this case from its force
-   criterion:
-   * the port's peak is 219 kN, both at step ends and at physics substeps (seed 52). It goes over
-     1000 N on 5 of 100 seeds at substeps (38, 39, 52, 88, 92) and on 2 at step ends (52 and
-     92: 219 kN and 25 kN);
-   * upstream's peak is 7.6 kN, over 1000 N on 2 seeds (16 and 39), read at step ends only. The
-     same seed gives the same human and actions, so the trajectories part on the way, presumably
-     because the servos differ (difference 6; not measured);
-   * every port step with more than 1000 N at its end contains a realistic-limit reset. Over the
-     step ends of steps without one, the port's largest force is 157 N. The substep-only spikes
-     were not checked for resets;
-   * the reset sets the arm back to its last valid pose, as upstream's does, and that pose can
-     lie deep inside the wheelchair (seed 52: the upper arm 62.7 mm into the convex part
-     `wheelchair_collision_39`).
-     MuJoCo's soft contacts push back with a force that grows with that depth; Bullet corrects
-     deep penetration largely by moving the bodies apart without adding velocity, so its
-     reported forces stay smaller (an explanation, not measured here);
-   * at step ends, without the realistic limits the port goes over 1000 N on 1 seed (3.2 kN),
-     and an elliptic friction cone gives 3 seeds, at most 6.7 kN. Neither is used.
+   criterion. With card #102's coupled servos:
+   * the port's peak is 430 kN at physics substeps (seed 10) and 4.6 kN at step ends (seed 16). It
+     goes over 1000 N on 4 of 100 seeds at substeps (10, 13, 16, 91) and on 2 at step ends (16
+     and 91);
+   * upstream's peak is 7.6 kN, over 1000 N on 2 seeds (16 and 39), read at step ends only;
+   * over the step ends of steps without a realistic-limit reset, the port's largest force is
+     525 N. The substep-only spikes were not checked for resets;
+   * the reset sets the arm back to its last valid pose, as upstream's does, and that pose can lie
+     deep inside the wheelchair or the body (card #69 measured this with card #85's servos: the
+     upper arm 62.7 mm into `wheelchair_collision_39`). MuJoCo's soft contacts push back with a
+     force that grows with that depth; Bullet corrects deep penetration largely by moving the
+     bodies apart without adding velocity (an explanation, not measured here);
+   * at step ends, without the realistic limits the port now goes over 1000 N on 8 seeds (up to
+     83.6 kN), and an elliptic friction cone gives 6 seeds, at most 6.6 kN. Neither is used.
 
-   The non-controllable tremor cases that tasks use stay below 51 N at every substep
+   With card #85's servos (card #69) the peak was 219 kN at step ends and substeps.
+   The non-controllable tremor cases that tasks use stay below 82 N at every substep
    (section 7). A controllable human only appears in the cooperative envs, which are out of
    scope here.
 9. **Seated overlaps.** Upstream's seated pose puts the hips about 2 cm into the seat and the
@@ -188,8 +181,10 @@ change to the emulation (card #102) applies to the human as well.
 
 ## 7. Checks (card #69)
 
-All from `tools/card69_human_checks.py` (hub `experiments/files/2026-12-10-card69-human/`:
-tremor from `port-review1/`, set-ups from `port-review1-setups/`, the rest from `port/`).
+All from `tools/card69_human_checks.py`. The tremor, set-up, arm-limit, control and speed numbers
+below are card #102's rerun with the coupled servos (hub
+`experiments/files/2026-12-10-card102-coupled-servos/merged/card69/`). Card #69's own numbers, with
+card #85's servos, are in hub `experiments/files/2026-12-10-card69-human/`.
 
 * **Tremor** (the card #44 failure). 100 seeds × 200 steps per case, with the impairment forced
   to tremor and upstream's human for each seed. Peak force on the human, the maximum over seeds
@@ -197,24 +192,26 @@ tremor from `port-review1/`, set-ups from `port-review1-setups/`, the rest from 
 
   | Case | Port, physics substeps | Port, step ends | Upstream, step ends |
   | --- | --- | --- | --- |
-  | seated right arm | 0.0 | 0.0 | 16.2 |
+  | seated right arm | 19.2 | 25.9 | 16.2 |
   | seated head | 0.0 | 0.0 | 0.0 |
-  | seated left arm | 50.9 | 34.5 | no upstream case |
-  | lying right arm | 34.1 | 33.7 | no upstream case |
-  | seated right arm, controllable, random actions | 219 358 | 219 271 | 7 590 |
+  | seated left arm | 56.9 | 43.1 | no upstream case |
+  | lying right arm | 81.6 | 73.8 | no upstream case |
+  | seated right arm, controllable, random actions | 429 881 | 4 572 | 7 590 |
 
   The head case starts in Feeding's arm and leg angles on both sides (the head at 0), the other
   seated cases in ScratchItch's.
-  * The four non-controllable cases (zero actions): forces bounded (at most 50.9 N at any
-    substep), joint speeds at most 1.5 rad/s, no NaN and no solver failure.
+  * The four non-controllable cases (zero actions): forces bounded (at most 81.6 N at any
+    substep), joint speeds at most 1.0 rad/s, no NaN and no solver failure. Peak joint speed,
+    port / upstream: seated right arm 0.52 / 0.48 rad/s, head 1.00 / 0.96 rad/s.
   * The controllable case does **not** meet the force bound (section 6, difference 8). It has no
     NaN and no solver failure.
 * **Set-ups.** 5 s with zero actions, every set-up × impairment × gender, seeds 0–3, with
   upstream's gravity compensation.
   * Welded bodies do not move, and there is no NaN.
-  * Live joints drift at most 0.22 rad (lying tremor).
+  * Live joints drift at most 0.25 rad (seated head tremor).
   * Peak forces with a tremor, at the reset state / at any physics substep / at the step ends after
-    reset: lying 15.1 / 25.1 / 26.2 N, standing 109.8 / 114.4 / 33.7 N, seated 0 N. The other
+    reset: lying 16.8 / 28.7 / 29.7 N, standing 157.0 / 157.5 / 66.5 N, seated right arm
+    0 / 17.0 / 20.9 N, seated head 0 N. The other
     impairments (no live joints in these runs, apart from the seated arm with a reactive force)
     read 0 N. At upstream's zero pose the female's right forearm starts 16.2 mm inside the hips,
     and the male's upper arm 7.2 mm inside the chest (`standing_overlaps.txt`, from the hub script
@@ -231,17 +228,17 @@ tremor from `port-review1/`, set-ups from `port-review1-setups/`, the rest from 
   * Seated: the arms and head swing as undamped pendulums, without NaN.
 * **Arm limits** (`arm_limits.txt`).
   * The classifier marks 43 % of uniform in-limit arm poses valid.
-  * A male arm driven into an invalid pose is reset 356 times in 100 steps and never ends a step
-    invalid. A female arm under the same action stays valid.
+  * An arm driven into an invalid pose is reset 430 (male) and 427 (female) times in 100 steps
+    and never ends a step invalid.
 * **Control** (`control.txt`).
-  * Position mode: action -1 on the elbow moves it 0.04–0.054 rad per step (target 0.25 rad
-    away, motor gain 0.05).
+  * Position mode: action -1 on the elbow moves it 0.0566 rad per step (target 0.25 rad away,
+    motor gain 0.05), which is Bullet's motor rule 0.25 × (1 - 0.95⁵).
   * Torque mode: a joint with action 0 gets zero torque, so the rest of the arm is free. The
     elbow's -1 N m swings the whole arm: the right shoulder x goes from 0.17 to 2.15 rad in 5
     steps, the joint clamp acts every step, and the elbow angle swings back and forth
     (`torque_swing.txt`). Torque control was checked only in free space.
-* **Speed** (`speed.txt`). HumanTesting runs at 1031 steps/s, a seated tremor arm at 1748, and a
-  lying one at 773, with a 0.073 s reset (the settle).
+* **Speed** (`speed.txt`). HumanTesting runs at 574 steps/s, a seated tremor arm at 969, and a
+  lying one at 607, with a 0.083 s reset (the settle). With card #85's servos: 1031, 1748 and 773.
 * **Unit tests:** `tests/mujoco/test_human_model.py`, `test_human_control.py`,
   `test_human_setups.py`, `test_human_tremor.py`.
 

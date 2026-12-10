@@ -824,8 +824,9 @@ New, filed from card #69 into the inbox (`docs/mujoco-human.md` section 6):
 
 * #123, the bed settle's arm and head joints against upstream's (difference 7; the chest agrees
   within 17 mm, the arm and head joints differ by up to 2 rad, cause open), before #71.
-* #124, force spikes after a controllable arm's realistic-limit reset (difference 8: 219 kN in
-  the port against 7.6 kN upstream at most, over 100 paired seeds), before any cooperative env.
+* #124, force spikes after a controllable arm's realistic-limit reset (difference 8, over 100 paired
+  seeds, port / upstream at step ends: 219 kN / 7.6 kN with card #85's servos; 4.6 / 7.6 kN with
+  card #102's, where physics substeps still reach 430 kN), before any cooperative env.
 
 ## 9. The other five robots (card #68)
 
@@ -945,5 +946,11 @@ opening, tool offsets, base offsets, gains, forces and action multipliers (copie
 `servo_rule='independent'`), with the Stretch's gravity feedforward. Card #102 merged after it: every
 robot now gets the coupled servos (difference 2) through `set_servo_gains`, and the Stretch's
 feedforward applies under the independent rule only, since a coupled servo supplies the holding
-force itself up to its limit, as Bullet's motor does. `tests/mujoco/test_robots.py` passes on the
-merged code; card #68's checks (`tools/card68_checks.py`) were not rerun with the coupled rule.
+force itself up to its limit, as Bullet's motor does.
+
+Card #102 reran the resets, rollouts and Stretch-contact checks with the coupled servos
+(`tools/card68_checks.py`): no instability or non-finite value on the six robots or the two right
+arms; peak force on the person (step ends / substeps) Jaco 17.9 / 47.7 N, Panda 10.3 / 17.2 N, 0
+for the others; joints at most 0.0089 rad past a limit (Panda); the Stretch's base within 3.7 mm of
+its height; under zero actions with `condim 1` its base moves at most 0.2 mm and its lift sags
+0.4 mm. The new robots still have no upstream arm-response reference.
