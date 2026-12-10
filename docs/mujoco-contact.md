@@ -172,7 +172,8 @@ as in section 2):
 Without the clamp (run 2, `contact/forces_comparison_r4_on_run2.txt`) the chosen port's step-end
 peak was 8.55 N, with the same 90th percentile. It had force in any substep on 810 steps and
 on 1671 substeps, and 31.16 N in the first physics substep. The clamp raises the peaks of a
-few seeds with scaled joint limits (section 4); the contact counts barely change.
+few seeds with scaled joint limits (section 4). Steps with force in any substep stay the same
+(810 → 808); substeps with force rise 7 % (1671 → 1793).
 
 The sources are the same in both: Jaco link 1 at the mount, then link 2, then the tool. Each
 simulator makes its own reset states here, so the two columns do not start alike. With the
@@ -242,9 +243,10 @@ What the ×20 variants do not settle:
 * With random actions the step-end 90th percentile reaches at best 76 % of upstream's (6.24
   against 8.17 N, same variant).
 
-So the person's servos are the largest cause found of the port's shorter contacts. On the force
-percentiles they act only together with the robot's, and the friction also changes contact
-duration (above). Part of the gap has no tested cause yet: the remaining servo difference, the
+So the person's servos are the largest cause found of the port's shorter contacts. Alone they
+raise the step-end 90th percentile (3.37 → 5.67 N) but barely the last-substep one (3.54 →
+4.12 N), which comes close to upstream's only with both servo sets (7.68 against 8.17 N). The
+friction also changes contact duration (above). Part of the gap has no tested cause yet: the remaining servo difference, the
 different paths, in the random-action runs the different reset states, and the tool
 attachment's compliance (above). Exact emulation of Bullet's motors is card #102; the person's
 servos need the same treatment as the robot's. The ×20 variants are diagnostics, not settings:

@@ -221,8 +221,9 @@ rest are choices.
 
    No contact setting tried closes the gap, though friction 1.0 lengthens the port's
    contacts. Stiffer person servos (difference 2; diagnostic) move contact duration most of
-   the way. On the force percentiles they need the robot's too, and no change tried closes
-   the gap (`docs/mujoco-contact.md` sections 3–4).
+   the way. The last-substep 90th percentile comes close to upstream's only with the robot's
+   servos stiffened too, and no change tried closes the gap (`docs/mujoco-contact.md`
+   sections 3–4).
 2. **Servo emulation.** Bullet's motors are velocity constraints solved together (and with
    contacts and the tool constraint) by its sequential-impulse solver, each limited to
    `force × dt` of impulse per step. MuJoCo has no bounded velocity constraint for
