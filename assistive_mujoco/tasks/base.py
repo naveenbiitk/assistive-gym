@@ -15,6 +15,7 @@ import gymnasium as gym
 from gymnasium import spaces
 import mujoco
 
+from ..core.render import DEFAULT_HEIGHT, DEFAULT_WIDTH, RENDER_MODES, FrameRenderer, InteractiveViewer
 from ..core.sim import Simulator
 
 CONFIG_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'config.ini')
@@ -24,7 +25,7 @@ _MODEL_CACHE: Dict[tuple, mujoco.MjModel] = {}
 
 
 class AssistiveMujocoEnv(gym.Env):
-    metadata = {'render_modes': []}
+    metadata = {'render_modes': list(RENDER_MODES), 'render_fps': 10}  # fps: 1 / control_dt, set per env
 
     # Physics. The reference steps PyBullet at 0.02 s, 5 substeps per action (0.1 s per
     # env step). MuJoCo's soft contacts need a finer step, so the same 0.1 s control
@@ -40,7 +41,8 @@ class AssistiveMujocoEnv(gym.Env):
     EPISODE_STEPS = 200
 
     def __init__(self, robot, task: str, obs_robot_len: int, time_step: float = TIME_STEP,
-                 n_substeps: int = N_SUBSTEPS, gravity: float = GRAVITY):
+                 n_substeps: int = N_SUBSTEPS, gravity: float = GRAVITY, render_mode: Optional[str] = None,
+                 width: int = DEFAULT_WIDTH, height: int = DEFAULT_HEIGHT):
         super().__init__()
         self.robot = robot
         self.task = task
@@ -70,6 +72,7 @@ class AssistiveMujocoEnv(gym.Env):
         self.iteration = 0
         self.task_success = 0
         self._closed = False
+        self._init_rendering(render_mode, width, height)
 
     # ------------------------------------------------------------------ config and models
     def config(self, tag, section=None):
@@ -143,10 +146,50 @@ class AssistiveMujocoEnv(gym.Env):
         return (self.C_v * reward_velocity + self.C_f * reward_force_nontarget + self.C_hf * reward_high_target_forces
                 + self.C_fd * reward_food_hit_human + self.C_fdv * reward_food_velocities + self.C_d * reward_dressing_force)
 
+    # ------------------------------------------------------------------ rendering (card #82)
+    def _init_rendering(self, render_mode: Optional[str], width: int, height: int):
+        """``render_mode`` None (no rendering, the default), ``'rgb_array'`` (offscreen frames of
+        ``height`` x ``width`` from the reference's camera) or ``'human'`` (MuJoCo's passive
+        viewer, drawn by the task after every reset and step, real time). See core/render.py."""
+        if render_mode is not None and render_mode not in RENDER_MODES:
+            raise ValueError('render_mode must be None or one of %s, got %r' % (RENDER_MODES, render_mode))
+        self.render_mode = render_mode
+        self.metadata = dict(self.metadata, render_fps=int(round(1.0 / self.control_dt)))
+        self._frames = FrameRenderer(width, height) if render_mode == 'rgb_array' else None
+        self._viewer = InteractiveViewer(self.control_dt) if render_mode == 'human' else None
+
+    def render(self):
+        """``rgb_array``: an ``(height, width, 3)`` uint8 frame of the current state. ``human``:
+        draws the viewer (the task already does after every reset and step) and returns None.
+        None: warns and returns None, as Gymnasium envs do."""
+        if self.render_mode is None:
+            gym.logger.warn('render() called with render_mode None; pass render_mode="rgb_array" or '
+                            '"human" to gym.make')
+            return None
+        if self.sim is None:
+            raise RuntimeError('call reset() before render()')
+        if self.render_mode == 'rgb_array':
+            return self._frames.render(self.sim.model, self.sim.data)
+        self._viewer.sync(self.sim.model, self.sim.data)
+        return None
+
+    def render_human(self):
+        """For tasks, at the end of reset() and step(): draw the viewer in human mode."""
+        if self.render_mode == 'human':
+            self.render()
+
+    @property
+    def viewer_closed(self) -> bool:
+        """True once the user has closed the human-mode viewer window (it is not reopened)."""
+        return self._viewer is not None and self._viewer.closed_by_user
+
     def close(self):
         """Release every simulator and everything else that refers to their model and data
         (the IK solver: the env holds one, for the current simulator; a task closes the
         previous one when it makes a new one). Idempotent; the env cannot be reset afterwards."""
+        for renderer in (getattr(self, '_frames', None), getattr(self, '_viewer', None)):
+            if renderer is not None:
+                renderer.close()  # renderers and the viewer hold the models; release them first
         if self.ik is not None:
             self.ik.close()
         self.ik = None

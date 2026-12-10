@@ -24,6 +24,7 @@ assistive_mujoco/
   core/scene.py        MjSpec scene building: load generated assets, attach, freeze poses, excludes
   core/ik.py           damped-least-squares IK for a site, random restarts
   core/transforms.py   quaternion and Euler helpers (PyBullet conventions where the reference uses them)
+  core/render.py       rgb_array frames (mujoco.Renderer) and the human-mode passive viewer; the reference's camera
   robots/jaco.py       Jaco constants (copied), servo settings, add_to_scene
   human/params.py      body dimensions and joint table of the capsule human (copied numbers)
   human/builder.py     capsule human as an MjSpec (with joints)
@@ -31,11 +32,13 @@ assistive_mujoco/
   tools/scratcher.py   the scratch tool, welded to the end effector
   tasks/base.py        AssistiveMujocoEnv: seeding, take_step, human_preferences, close
   tasks/scratch_itch.py ScratchItchEnv, ScratchItchJacoEnv
+  env_viewer.py        python -m assistive_mujoco.env_viewer: random actions in the viewer (assistive_gym/env_viewer.py)
   assets/build.py      generates every MJCF and mesh under assets/ from the PyBullet assets
   assets/<jaco|wheelchair|scratcher|human>/  generated, committed, never edited by hand
   training/            notes and config lookup; training itself runs through assistive_gym/train_sb3.py
 tests/mujoco/          pytest suite (parity tests marked `parity`, skipped without pybullet)
 tools/card67_mujoco_checks.py  numbers for the card #67 experiment note
+tools/record_mujoco_video.py   GIF of a policy or random actions through render_mode='rgb_array' (card #82)
 ```
 
 | PyBullet reference (`assistive_gym/envs/`) | MuJoCo port (`assistive_mujoco/`) |
@@ -203,7 +206,55 @@ Differences, each a deliberate choice:
     the reference (it touches nothing in this task).
 11. **Reset info** carries `gender`, `impairment`, `ik_success`, `ik_restarts` (the
     reference returns `{}`).
-12. **No rendering yet.** `render_mode` is `None` only; no GUI path (follow-up below).
+12. **Rendering (card #82).** `render_mode` is `None` (default), `'rgb_array'` or `'human'`;
+    see "Rendering" below. Same camera as the reference's GUI; the scene looks different
+    (grey floor without the checker texture, black instead of light-blue sky, MuJoCo's
+    lights and shadows), and the window is MuJoCo's viewer, not PyBullet's.
+
+### Rendering (card #82)
+
+```
+MUJOCO_GL=egl python -c "import gymnasium as gym, assistive_mujoco; \
+  e = gym.make('assistive_mujoco/ScratchItchJaco-v0', render_mode='rgb_array', width=640, height=360); \
+  e.reset(seed=0); print(e.render().shape)"                          # (360, 640, 3) uint8
+python -m assistive_mujoco.env_viewer --env assistive_mujoco/ScratchItchJaco-v0   # needs a monitor
+MUJOCO_GL=egl python tools/record_mujoco_video.py --model runs/<run>/model.zip --seed 100000 --out ep.gif
+```
+
+* **`rgb_array`**: `env.render()` returns an `(height, width, 3)` uint8 frame of the current
+  state (`width`, `height` are `gym.make` arguments, default 640 x 360). One offscreen
+  `mujoco.Renderer` per gender model, made on first use; `close()` frees them. Rendering reads
+  model and data only: observations and rewards are the same with and without it (test).
+  Rendering the same state twice gives frames that differ by at most 1 intensity level in
+  up to about a hundred pixels of a 160 x 120 frame on the jetson's EGL (GPU noise); they are
+  not bit for bit equal.
+* **OpenGL backend.** MuJoCo picks it from `MUJOCO_GL` when `mujoco` is first imported, so set
+  it before Python starts. Headless: `egl` (works on the jetson, NVIDIA EGL) or `osmesa`
+  (software; not installed on the jetson); with a display: unset or `glfw`.
+  With `MUJOCO_GL` unset and no display, `render()` raises `RenderingUnavailable` with this
+  hint. A backend named in `MUJOCO_GL` whose library is missing makes `import mujoco` itself
+  fail, before any env exists (`osmesa` on the jetson: `AttributeError ... glGetError`).
+* **Camera.** The reference's GUI camera (`AssistiveEnv.reset`: `resetDebugVisualizerCamera(
+  distance 1.75, yaw -25, pitch -45, target (-0.2, 0, 0.4))`). Bullet's yaw 0 looks along +y,
+  MuJoCo's azimuth 0 along +x, so the free camera has azimuth 65, elevation -45, the same
+  distance and target; field of view 90 deg vertical, as the GUI's projection matrix
+  (element [5] = 1). Checked against the GUI's own matrices and an image from PyBullet's
+  OpenGL renderer with them (hub `experiments/files/2026-12-09-card82-rendering/`).
+  `core/render.py` sets `vis.global_.fovy` and the offscreen buffer size on the env's own
+  model copy (visual settings only).
+* **`human`**: MuJoCo's passive viewer (`mujoco.viewer.launch_passive`, GLFW), drawn by the
+  task after every `reset()` and `step()`, paced to real time (`render_fps` = 1 / control
+  period = 10). Panels hidden. The env has one model per gender, so the window closes and
+  reopens (keeping the camera) when a reset switches gender. Once the user closes it, it
+  stays closed (`env.unwrapped.viewer_closed`), and `env_viewer` stops. The viewer needs a
+  monitor: with no display, or an X server with no monitor connected (the jetson), the env
+  raises `RenderingUnavailable` at `gym.make` instead of the viewer aborting the process
+  (a C assertion in GLFW).
+* **Tests** (`tests/mujoco/test_render.py`, GUI-free): `rgb_array` frames run in a child
+  process with `MUJOCO_GL=egl`, else `osmesa`, and are skipped when neither renders; `human`
+  and `env_viewer` run against a stub of the passive viewer.
+* Not ported: camera observations for learning, the reference's `setup_camera` /
+  `get_camera_image_depth` (depth images), GPU backends.
 
 ## 5. Checks against the reference (card #67)
 
@@ -277,8 +328,8 @@ after the Codex review of card #67:
 * Other tasks (Feeding, Drinking: #70; BedBathing, ArmManipulation: #71; Dressing on
   MuJoCo flex: #72); food particles and cloth with them.
 * Cooperative `*Human` envs and the controllable human: #69 (SB3 is single-agent anyway).
-* Rendering (`render_mode='rgb_array'` through `mujoco.Renderer`, GUI viewer): not needed
-  for training; new card.
+* Rendering is ported (card #82, section 4); camera observations and depth images
+  (`setup_camera`, `get_camera_image_depth`) are not.
 * GPU backends (MJX, Warp): later, behind `core/sim.py`.
 * `arm_manipulation` pressure terms of `human_preferences`: with #71.
 
@@ -293,4 +344,5 @@ New, filed from card #67 into the inbox:
 * Contact-force calibration MuJoCo vs PyBullet: compare force distributions under the
   same random-action protocol over full episodes, choose `solref`/`solimp` (and decide
   whether the 1000 N limit is the right test when contact happens).
-* Rendering and a viewer for the MuJoCo envs (`rgb_array`, `env_viewer` equivalent).
+* Rendering and a viewer for the MuJoCo envs (`rgb_array`, `env_viewer` equivalent): done
+  in card #82.

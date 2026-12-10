@@ -203,6 +203,7 @@ class ScratchItchEnv(AssistiveMujocoEnv):
         self.generate_target()
         self.sim.forward()
         self.prev_target_contact_pos = np.zeros(3)
+        self.render_human()  # the state is final here; _get_obs only reads it
         obs = self._get_obs()
         return obs, {'gender': self.gender, 'impairment': self.impairment, 'ik_success': bool(self.ik_success),
                      'ik_restarts': int(self.ik_restarts)}
@@ -283,6 +284,7 @@ class ScratchItchEnv(AssistiveMujocoEnv):
                 'obs_robot_len': self.obs_robot_len, 'obs_human_len': self.obs_human_len,
                 'reward_terms': terms}
         truncated = self.iteration >= self.EPISODE_STEPS
+        self.render_human()
         return obs, reward, False, truncated, info
 
 
