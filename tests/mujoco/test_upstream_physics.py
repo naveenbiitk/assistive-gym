@@ -358,6 +358,45 @@ def test_live_arm_stays_within_its_limits_under_contact(shared_env):
     assert clamped_in_contact[152] > 0
 
 
+@pytest.mark.parametrize('limit_scale', [1.0, 0.6])
+def test_clamped_arm_under_gravity_sinks_and_never_rises(env, limit_scale):
+    """Energy check of the clamp (card #85 run 4). With gravcomp off on the live arm only, the
+    1 N m reactive servos cannot hold it, so it must sink onto its limits and never rise above
+    where it started. MuJoCo activates a joint limit only below the joint's margin; with margin
+    0 a joint the clamp had put on its limit fell past it freely in the next substep, its
+    children got no reaction from the limit, and the hand rose up to 0.73 m (hub probe
+    arm_gravity_probe.py). Simulator.CLAMP_LIMIT_MARGIN keeps the limit active."""
+    _reset_with(env, 'limits' if limit_scale < 1 else 'none', limit_scale=limit_scale)
+    m, d = env.sim.model, env.sim.data
+    jids = np.array(env.human_joint_ids)
+    assert np.all(m.jnt_margin[jids] >= env.sim.CLAMP_LIMIT_MARGIN)
+    arm = {int(m.jnt_bodyid[j]) for j in jids}
+    for b in range(m.nbody):
+        x = b
+        while x not in (0,) and x not in arm:
+            x = m.body_parentid[x]
+        if x in arm:
+            m.body_gravcomp[b] = 0.0
+    hand = _body(m, human_mod.PREFIX + 'right_hand')
+    lo, hi = m.jnt_range[jids, 0].copy(), m.jnt_range[jids, 1].copy()
+    z0 = d.xpos[hand][2]
+    top = [-np.inf]
+
+    def substep():
+        top[0] = max(top[0], d.xpos[hand][2] - z0)
+        q = d.qpos[env.human_qadr]
+        assert np.all(q >= lo) and np.all(q <= hi)
+    env.sim.on_substep = substep
+    try:
+        for _ in range(50):
+            env.step(np.zeros(env.action_robot_len))
+    finally:
+        env.sim.on_substep = None
+    print('limit_scale %.1f: hand %+.4f m at the end, highest %+.4f m' % (limit_scale, d.xpos[hand][2] - z0, top[0]))
+    assert top[0] < 0.01
+    assert d.xpos[hand][2] - z0 < -0.1
+
+
 def test_self_collision_rules_are_upstreams():
     """human_creation.py: only arms and legs collide with other body parts."""
     assert upstream_self_collision(5, -1) and upstream_self_collision(7, 27)        # right arm with chest, hips

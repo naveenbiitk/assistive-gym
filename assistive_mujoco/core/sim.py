@@ -60,16 +60,31 @@ class Simulator:
         self._clamp = None
         mujoco.mj_forward(self.model, self.data)
 
+    # Limit margin of clamped joints (rad). MuJoCo activates a joint-limit constraint only while
+    # the distance to the limit is below the joint's margin (default 0), so a joint the clamp has
+    # put exactly on its limit would have no limit constraint in the next substep: it would move
+    # past the limit freely, its child joints would get no reaction force from the limit, and
+    # the clamp would then stop only the joint itself. That adds energy: in a card #85 run 4
+    # probe (the live arm under gravity, gravcomp off) the hand rose 0.73 m above its start.
+    # With this margin the constraint stays active while the joint rests on its limit (as
+    # Bullet's limit constraint does), the solver holds the joint and its children together,
+    # and the clamp removes only what the soft constraint lets through. The constraint then aims
+    # at 1e-6 rad inside the limit, which is negligible.
+    CLAMP_LIMIT_MARGIN = 1e-6
+
     def set_joint_clamp(self, joint_ids: Sequence[int]):
         """Hold these hinge or slide joints inside their limits (``model.jnt_range`` now; call
         again after changing the range) after every physics substep, as upstream does for the
         human (card #85 run 4): ``AssistiveEnv.take_step`` calls ``Agent.enforce_joint_limits``
         after every ``stepSimulation``, which resets a joint past a limit to the limit with
-        velocity 0. Joints without limits are ignored. Cleared by :meth:`reset`."""
+        velocity 0. Also sets the joints' limit margin to at least :attr:`CLAMP_LIMIT_MARGIN`
+        (kept after :meth:`reset`). Joints without limits are ignored. The clamp is cleared by
+        :meth:`reset`."""
         m = self.model
         ids = np.array([j for j in joint_ids if m.jnt_limited[j]], dtype=int)
         if np.any((m.jnt_type[ids] != mujoco.mjtJoint.mjJNT_HINGE) & (m.jnt_type[ids] != mujoco.mjtJoint.mjJNT_SLIDE)):
             raise ValueError('only hinge and slide joints can be clamped')
+        m.jnt_margin[ids] = np.maximum(m.jnt_margin[ids], self.CLAMP_LIMIT_MARGIN)
         self._clamp = (m.jnt_qposadr[ids].copy(), m.jnt_dofadr[ids].copy(),
                        m.jnt_range[ids, 0].copy(), m.jnt_range[ids, 1].copy())
 
