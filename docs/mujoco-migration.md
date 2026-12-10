@@ -665,6 +665,13 @@ figures quoted on card #102, 430.7 steps/s in one process and 223.4 with PPO, ar
 Against the independent rule at the same commit and load, the coupled servos cost 17 % of the
 single-process speed (298.9 against 359.9 steps/s).
 
+**After merging fork `main` (cards #68, #69, #116) into the card's branch** (commit `ce6b4d1`;
+`card102/merged/`): the response, hold, chatter and card #85 force outputs are the same as the rows
+above; the full suite is 224 passed; one process runs 302.9 (coupled) and 360.6 (independent)
+steps/s on an otherwise idle jetson. The merged human env (card #69) now sets its servos through the
+same rule, and its seated tremor arm swings 0.13 of the target swing against upstream's 0.128
+(0.08 with card #85's servos): `docs/mujoco-human.md`.
+
 ### Reference files for the parity tests
 
 `tests/mujoco/test_upstream_reference.py` (marker `parity`) reads card #84's output folder
