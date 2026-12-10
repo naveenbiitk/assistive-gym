@@ -268,7 +268,7 @@ rest are choices.
    after the step, and every other one pushes with exactly its limit, all coupled through the
    mass matrix and the contacts. That is the problem Bullet's solver works on, solved here to
    Newton's tolerance. The rows have MuJoCo's largest impedance, 0.9999 (`SERVO_SOLIMP`), so
-   one step reaches the target velocity within 0.1 % (test; 0.024987 of 0.025 rad/s). Softer
+   one step reaches the target velocity within 0.1 % (`test_servo_reaches_its_velocity_target_in_one_step`). Softer
    rows lose the parity: impedance 0.99 gives 0.059 / 0.12 rad, 0.9 gives 0.21 / 0.69 rad
    (`card102/proto/sweep_solimp.txt`). The position actuators stay in the model, with zero
    gains, only to hold the targets in `data.ctrl`; their `forcerange` records the limit.
@@ -303,8 +303,9 @@ rest are choices.
    *Chatter* (`card102/checks/chatter.txt`, `chatter_events.csv`; 30 seeds × 200 random steps,
    double velocity reversals within a control step): 15 robot and 0 human reversals, against 0
    and 2 with card #85's rule at the same commit (card #85 run 3: 4 and 3). This is more robot
-   reversals than card #85 allowed. 12 of the 13 events happen in control steps where the tool
-   or a finger touches the wheelchair (10 events) or the person:
+   reversals than card #85 allowed. 12 of the 13 events (which hold the 15 reversals; an event
+   can hold more than one) happen in control steps with a contact: the tool or a finger on the
+   wheelchair in 7, the tool or link 2 on the person in 6 (one event has both):
    * the robot's servos push at their 1 N m limit;
    * MuJoCo's soft contact pushes the link out within one 0.02 s step;
    * the contact disappears, and the servos push the link back in.
@@ -320,8 +321,8 @@ rest are choices.
    *Rules not chosen.* A standalone box-constrained solve over the 17 servo dofs before each
    step, applied as joint torques, gives the same free-space parity (0.0027 / 0.0020 rad), but
    the contacts are not in that solve, so a blocked servo would not push up to its limit. In
-   Python (projected Gauss–Seidel) it took 9.63 s for the three sequences, against 0.29 s
-   (`card102/proto/coupled.txt`). Card #85's rule stays selectable for comparisons
+   Python (projected Gauss–Seidel) it took 11.80 s for the three sequences, against 0.29 s
+   (`card102/proto/coupled.txt`, wall time under load). Card #85's rule stays selectable for comparisons
    (`servo_rule='independent'`, not upstream's behaviour): position actuators
    `τ = clip(kp (q* − q) − kv q̇, ±force)` with `kp = rate kv`, `kv = I_j / dt` and
    `I_j = 1 / (M⁻¹)_jj`, recomputed every control step (`refresh_servo_damping`), each force
@@ -610,7 +611,7 @@ path of `_servo_reference`, gave the same physics files except wall-time columns
 | Same: last-substep peak, 90th percentile; step-end peak, 90th percentile and max | 9.16; 11.68, 33.10 N | 3.54; 3.37, 8.55 N | 8.17; 8.17, 19.27 N | same |
 | Card #85 forces, 100 seeds × 200 steps (`action_space.sample`): step-end max, 90th percentile; seeds with contact; reset state; substeps of steps 2–200; seeds over 1000 N | 39.27 N (seed 94), 10.81 N; 31; 47.87 N (seed 0); 23.84 N; 0 | (run 5 above: 8.74, 4.20 N; 26; 31.13; 24.11 N; 0) | 19.27, 8.17 N; 26 | `card102/card85-coupled/forces_summary.txt`, `forces_vs_upstream.txt` |
 | Resets 0–999: touching resets, their reset-state force max; IK reached | 53, 198.66 N (seed 831); 875 | (run 5: 53, 172.41 N; 875) | | `card102/card85-coupled/resets_summary.txt` |
-| Gravity, 2 s zero action, `gravcomp` off: hand / end effector fall | 0.068 / 0.739 m (on: 0 / 0) | (run 5: 0.081 / 0.744 m) | | `card102/card85-coupled/gravity.txt` |
+| Gravity, 2 s zero action, `gravcomp` off: hand / end effector fall | 0.068 / 0.739 m (on: 0 / 0) | (run 5: 0.081 / 0.747 m) | | `card102/card85-coupled/gravity.txt` |
 | Steps/s, one process, random actions incl. resets | 298.9 | 359.9 | | `card102/speed-*/speed.txt` |
 | `Simulator.step` per control step; servo reference update per call | 1085 µs (median 1104); 44.8 µs | 463 µs (median 448); n/a | | `card102/checks/cost.txt` |
 | PPO 50k steps, 4 workers | 53,248 steps in 284.6 s (187.1 /s); eval 5 episodes mean −53.23, population std 15.49, 0/5 successes; one seed, not a learning result | (run 5 above: 210.1 /s, −58.81) | | `card102/ppo/episode_summary.txt` |

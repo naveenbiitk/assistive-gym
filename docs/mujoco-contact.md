@@ -292,8 +292,9 @@ settings, for both servo rules on the same code (fork `d092df2`; hub
 
 The robot's servos at their limit also make the tool and fingers bounce on the wheelchair and
 the person at the 0.02 s step (migration doc difference 2, "Chatter"). In the probe the free
-tool slides off the live arm after about 0.6 s at 0.2 and 0.5 m/s, which upstream's and the
-locked arm do not. Both are hub card #120. Sections 3–4 above keep card #81's numbers, which
+tool rests at about 2 N on the live arm, then leaves it after 0.7, 0.6 and 0.5 s at 0.05, 0.2
+and 0.5 m/s (onto the chest at the two faster speeds), which upstream's and the locked arm do not
+(`card102/card81-coupled/probe_live_free_timeline.txt`, from `probe_timeline.py`). Both are hub card #120. Sections 3–4 above keep card #81's numbers, which
 came from card #85's servos.
 
 ## 5. What the settings cannot match
