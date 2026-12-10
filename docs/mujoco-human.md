@@ -189,7 +189,7 @@ change to the emulation (card #102) applies to the human as well.
 ## 7. Checks (card #69)
 
 All from `tools/card69_human_checks.py` (hub `experiments/files/2026-12-10-card69-human/`:
-tremor and set-ups from `port-review1/`, the rest from `port/`).
+tremor from `port-review1/`, set-ups from `port-review1-setups/`, the rest from `port/`).
 
 * **Tremor** (the card #44 failure). 100 seeds × 200 steps per case, with the impairment forced
   to tremor and upstream's human for each seed. Peak force on the human, the maximum over seeds
@@ -213,16 +213,19 @@ tremor and set-ups from `port-review1/`, the rest from `port/`).
   upstream's gravity compensation.
   * Welded bodies do not move, and there is no NaN.
   * Live joints drift at most 0.22 rad (lying tremor).
-  * Peak forces: 26 N lying, and 110 N standing with a tremor. At upstream's zero pose the female's
-    right forearm starts 16.2 mm inside the hips, and the male's upper arm 7.2 mm inside the chest
-    (`standing_overlaps.txt`, from the hub script `standing_overlaps.py`). These overlaps are the
-    likely source of the 110 N; the force was not attributed to particular contacts.
+  * Peak forces with a tremor, at the reset state / at any physics substep / at the step ends after
+    reset: lying 15.1 / 25.1 / 26.2 N, standing 109.8 / 114.4 / 33.7 N, seated 0 N. The other
+    impairments (no live joints in these runs, apart from the seated arm with a reactive force)
+    read 0 N. At upstream's zero pose the female's right forearm starts 16.2 mm inside the hips,
+    and the male's upper arm 7.2 mm inside the chest (`standing_overlaps.txt`, from the hub script
+    `standing_overlaps.py`). These overlaps are the likely source of the standing peak; the force
+    was not attributed to particular contacts.
 * **Passive checks**, beyond upstream: every joint free and unactuated, under real gravity, for
   5 s (`setups_summary.txt`).
   * Lying, five settle draws per gender: at the last step the signed vertical contact force of
     the bed (normal and friction) is 0.994–1.003 of the weight. Under full gravity the body is
-    not at rest after 5 s: on 3 of the 10 draws the largest velocity entry (joint rad/s, or chest
-    m/s) in the last second is still 2.6–5.1, on the other 7 it is 0.12–1.07. Nothing damps the
+    not at rest after 5 s: on 3 of the 10 draws the largest velocity entry (joint or chest rad/s,
+    or chest m/s) in the last second is still 2.6–5.1, on the other 7 it is 0.12–1.07. Nothing damps the
     free joints; which body moves was not checked. So the 5 s stability above holds with
     upstream's gravity compensation, not under full gravity.
   * Seated: the arms and head swing as undamped pendulums, without NaN.

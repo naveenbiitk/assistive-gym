@@ -93,8 +93,8 @@ def test_bed_settle_is_deterministic():
 def test_setups_stable_for_5_seconds(setup, impairment):
     """50 control steps (5 s) with zero actions, both genders: welded bodies stay put, live joints
     stay near their start pose, contact forces bounded, no NaN. Card #69 setups_summary.txt: live
-    drift at most 0.22 rad and peak forces at most 110 N (a standing tremor arm starting inside the
-    hips); bounds here are looser regression bounds."""
+    drift at most 0.22 rad and peak forces at most 114 N at any physics substep (a standing tremor
+    arm starting inside the hips); bounds here are looser regression bounds."""
     joints = group_joints('right_arm')
     env = HumanSceneEnv(setup=setup, controllable_joints=joints, human_impairment=impairment, reactive_force=1.0)
     try:
