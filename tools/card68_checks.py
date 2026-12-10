@@ -12,6 +12,8 @@ Writes into --out:
                     end effector to target distance, whole-robot clearance from the person, base pose
   rollouts.csv / rollouts.txt  per robot and seed: 200 random-action steps; NaN, peak force on the person,
                     joint excursion past a limit, fixed-base drift, Stretch base height and tilt, time
+  stretch_contact.csv / .txt  the Stretch under zero actions, base contact condim 1 (port) vs condim 3
+  self_penetration.csv / .txt  Sawyer and Panda resets with and without the self-penetration rule
 """
 import argparse
 import csv
@@ -38,7 +40,7 @@ REF_ASSETS = os.path.join(REPO, 'assistive_gym', 'envs', 'assets')
 URDFS = dict(ROBOT_URDFS, jaco=('jaco/j2s7s300_gym.urdf', 'j2s7s300_end_effector', 'j2s7s300_end_effector'))
 TASK = 'scratch_itch'
 FORCE_LIMIT = 1000.0   # N, the card #44 threshold
-CHECKS = ('fk', 'limits', 'resets', 'rollouts')
+CHECKS = ('fk', 'limits', 'resets', 'rollouts', 'stretch_contact', 'self_penetration')
 
 
 def _w(out, name, lines):
@@ -273,6 +275,87 @@ def check_rollouts(out, robots, seeds, steps=200):
     _w(out, 'rollouts.txt', lines)
 
 
+def check_stretch_contact(out, seeds=range(6), steps=200):
+    """The Stretch under zero actions with the base's frictionless contact as condim 1 (the port) and
+    as friction 0 in a 3-D pyramidal cone (condim 3, before the card #68 fix)."""
+    from assistive_mujoco.core.sim import SimulationUnstable
+    lines = ['Stretch, %d zero-action steps per seed: base contact condim 1 (port) vs condim 3 with friction 0' % steps,
+             '%-8s %5s %-10s %16s %10s %12s %10s' % ('variant', 'seed', 'result', 'base xy drift m', 'z dev m', 'max tilt deg',
+                                                    'lift sag m')]
+    rows = []
+    for variant in ('condim1', 'condim3'):
+        for seed in seeds:
+            env = si.ScratchItchStretchEnv()
+            env.reset(seed=seed)
+            m, d = env.sim.model, env.sim.data
+            bid = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, env.robot.n('base_link'))
+            for g in range(m.ngeom):
+                if m.geom_bodyid[g] == bid and (m.geom_contype[g] or m.geom_conaffinity[g]):
+                    m.geom_condim[g] = 1 if variant == 'condim1' else 3
+            b0 = env.robot_base_frame()[0].copy()
+            lift0 = float(d.qpos[env.lift_qadr])
+            drift = zdev = tilt = 0.0
+            result = 'ok'
+            try:
+                for _ in range(steps):
+                    env.step(np.zeros(5, dtype=np.float32))
+                    bp, bq = env.robot_base_frame()
+                    drift = max(drift, float(np.linalg.norm(bp[:2] - b0[:2])))
+                    zdev = max(zdev, abs(float(bp[2] - b0[2])))
+                    R = np.zeros(9)
+                    mujoco.mju_quat2Mat(R, bq)
+                    tilt = max(tilt, float(np.degrees(np.arccos(np.clip(R[8], -1, 1)))))
+            except SimulationUnstable:
+                result = 'unstable'
+            sag = lift0 - float(d.qpos[env.lift_qadr])
+            env.close()
+            rows.append(dict(variant=variant, seed=seed, result=result, base_xy_drift_max='%.4f' % drift,
+                             base_z_dev_max='%.4f' % zdev, tilt_max_deg='%.2f' % tilt, lift_sag_end='%.4f' % sag))
+            lines.append('%-8s %5d %-10s %16.4f %10.4f %12.2f %10.4f' % (variant, seed, result, drift, zdev, tilt, sag))
+    lines.append('unstable: MuJoCo reported unstable accelerations (the state was reset; drift up to then)')
+    _csv(out, 'stretch_contact.csv', rows)
+    _w(out, 'stretch_contact.txt', lines)
+
+
+def check_self_penetration(out, seeds=range(20)):
+    """Sawyer and Panda resets with and without the card #68 rule that drops start poses where the robot
+    penetrates itself: deepest robot-robot contact at reset, initial-pose samples, largest robot joint
+    speed over the first 5 zero-action steps."""
+    from assistive_mujoco.core.sim import SimulationUnstable
+    lines = ['Self-penetration at reset, seeds 0-%d: with the rule (port) and without it' % (len(seeds) - 1),
+             '%-8s %-8s %12s %16s %14s %16s' % ('robot', 'rule', 'penetrating', 'deepest (m)', 'max samples', 'max |qdot| 5 steps')]
+    rows = []
+    for name in ('sawyer', 'panda'):
+        for rule in ('on', 'off'):
+            env = ENVS[name]()
+            if rule == 'off':
+                env._robot_self_penetration = lambda: False
+            agg = []
+            for seed in seeds:
+                env.reset(seed=seed)
+                m, d = env.sim.model, env.sim.data
+                robot = set(env.robot_geoms)
+                mujoco.mj_collision(m, d)
+                deepest = min([c.dist for c in d.contact[:d.ncon] if c.geom1 in robot and c.geom2 in robot], default=0.0)
+                env.sim.forward()
+                samples = env.init_pose_samples
+                qd = 0.0
+                try:
+                    for _ in range(5):
+                        env.step(np.zeros(env.action_space.shape, dtype=np.float32))
+                        qd = max(qd, float(np.abs(d.qvel[env.robot_dofadr]).max()))
+                except SimulationUnstable:
+                    qd = float('inf')
+                rows.append(dict(robot=name, rule=rule, seed=seed, deepest_self_contact='%.4f' % deepest,
+                                 init_pose_samples=samples, max_joint_speed_5_steps='%.3f' % qd))
+                agg.append((deepest, samples, qd))
+            env.close()
+            lines.append('%-8s %-8s %12d %16.4f %14d %16.2f' % (name, rule, sum(a[0] < 0 for a in agg), min(a[0] for a in agg),
+                                                              max(a[1] for a in agg), max(a[2] for a in agg)))
+    _csv(out, 'self_penetration.csv', rows)
+    _w(out, 'self_penetration.txt', lines)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--out', required=True)
@@ -293,6 +376,10 @@ def main():
         check_resets(args.out, robots, range(args.reset_seeds))
     if 'rollouts' in only:
         check_rollouts(args.out, robots, range(args.rollout_seeds))
+    if 'stretch_contact' in only:
+        check_stretch_contact(args.out)
+    if 'self_penetration' in only:
+        check_self_penetration(args.out)
     print('done in %.0f s' % (time.time() - t0))
 
 
