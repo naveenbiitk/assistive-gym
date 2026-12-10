@@ -239,4 +239,4 @@ that larger. Upstream's `enforce_joint_limits` resets the joint the same way, wi
 velocity. Whether upstream's arm also rises in this setup was not measured.
 
 The friction stays at upstream's 0.25, and card #85's test is left as it is. The fix is a
-follow-up card.
+follow-up card, #109 in the research hub.
