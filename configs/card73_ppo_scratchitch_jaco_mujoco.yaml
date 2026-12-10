@@ -1,0 +1,30 @@
+# Card #73: PPO on ScratchItchJaco, the MuJoCo port (assistive_mujoco, venv ~/venvs/assistive-mj).
+# The two card73 configs differ only in env_id and env_module. Settings: the paper (arXiv 1910.04700 v1, Sec. IV-V)
+# where it states them, otherwise its training code (Zackory/pytorch-a2c-ppo-acktr c56e253, 2019-10-09).
+# Run with tools/card73_run.py. Departures: the card #73 experiment record in research-hub.
+env_id: assistive_mujoco/ScratchItchJaco-v0
+env_module: assistive_mujoco
+algo: ppo
+total_timesteps: 10000800      # paper: 10,000,000; 1389 updates of 7200
+n_envs: 2                      # paper: 36 actors x 200 steps; here 2 x 3600: the same 36 episodes (7200 steps) per update
+device: cpu
+policy: MlpPolicy
+policy_kwargs:
+  net_arch: {pi: [64, 64], vf: [64, 64]}   # paper: two hidden layers of 64, tanh (SB3's default activation)
+algo_kwargs:
+  n_steps: 3600
+  batch_size: 225              # code: 32 minibatches per epoch
+  n_epochs: 10                 # paper
+  gamma: 0.99                  # code
+  gae_lambda: 0.95             # code
+  clip_range: 0.2              # code
+  ent_coef: 0.0                # code
+  vf_coef: 0.25                # code: 0.5 x (0.5 x squared error)
+  max_grad_norm: 0.5           # code
+  learning_rate: 0.0003        # code (Adam, eps 1e-5, SB3's default too)
+lr_schedule: linear            # code
+normalize: {obs: true, reward: true, clip_obs: 10.0, clip_reward: 10.0}   # code: baselines VecNormalize
+time_limit_is_terminal: true   # code: no bootstrap at the 200-step limit
+log_episode_starts: true
+torch_threads: 1               # code
+checkpoint_every_steps: 1000800
