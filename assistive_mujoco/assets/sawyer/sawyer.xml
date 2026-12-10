@@ -111,8 +111,4 @@
       </body>
     </body>
   </worldbody>
-
-  <equality>
-    <joint joint1="r_gripper_r_finger_joint" joint2="r_gripper_l_finger_joint" polycoef="0 -1 0 0 0"/>
-  </equality>
 </mujoco>

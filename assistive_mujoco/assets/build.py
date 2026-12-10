@@ -260,7 +260,9 @@ def build_robot(out_dir: str, name: str):
       link's: PyBullet's base pose (``resetBasePositionAndOrientation``, ``getBasePositionAndOrientation``)
       and a constraint's parent frame are centre-of-mass frames, i.e. these frames (card #68 checks);
       ``end_effector`` at the end-effector link's frame (``getLinkState(...)[4:6]``);
-    * joint limits, damping and the URDF's masses and inertia tensors are kept (``balanceinertia``).
+    * ``<mimic>`` tags are dropped (Bullet ignores them; MuJoCo would add joint equalities);
+    * joint limits, damping and the URDF's masses and inertia tensors are kept, except tensors that
+      are not physical (below).
     Gravity compensation, servos, frozen joints and mass changes are task settings (``robots/``)."""
     urdf_rel, tool_link, ee_link = ROBOT_URDFS[name]
     urdf = os.path.join(REF_ASSETS, urdf_rel)
@@ -302,6 +304,11 @@ def build_robot(out_dir: str, name: str):
     for tag in ('transmission', 'gazebo'):
         for el in root.findall(tag):
             root.remove(el)
+    # Bullet ignores <mimic> (each gripper joint is set on its own); MuJoCo would make it a joint
+    # equality constraint
+    for joint in root.findall('joint'):
+        for el in joint.findall('mimic'):
+            joint.remove(el)
     # Inertia tensors that are not physical are replaced by the collision shapes' inertia as uniform
     # solids with the URDF's mass and centre of mass (the human's rule; a link without collision
     # shapes gets a 1 cm ball). Not physical: not positive definite, principal moments that break

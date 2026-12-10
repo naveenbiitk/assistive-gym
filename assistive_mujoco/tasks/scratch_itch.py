@@ -45,7 +45,12 @@ from ..core.sim import geoms_of_bodies, subtree_body_ids
 from ..core.transforms import quat_from_euler, to_frame, wxyz_to_xyzw, multiply_transforms
 from ..human import human as human_mod
 from ..human.params import RIGHT_ARM_JOINTS, human_params
+from ..robots.baxter import Baxter
 from ..robots.jaco import Jaco
+from ..robots.panda import Panda
+from ..robots.pr2 import PR2
+from ..robots.sawyer import Sawyer
+from ..robots.stretch import Stretch
 from ..tools import scratcher
 from .base import AssistiveMujocoEnv
 
@@ -60,11 +65,41 @@ HUMAN_REACTIVE_GAIN = 0.01             # setup_joints(reactive_gain=0.01), force
 HUMAN_TREMOR_GAIN = 0.05               # Human.motor_gains, used by take_step for a tremor human
 HUMAN_TREMOR_FORCE = 1.0               # Human.motor_forces
 HUMAN_REACTIVE_FORCE = 1.0             # reactive_force=1 for a non-controllable human (times strength)
+# wheelchair_jaco.urdf's arm mount (visual only); upstream loads wheelchair.urdf, without it, for a robot
+# that is not wheelchair-mounted (Furniture.init)
+WHEELCHAIR_MOUNT_GEOMS = ('furniture/wheelchair_mount_post', 'furniture/wheelchair_mount_bar')
+# upstream Robot.position_robot_toc as init_robot_pose calls it (card #68)
+TOC_BASE_ORIGIN = np.array([-0.85, -0.4, 0.0])
+TOC_ATTEMPTS = 50                      # attempts=50
+TOC_EXTRA_ATTEMPTS = 50                # upstream loops until a base pose is valid; the port stops here
+TOC_RANDOM_POSITION = 0.5              # m, right_side=True: x in [-0.5, 0], y in [-0.5, 0.5]
+TOC_RANDOM_ROTATION = 30.0             # degrees of yaw
+TOC_IK_THRESHOLD = 0.03                # ik_random_restarts(success_threshold=0.03)
+TOC_IK_ITERATIONS = 100                # max_ik_iterations=100, max_ik_random_restarts=1
+# Joint-limited weighting of JLWKI (Robot.joint_limited_weighting)
+JLW_PHI, JLW_LAMBDA, JLW_MIN = 0.5, 0.05, 0.001
+UNLIMITED = 1e10                       # Agent.update_joint_limits: continuous joints get +-1e10
 
 
 class InitialPoseError(RuntimeError):
     """reset() found no initial arm pose that keeps the clearance from the person. The env is
     then half reset (no target, no servo targets): call reset() again before step()."""
+
+
+def joint_limited_weighting(q, lower, upper) -> np.ndarray:
+    """Upstream ``Robot.joint_limited_weighting``: the diagonal weights of JLWKI."""
+    q, lower, upper = (np.asarray(x, dtype=np.float64) for x in (q, lower, upper))
+    qr = 0.5 * (upper - lower)
+    w = 1.0 - np.power(JLW_PHI, (qr - np.abs(qr - q + lower)) / (JLW_LAMBDA * qr) + 1)
+    return np.maximum(w, JLW_MIN)
+
+
+def jlwki(jac: np.ndarray, weights: np.ndarray, order: int = 6) -> float:
+    """Upstream's joint-limited-weighted kinematic isotropy: ``det(J W J^T)^(1/a) / (tr(J W J^T) / a)``
+    with ``a = 6`` (a 6 x n Jacobian)."""
+    a = jac @ np.diag(weights) @ jac.T
+    det = max(np.linalg.det(a), 0.0)
+    return float(np.power(det, 1.0 / order) / (np.trace(a) / order))
 
 
 def _point_on_capsule(rng, p1, p2, radius, theta_range=(0, np.pi * 2)):
@@ -92,10 +127,14 @@ class ScratchItchEnv(AssistiveMujocoEnv):
     # the target is out of reach.
     ik_max_restarts = 100
     ik_success_threshold = 0.01
+    # base searches (TOC) or random base draws before InitialPoseError: the fork's card #44
+    # init_pose_max_samples (upstream: 3, then it keeps the last sample)
+    init_pose_max_samples = 20
 
     def __init__(self, **kwargs):
         robot = self.robot_class()
-        super().__init__(robot=robot, task=self.task_name, obs_robot_len=23 + len(robot.arm_joints), **kwargs)
+        # upstream obs_robot_len: 23 + controlled joints, without the wheels of a mobile robot
+        super().__init__(robot=robot, task=self.task_name, obs_robot_len=23 + len(robot.obs_joints), **kwargs)
         self.target_pos = np.zeros(3)
         self.prev_target_contact_pos = np.zeros(3)
         self.total_force_on_human = 0.0
@@ -112,9 +151,16 @@ class ScratchItchEnv(AssistiveMujocoEnv):
     # ------------------------------------------------------------------ model
     @classmethod
     def robot_base_pose(cls, robot):
-        # ScratchItchEnv.reset: base at wheelchair position + toc_base_pos_offset, yaw -pi/2
-        pos = np.array(WHEELCHAIR_POS) + np.array(robot.toc_base_pos_offset[cls.task_name])
-        return pos, quat_from_euler([0, 0, -np.pi / 2.0])
+        """The robot's base pose (PyBullet's base frame: the base link's centre of mass) in the
+        compiled model. Wheelchair-mounted robots keep it: ScratchItchEnv.reset puts the base at the
+        wheelchair position + toc_base_pos_offset, yaw -pi/2. The others are placed at every reset
+        (:meth:`_toc_initial_pose`, :meth:`_mobile_initial_pose`); this is only where they start."""
+        offset = np.array(robot.toc_base_pos_offset[cls.task_name], dtype=np.float64)
+        if robot.placement == 'wheelchair':
+            return np.array(WHEELCHAIR_POS) + offset, quat_from_euler([0, 0, -np.pi / 2.0])
+        if robot.placement == 'mobile':
+            return offset, quat_from_euler(robot.toc_ee_orient_rpy[cls.task_name])
+        return TOC_BASE_ORIGIN + offset, quat_from_euler([0, 0, 0])
 
     @classmethod
     def build_model(cls, gender: str) -> mujoco.MjModel:
@@ -123,6 +169,9 @@ class ScratchItchEnv(AssistiveMujocoEnv):
         scene.add_floor(spec)
         spec.worldbody.add_light(pos=[0, -1, 3], dir=[0, 0.3, -1], diffuse=[0.8, 0.8, 0.8])
         scene.attach_asset(spec, 'wheelchair/wheelchair.xml', 'furniture/', WHEELCHAIR_POS)
+        if not robot.wheelchair_mounted:
+            for name in WHEELCHAIR_MOUNT_GEOMS:
+                spec.delete(spec.geom(name))
         human_mod.add_human(spec, gender, RIGHT_ARM_JOINTS)
         base_pos, base_quat = cls.robot_base_pose(robot)
         robot.add_to_scene(spec, cls.task_name, base_pos, base_quat)
@@ -131,17 +180,37 @@ class ScratchItchEnv(AssistiveMujocoEnv):
         target.add_geom(name='target', type=mujoco.mjtGeom.mjGEOM_SPHERE, size=[0.01, 0, 0], rgba=[0, 1, 1, 1],
                         contype=0, conaffinity=0, group=1)
         model = spec.compile()
+        robot.finalize(model)  # the Stretch's mass overrides
         contact.apply(model)   # solref, solimp, friction (card #81)
+        if robot.mobile:
+            cls._mobile_contact_settings(model, robot)
         return model
+
+    @staticmethod
+    def _mobile_contact_settings(model: mujoco.MjModel, robot):
+        """The Stretch's base slides on its caster (upstream friction 0 on the base link) and its
+        wheels have Bullet's default 0.5, which Bullet multiplies with the floor's friction. MuJoCo
+        takes the larger of a pair's two values unless one geom has a higher priority, so the base
+        and wheel geoms get priority 1 and their own friction: 0 on the base, 0.5 x the floor's
+        draw on the wheels (set per reset, :meth:`reset`). Their contacts with the person or the
+        wheelchair (none expected) then use these values too, as Bullet's products would give 0
+        for the base."""
+        for bname in robot.base_friction_bodies + robot.wheel_bodies:
+            bid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, robot.n(bname))
+            for g in geoms_of_bodies(model, [bid]):
+                model.geom_priority[g] = 1
+                if bname in robot.base_friction_bodies:
+                    model.geom_friction[g] = 0.0
 
     def _resolve_ids(self):
         m = self.sim.model
         r = self.robot
         name2id = lambda t, n: mujoco.mj_name2id(m, t, n)
         B, J, S, G = mujoco.mjtObj.mjOBJ_BODY, mujoco.mjtObj.mjOBJ_JOINT, mujoco.mjtObj.mjOBJ_SITE, mujoco.mjtObj.mjOBJ_GEOM
-        joint_ids = [name2id(J, r.n(j)) for j in r.arm_joints]
+        joint_ids = [name2id(J, r.n(j)) for j in r.arm_joints]   # one per action
         self.robot_joint_ids = joint_ids
-        self.robot_actuators = np.array([name2id(mujoco.mjtObj.mjOBJ_ACTUATOR, r.n('servo_' + j)) for j in r.arm_joints])
+        # one servo per driven joint (the Stretch: 5 actions, 8 servos)
+        self.robot_actuators = np.array([name2id(mujoco.mjtObj.mjOBJ_ACTUATOR, r.n('servo_' + j)) for j in r.servo_joints])
         human_joint_ids = [name2id(J, human_mod.PREFIX + j) for j in RIGHT_ARM_JOINTS]
         self.human_joint_ids = human_joint_ids
         self.human_qadr = np.array([m.jnt_qposadr[j] for j in human_joint_ids])
@@ -157,9 +226,22 @@ class ScratchItchEnv(AssistiveMujocoEnv):
         self.poser = self._posers[self.gender]
         self.robot_qadr = np.array([m.jnt_qposadr[j] for j in joint_ids])
         self.robot_dofadr = np.array([m.jnt_dofadr[j] for j in joint_ids])
-        self.robot_lower = np.array([m.jnt_range[j][0] for j in joint_ids])
-        self.robot_upper = np.array([m.jnt_range[j][1] for j in joint_ids])
+        # continuous joints (PR2 rolls, Stretch wheels) have no limits: upstream's +-1e10 / +-inf
+        self.robot_lower = np.array([m.jnt_range[j][0] if m.jnt_limited[j] else -np.inf for j in joint_ids])
+        self.robot_upper = np.array([m.jnt_range[j][1] if m.jnt_limited[j] else np.inf for j in joint_ids])
+        self.robot_obs_qadr = np.array([m.jnt_qposadr[name2id(J, r.n(j))] for j in r.obs_joints])
         self.robot_base_id = name2id(B, r.n(r.base_body))
+        self.base_frame_site = None if r.base_frame_site is None else name2id(S, r.n(r.base_frame_site))
+        # the base_frame site in the root body (PyBullet's base frame; identity for the Jaco)
+        if self.base_frame_site is None:
+            self.base_frame_offset = (np.zeros(3), np.array([1.0, 0, 0, 0]))
+        else:
+            self.base_frame_offset = (m.site_pos[self.base_frame_site].copy(), m.site_quat[self.base_frame_site].copy())
+        self.base_free_qadr = None
+        if r.mobile:
+            self.base_free_qadr = m.jnt_qposadr[name2id(J, r.n('base_free'))]
+            self.lift_qadr = m.jnt_qposadr[name2id(J, r.n(r.lift_joint))]
+            self.wheel_geoms = geoms_of_bodies(m, [name2id(B, r.n(b)) for b in r.wheel_bodies])
         self.ee_site = name2id(S, r.n(r.end_effector_site))
         self.tool_body = name2id(B, scratcher.BODY)
         self.tool_tip_site = name2id(S, scratcher.TIP_SITE)
@@ -183,7 +265,11 @@ class ScratchItchEnv(AssistiveMujocoEnv):
         self.target_mocap = m.body_mocapid[name2id(B, TARGET_BODY)]
         if self.ik is not None:
             self.ik.close()  # the previous reset's solver (possibly on the other gender's simulator)
-        self.ik = SiteIK(m, self.sim.data, self.ee_site, joint_ids)
+        self.ik = None if r.placement == 'mobile' else SiteIK(m, self.sim.data, self.ee_site, joint_ids)
+        if r.placement == 'toc':
+            self.ee_dofs = np.array([m.jnt_dofadr[j] for j in joint_ids])
+            self.jlw_lower = np.where(np.isfinite(self.robot_lower), self.robot_lower, -UNLIMITED)
+            self.jlw_upper = np.where(np.isfinite(self.robot_upper), self.robot_upper, UNLIMITED)
 
     # ------------------------------------------------------------------ reset
     def _sample_human(self):
@@ -269,6 +355,8 @@ class ScratchItchEnv(AssistiveMujocoEnv):
         self.sim.reset()
         m, d = self.sim.model, self.sim.data
         m.geom_friction[self.floor_geom, 0] = draws['floor_friction']
+        if self.robot.mobile:   # Bullet: wheel 0.5 x floor (see _mobile_contact_settings)
+            m.geom_friction[self.wheel_geoms, 0] = self.robot.wheel_friction * draws['floor_friction']
         h, s, _ = colorsys.rgb_to_hsv(0.8, 0.6, 0.4)
         rgb = colorsys.hsv_to_rgb(h, s, draws['skin_value'])
         for g in self.human_visual_geoms:
@@ -288,30 +376,42 @@ class ScratchItchEnv(AssistiveMujocoEnv):
         self.tremors = draws['tremors']
         mujoco.mj_kinematics(m, d)
 
-        # initial robot pose (ScratchItchEnv.reset -> init_robot_pose -> ik_random_restarts)
+        # initial robot pose (ScratchItchEnv.reset -> init_robot_pose): IK from the wheelchair mount
+        # (Jaco, Panda), TOC base search (PR2, Baxter, Sawyer) or a random base (Stretch)
         target_ee_pos = np.array([-0.6, 0, 0.8]) + self.np_random.uniform(-0.05, 0.05, size=3)
         target_ee_quat = quat_from_euler(self.robot.toc_ee_orient_rpy[self.task])
-        self.ik_success, q, self.ik_restarts = self._initial_pose(target_ee_pos, target_ee_quat)
-        if q is None:
-            # Every restart's solution touched the wheelchair or brought the moving arm or the
-            # tool within human_clearance of the person. Not expected: on the 125 targets of
-            # seeds 0-999 the arm cannot reach, 98-100 of 100 restart solutions pass this test
-            # (card #67 run 4).
-            raise InitialPoseError('reset: no initial arm pose out of %d IK restarts keeps %.2f m from the '
-                                   'person and clear of the wheelchair (target %s)'
-                                   % (self.ik_max_restarts, self.human_clearance, np.round(target_ee_pos, 4)))
+        self.init_pose_samples = 1
+        self.toc_goals_reached = None
+        if self.robot.placement == 'wheelchair':
+            self.ik_success, q, self.ik_restarts = self._initial_pose(target_ee_pos, target_ee_quat)
+            if q is None:
+                # Every restart's solution touched the wheelchair or brought the moving arm or the
+                # tool within human_clearance of the person. Not expected: on the 125 targets of
+                # seeds 0-999 the arm cannot reach, 98-100 of 100 restart solutions pass this test
+                # (card #67 run 4).
+                raise InitialPoseError('reset: no initial arm pose out of %d IK restarts keeps %.2f m from the '
+                                       'person and clear of the wheelchair (target %s)'
+                                       % (self.ik_max_restarts, self.human_clearance, np.round(target_ee_pos, 4)))
+            d.qpos[self.robot_qadr] = q
+        elif self.robot.placement == 'toc':
+            self._toc_initial_pose(target_ee_pos, target_ee_quat)
+        else:
+            self._mobile_initial_pose()
         self.target_ee_pos = target_ee_pos
-        d.qpos[self.robot_qadr] = q
         mujoco.mj_kinematics(m, d)
         # clearance of the whole robot and tool, mount included (see _initial_pose)
         self.init_human_clearance = self.sim.min_distance(self.robot_geoms + self.tool_geoms, self.human_geoms, 1.0)
         d.qvel[:] = 0
-        d.ctrl[self.robot_actuators] = q  # servos hold the initial pose
+        # servos hold the initial pose (each driven joint's own angle)
+        d.ctrl[self.robot_actuators] = d.qpos[self.sim.model.jnt_qposadr[self.sim.model.actuator_trnid[self.robot_actuators, 0]]]
         self.generate_target()
         self.sim.forward()
-        # servos: robot as upstream Robot (gain 0.05, force 1); human as setup_joints, or a tremor
-        # human as take_step drives it (gain 0.05, force 1, targets in update_human_targets)
-        self.set_servo_gains(self.robot_actuators, self.robot.servo_rate, self.robot.motor_force_limit)
+        # servos: robot as upstream Robot (gain 0.05, force 1; the Stretch's own lists); human as
+        # setup_joints, or a tremor human as take_step drives it (gain 0.05, force 1, targets in
+        # update_human_targets)
+        self.set_servo_gains(self.robot_actuators, self.robot.servo_rate, self.robot.servo_force_limit)
+        if not self.robot.gravcomp:
+            self._servo_gravity_feedforward()
         if self.impairment == 'tremor':
             self.set_servo_gains(self.human_actuators, HUMAN_TREMOR_GAIN / self.robot.pybullet_timestep,
                                  HUMAN_TREMOR_FORCE)
@@ -322,10 +422,152 @@ class ScratchItchEnv(AssistiveMujocoEnv):
         self.prev_target_contact_pos = np.zeros(3)
         self.render_human()  # the state is final here; _get_obs only reads it
         obs = self._get_obs()
+        base_pos, base_quat = self.robot_base_frame()
         return obs, {'gender': self.gender, 'impairment': self.impairment, 'limit_scale': float(draws['limit_scale']),
                      'strength': float(draws['strength']), 'human_clearance': float(self.init_human_clearance),
                      'ik_success': bool(self.ik_success),
-                     'ik_restarts': int(self.ik_restarts)}
+                     'ik_restarts': int(self.ik_restarts),
+                     'init_pose_samples': int(self.init_pose_samples),
+                     'toc_goals_reached': self.toc_goals_reached,
+                     'robot_base_pos': base_pos, 'robot_base_quat': wxyz_to_xyzw(base_quat)}
+
+    # ------------------------------------------------------------------ robot base and placements
+    def robot_base_frame(self):
+        """PyBullet's robot base pose (the base link's centre-of-mass frame; ``base_frame`` site),
+        (w, x, y, z). The observation frame of ``convert_to_realworld``."""
+        if self.base_frame_site is None:
+            return self.sim.body_pose(self.robot_base_id)
+        return self.sim.site_pose(self.base_frame_site)
+
+    def set_robot_base(self, base_pos, base_quat):
+        """``Agent.set_base_pos_orient``: put PyBullet's base frame at (base_pos, base_quat) (w, x,
+        y, z). A fixed base moves the root body in the model (it is welded to the world); a mobile
+        base sets the free joint, with zero velocity. Updates the kinematics."""
+        pos, quat = self.robot.root_pose(base_pos, base_quat, offset=self.base_frame_offset)
+        m, d = self.sim.model, self.sim.data
+        if self.base_free_qadr is None:
+            m.body_pos[self.robot_base_id] = pos
+            m.body_quat[self.robot_base_id] = quat
+        else:
+            d.qpos[self.base_free_qadr:self.base_free_qadr + 3] = pos
+            d.qpos[self.base_free_qadr + 3:self.base_free_qadr + 7] = quat
+            d.qvel[m.jnt_dofadr[m.body_jntadr[self.robot_base_id]]:][:6] = 0
+        mujoco.mj_kinematics(m, d)
+
+    def _init_pose_clear(self) -> bool:
+        """The clearance test of an initial pose for the robots placed by a base search or a random
+        base (the fork's card #44 rule as the Jaco's): the whole robot and the tool keep
+        ``human_clearance`` from the person, and nothing touches the wheelchair. Upstream tests only
+        contact (``get_closest_points(distance=0)``) and keeps the last sample when all fail."""
+        return self._initial_pose_clearance(None) is not None
+
+    def _toc_jlwki(self) -> float:
+        """JLWKI of the pose the model holds (the IK solver leaves its kinematics and com positions):
+        Jacobian of the end effector (upstream: at the end-effector link's centre of mass, which is
+        its frame on every robot here) over the arm joints."""
+        jacp, jacr = np.zeros((3, self.sim.model.nv)), np.zeros((3, self.sim.model.nv))
+        mujoco.mj_jacSite(self.sim.model, self.sim.data, jacp, jacr, self.ee_site)
+        jac = np.vstack([jacp[:, self.ee_dofs], jacr[:, self.ee_dofs]])
+        q = self.sim.data.qpos[self.robot_qadr]
+        return jlwki(jac, joint_limited_weighting(q, self.jlw_lower, self.jlw_upper))
+
+    def _toc_search(self, goals):
+        """Upstream ``Robot.position_robot_toc`` for one arm (``init_robot_pose``'s arguments:
+        attempts 50, one IK solve of 100 iterations per goal, success threshold 0.03, right_side,
+        base yaw 0 +- 30 degrees). Each attempt draws a base pose around the task's offset, solves
+        IK for the start goal (the end-effector pose) and then the three arm joints of the person
+        (position only); a base pose counts only if the start goal is reached, and the best has the
+        most goals reached, then the largest summed JLWKI. Upstream keeps drawing until one base pose
+        counts; the port stops after TOC_EXTRA_ATTEMPTS more. Returns (base_pos, base_quat, q_start,
+        goals reached, attempts) or None."""
+        rng = self.np_random
+        offset = np.array(self.robot.toc_base_pos_offset[self.task], dtype=np.float64)
+        best, attempts = None, 0
+        while attempts < TOC_ATTEMPTS or (best is None and attempts < TOC_ATTEMPTS + TOC_EXTRA_ATTEMPTS):
+            attempts += 1
+            random_pos = np.array([rng.uniform(-TOC_RANDOM_POSITION, 0), rng.uniform(-TOC_RANDOM_POSITION, TOC_RANDOM_POSITION), 0])
+            yaw = np.deg2rad(rng.uniform(-TOC_RANDOM_ROTATION, TOC_RANDOM_ROTATION))
+            base_pos, base_quat = TOC_BASE_ORIGIN + offset + random_pos, quat_from_euler([0, 0, yaw])
+            self.set_robot_base(base_pos, base_quat)
+            reached, manipulability, q_start = 0, 0.0, None
+            for j, (goal_pos, goal_quat) in enumerate(goals):
+                q0 = self.ik.sample_lower + (self.ik.sample_upper - self.ik.sample_lower) * rng.random(len(self.robot_qadr))
+                q, pos_err, rot_err = self.ik.solve(goal_pos, goal_quat, q0, max_iters=TOC_IK_ITERATIONS)
+                if pos_err < TOC_IK_THRESHOLD and rot_err < TOC_IK_THRESHOLD:
+                    reached += 1
+                    manipulability += self._toc_jlwki()
+                    if j == 0:
+                        q_start = q.copy()
+                elif j == 0:
+                    reached = -1   # the start pose cannot be reached from this base
+                    break
+            if reached > 0 and (best is None or (reached, manipulability) > (best[3], best[4])):
+                best = (base_pos, base_quat, q_start, reached, manipulability)
+        if best is None:
+            return None
+        return best[0], best[1], best[2], best[3], attempts
+
+    def _toc_initial_pose(self, target_ee_pos, target_ee_quat):
+        """``init_robot_pose`` for the PR2, Baxter and Sawyer: the TOC base search, then the clearance
+        test; up to ``init_pose_max_samples`` searches (the fork's card #44 rule; upstream 3 and then
+        keeps the last), else :class:`InitialPoseError`."""
+        m, d = self.sim.model, self.sim.data
+        human = [self.sim.data.xpos[b].copy() for b in (self.shoulder_id, self.elbow_id, self.wrist_id)]
+        goals = [(np.asarray(target_ee_pos), np.asarray(target_ee_quat))] + [(p, None) for p in human]
+        for sample in range(1, self.init_pose_max_samples + 1):
+            found = self._toc_search(goals)
+            if found is None:
+                continue
+            base_pos, base_quat, q, reached, attempts = found
+            self.set_robot_base(base_pos, base_quat)
+            d.qpos[self.robot_qadr] = q
+            mujoco.mj_kinematics(m, d)
+            if self._init_pose_clear():
+                self.init_pose_samples, self.toc_goals_reached = sample, int(reached)
+                self.ik_success, self.ik_restarts = True, attempts
+                return
+        raise InitialPoseError('reset: none of %d TOC base searches gives a pose that keeps %.2f m from the person '
+                               'and clear of the wheelchair' % (self.init_pose_max_samples, self.human_clearance))
+
+    def _mobile_initial_pose(self):
+        """``init_robot_pose`` for the mobile Stretch: base at the task's offset +- 0.1 m (x, y), yaw
+        from ``toc_ee_orient_rpy`` +- 30 degrees, lift from ``randomize_init_joint_angles``; every
+        other driven joint at 0. Up to ``init_pose_max_samples`` draws until the clearance test
+        passes (upstream: 3, then keeps the last), else :class:`InitialPoseError`."""
+        m, d = self.sim.model, self.sim.data
+        rng = self.np_random
+        lift = self.robot.lift_joint
+        lift_id = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, self.robot.n(lift))
+        for sample in range(1, self.init_pose_max_samples + 1):
+            pos = np.array(self.robot.toc_base_pos_offset[self.task], dtype=np.float64)
+            pos[:2] += rng.uniform(-0.1, 0.1, size=2)
+            rpy = np.array(self.robot.toc_ee_orient_rpy[self.task], dtype=np.float64)
+            rpy[2] += rng.uniform(-np.deg2rad(30), np.deg2rad(30))
+            self.set_robot_base(pos, quat_from_euler(rpy))
+            d.qpos[self.robot_qadr] = 0.0
+            d.qpos[self.lift_qadr] = np.clip(self.robot.init_lift(rng, self.task), *m.jnt_range[lift_id])
+            servo_qadr = m.jnt_qposadr[m.actuator_trnid[self.robot_actuators, 0]]
+            d.qpos[servo_qadr] = np.repeat(d.qpos[self.robot_qadr], self.robot.duplication)
+            mujoco.mj_kinematics(m, d)
+            if self._init_pose_clear():
+                self.init_pose_samples = sample
+                self.ik_success, self.ik_restarts = True, 0
+                return
+        raise InitialPoseError('reset: none of %d random Stretch base poses keeps %.2f m from the person and clear '
+                               'of the wheelchair' % (self.init_pose_max_samples, self.human_clearance))
+
+    def _servo_gravity_feedforward(self):
+        """For a robot with gravity (the Stretch): each servo also carries the gravity load on its
+        joint at the initial pose, as a constant term inside its force limit. Bullet's position
+        motor is a velocity constraint, which supplies whatever force (up to the limit) holds the
+        joint; a MuJoCo position servo would sag by load / kp instead (0.4 m for the lift). The load
+        is the joint's generalised gravity force at zero velocity minus the compensated part (the
+        tool, which has zero gravity as upstream's): the weight above the lift, about 0 for the
+        wheels, the horizontal arm and the vertical wrist axis."""
+        m, d = self.sim.model, self.sim.data
+        mujoco.mj_forward(m, d)
+        dofs = m.jnt_dofadr[m.actuator_trnid[self.robot_actuators, 0]]
+        m.actuator_biasprm[self.robot_actuators, 0] = d.qfrc_bias[dofs] - d.qfrc_gravcomp[dofs]
 
     def update_human_targets(self):
         """Upstream take_step for a tremor human: the seated pose plus the tremor offsets, with
@@ -362,11 +604,12 @@ class ScratchItchEnv(AssistiveMujocoEnv):
         return float(total_force_on_human), float(tool_force), float(tool_force_at_target), target_contact_pos
 
     def _get_obs(self):
-        base_pos, base_quat = self.sim.body_pose(self.robot_base_id)
+        base_pos, base_quat = self.robot_base_frame()   # upstream convert_to_realworld's frame
         real = lambda p, q=None: to_frame(base_pos, base_quat, p, q)
         tool_pos, tool_quat = self.sim.site_pose(self.tool_tip_site)  # upstream tool.get_pos_orient(1)
         tool_pos_real, tool_quat_real = real(tool_pos, tool_quat)
-        joint_angles = (self.robot_joint_angles() + np.pi) % (2 * np.pi) - np.pi
+        # controlled joints without the wheels (upstream drops them for a mobile robot)
+        joint_angles = (self.sim.data.qpos[self.robot_obs_qadr] + np.pi) % (2 * np.pi) - np.pi
         shoulder_real = real(self.sim.data.xpos[self.shoulder_id])[0]
         elbow_real = real(self.sim.data.xpos[self.elbow_id])[0]
         wrist_real = real(self.sim.data.xpos[self.wrist_id])[0]
@@ -424,3 +667,23 @@ class ScratchItchEnv(AssistiveMujocoEnv):
 
 class ScratchItchJacoEnv(ScratchItchEnv):
     robot_class = Jaco
+
+
+class ScratchItchPR2Env(ScratchItchEnv):
+    robot_class = PR2
+
+
+class ScratchItchBaxterEnv(ScratchItchEnv):
+    robot_class = Baxter
+
+
+class ScratchItchSawyerEnv(ScratchItchEnv):
+    robot_class = Sawyer
+
+
+class ScratchItchStretchEnv(ScratchItchEnv):
+    robot_class = Stretch
+
+
+class ScratchItchPandaEnv(ScratchItchEnv):
+    robot_class = Panda
