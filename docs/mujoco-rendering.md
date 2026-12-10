@@ -27,7 +27,8 @@ are random.
 * **`rgb_array`**: `env.render()` returns an `(height, width, 3)` uint8 frame of the current
   state (`width`, `height` are `gym.make` arguments, default 640 x 360). One offscreen
   `mujoco.Renderer` per gender model, made on first use; `close()` frees them. Rendering reads
-  model and data only: observations and rewards are the same with and without it (test).
+  model and data only: observations and rewards are the same with and without it (test,
+  seed 0, 5 steps).
   Rendering the same state twice gives frames that differ by at most 1 intensity level in
   up to about a hundred pixels of a 160 x 120 frame on the jetson's EGL (GPU noise); they are
   not bit for bit equal.
@@ -56,7 +57,8 @@ are random.
   stays closed (`env.unwrapped.viewer_closed`), and `env_viewer` stops. The viewer needs a
   monitor: with no display, or an X server with no monitor connected (the jetson), the env
   raises `RenderingUnavailable` at `gym.make` instead of the viewer aborting the process
-  (a C assertion in GLFW).
+  (a C assertion in GLFW). **Not yet seen in a real window:** card #82 ran on the jetson,
+  which has no monitor; the human path is tested against a stub of the viewer only.
 * **Tests** (`tests/mujoco/test_render.py`, GUI-free): `rgb_array` frames run in a child
   process with `MUJOCO_GL=egl`, else `osmesa`, and are skipped when neither renders; `human`
   and `env_viewer` run against a stub of the passive viewer.

@@ -205,7 +205,8 @@ Differences, each a deliberate choice:
     the reference (it touches nothing in this task).
 11. **Reset info** carries `gender`, `impairment`, `ik_success`, `ik_restarts` (the
     reference returns `{}`).
-12. **Rendering (card #82):** `render_mode` `None` (default), `'rgb_array'` or `'human'`, from the reference's GUI camera; the scene looks different. See `docs/mujoco-rendering.md`.
+12. **Rendering (card #82):** `render_mode` `None` (default), `'rgb_array'` or `'human'`,
+    from the reference's GUI camera; the scene looks different. See `docs/mujoco-rendering.md`.
 
 ## 5. Checks against the reference (card #67)
 

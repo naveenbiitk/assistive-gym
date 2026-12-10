@@ -20,10 +20,12 @@ viewing direction is (0.2988, 0.6409, -0.7071) (card #82 log). The GUI's project
 vertical field of view of 90 deg (its ``projectionMatrix[5]`` is 1); the free camera uses
 ``REFERENCE_FOVY``.
 """
+import atexit
 import os
 import subprocess
 import sys
 import time
+import weakref
 from typing import Optional
 
 import numpy as np
@@ -81,6 +83,7 @@ class FrameRenderer:
         self.height = int(height)
         self.camera = reference_camera()
         self._renderers = {}  # id(model) -> (model, mujoco.Renderer)
+        _LIVE.add(self)
 
     def _renderer(self, model: mujoco.MjModel) -> mujoco.Renderer:
         entry = self._renderers.get(id(model))
@@ -93,6 +96,7 @@ class FrameRenderer:
             raise RenderingUnavailable('cannot make an offscreen OpenGL context: %s. %s'
                                        % (e, _HINT % os.environ.get('MUJOCO_GL'))) from e
         self._renderers[id(model)] = (model, renderer)
+        _register_exit_hook()
         return renderer
 
     def render(self, model: mujoco.MjModel, data: mujoco.MjData) -> np.ndarray:
@@ -105,6 +109,26 @@ class FrameRenderer:
         for _, renderer in self._renderers.values():
             renderer.close()
         self._renderers = {}
+
+
+# Renderers the user did not close (no env.close()) are closed at exit while OpenGL still
+# works; otherwise mujoco.Renderer.__del__ runs after mujoco's EGL module has terminated its
+# display and prints EGLError tracebacks. mujoco registers that eglTerminate with atexit when
+# it makes its first context, and atexit runs the last-registered handler first, so this hook
+# is registered after the first renderer exists.
+_LIVE = weakref.WeakSet()
+_exit_hook = []
+
+
+def _close_live_renderers():
+    for frames in list(_LIVE):
+        frames.close()
+
+
+def _register_exit_hook():
+    if not _exit_hook:
+        atexit.register(_close_live_renderers)
+        _exit_hook.append(True)
 
 
 class InteractiveViewer:

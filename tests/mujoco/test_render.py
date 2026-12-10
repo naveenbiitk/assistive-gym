@@ -85,9 +85,9 @@ obs_p, _ = plain.reset(seed=0)
 frames = [env.render()]
 same_obs = [bool(np.array_equal(obs_r, obs_p))]
 for a in actions:
-    obs_r = env.step(a)[0]
-    obs_p = plain.step(a)[0]
-    same_obs.append(bool(np.array_equal(obs_r, obs_p)))
+    obs_r, rew_r = env.step(a)[:2]
+    obs_p, rew_p = plain.step(a)[:2]
+    same_obs.append(bool(np.array_equal(obs_r, obs_p)) and rew_r == rew_p)
     frames.append(env.render())
 out['gender_first'] = info['gender']
 out['shapes'] = [list(f.shape) for f in frames]
@@ -127,7 +127,7 @@ def test_rgb_array_frame(gl_backend):
     # rendering the same state twice: equal up to GPU rasterisation noise (on the jetson's
     # EGL, at most 1 intensity level in a few dozen pixels; card #82 log)
     assert out['repeat_max_diff'] <= 2
-    assert all(out['same_obs_as_no_render'])            # rendering does not touch physics
+    assert all(out['same_obs_as_no_render'])            # same observations and rewards: physics untouched
     assert (out['gender_first'], out['gender_second']) == ('female', 'male')
     assert out['shape_second'] == [120, 160, 3] and out['renderers'] == 2
     assert out['models_freed']
