@@ -75,7 +75,7 @@ def test_contact_at_target_scores_a_scratch(env):
         q, err, _ = ik.solve(goal, None, q0, max_iters=200, tol=1e-6)
         if err < 1e-4:
             d.qvel[:] = 0
-            d.ctrl[:] = q
+            d.ctrl[env.robot_actuators] = q
             env.sim.forward()
             f_h, f_tool, f_t, contact = env.get_total_force()
             # only the tip may touch the human (no other robot part in contact)

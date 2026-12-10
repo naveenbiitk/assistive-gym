@@ -5,11 +5,13 @@ fixed joint and has no counterpart here), at the zero pose. A task that wants a
 static human freezes a pose with :func:`assistive_mujoco.core.scene.freeze_joints`,
 which is what the PyBullet reference does with mass-0 links.
 
-Masses: each body gets ``mass_fraction * mass`` with its centre of mass at the
-body origin, as in the reference (``linkInertialFramePositions`` are all zero).
-Inertia is approximated from the bounding box of the body's collision geoms;
-the reference lets Bullet compute it from the shape. A frozen human does not use
-either; the full human model card (#69) revisits this.
+Masses: each body gets ``mass_fraction * mass`` of the reference (card #85: the real
+masses, held against gravity by ``gravcomp`` in the task, never mass 0). Centre of mass
+and inertia are those of the body's collision shapes as uniform solids (MuJoCo computes
+them from the geoms; :func:`set_inertia_from_geometry`), scaled to that mass. The
+reference instead puts the centre of mass at the link frame and uses the inertia of the
+shapes' bounding box about that point (Bullet's ``btCompoundShape`` approximation), which
+is not a physical body; both are listed in docs/mujoco-migration.md.
 """
 from typing import Dict, List, Optional
 
@@ -22,24 +24,37 @@ from .params import HumanParams, human_params
 DEFAULT_SKIN_RGBA = (0.8, 0.6, 0.4, 1.0)
 
 
-def _geom_half_extents(g) -> np.ndarray:
-    """Half extents of a capsule or sphere geom, in the body frame (axis-aligned box approximation)."""
-    if g.kind == 'sphere':
-        local = np.array([g.radius] * 3)
-    elif g.kind == 'capsule':
-        local = np.array([g.radius, g.radius, g.radius + g.length / 2.0])
-    else:  # mesh: rough head size
-        local = np.array([0.08, 0.1, 0.1])
-    q = quat_from_euler(g.euler)
-    rot = np.zeros(9)
-    mujoco.mju_quat2Mat(rot, q)
-    return np.abs(rot.reshape(3, 3)) @ local + np.abs(np.asarray(g.pos))
+def set_inertia_from_geometry(spec: mujoco.MjSpec, masses: Dict[str, float]):
+    """Give each named body of ``spec`` the given mass, with the centre of mass and inertia
+    of its collision geoms as uniform solids (visual geoms do not count).
+
+    MuJoCo computes the geometry part (a compile with unit density on the collision geoms);
+    the result is written as an explicit inertial, so the mass is exact in the file."""
+    probe = spec.copy()
+    for b in probe.bodies:
+        b.explicitinertial = False
+    for g in probe.geoms:
+        g.density = 1000.0 if (g.contype or g.conaffinity) else 0.0
+    probe.compiler.inertiafromgeom = mujoco.mjtInertiaFromGeom.mjINERTIAFROMGEOM_TRUE
+    model = probe.compile()
+    for name, mass in masses.items():
+        bid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, name)
+        if bid < 0:
+            raise KeyError(name)
+        body = spec.body(name)
+        scale = mass / model.body_mass[bid]
+        body.explicitinertial = True
+        body.mass = mass
+        body.ipos = model.body_ipos[bid].copy()
+        body.iquat = model.body_iquat[bid].copy()
+        body.inertia = model.body_inertia[bid] * scale
 
 
 def build_human_spec(params: HumanParams, head_collision_files: List[str], head_visual_file: Optional[str],
-                     limit_scale: float = 1.0, rgba=DEFAULT_SKIN_RGBA) -> mujoco.MjSpec:
+                     limit_scale: float = 1.0, rgba=DEFAULT_SKIN_RGBA, meshdir: Optional[str] = None) -> mujoco.MjSpec:
     """MjSpec of the human with joints. ``head_collision_files`` are the convex parts of the
-    reference's VHACD head mesh (paths relative to the spec's meshdir)."""
+    reference's VHACD head mesh (paths relative to ``meshdir``, which the inertia computation
+    needs to read the head meshes)."""
     spec = mujoco.MjSpec()
     spec.modelname = 'human_%s' % params.gender
     spec.compiler.degree = False
@@ -52,13 +67,6 @@ def build_human_spec(params: HumanParams, head_collision_files: List[str], head_
             # Human.init places the chest at (0, 0.03, base_height), upright, in the wheelchair
             body.pos = [0.0, 0.03, params.base_height]
         bodies[b.name] = body
-        mass = b.mass_fraction * params.mass
-        ext = np.max([_geom_half_extents(g) for g in b.geoms if g.collide], axis=0)
-        body.explicitinertial = True
-        body.mass = mass
-        body.ipos = [0.0, 0.0, 0.0]
-        body.inertia = [mass / 3.0 * (ext[1] ** 2 + ext[2] ** 2), mass / 3.0 * (ext[0] ** 2 + ext[2] ** 2),
-                        mass / 3.0 * (ext[0] ** 2 + ext[1] ** 2)]
         for j in b.joints:
             scale = limit_scale if j.scaled_by_limit_scale else 1.0
             body.add_joint(name=j.name, type=mujoco.mjtJoint.mjJNT_HINGE, axis=list(j.axis), pos=list(j.anchor),
@@ -87,8 +95,12 @@ def build_human_spec(params: HumanParams, head_collision_files: List[str], head_
             else:
                 raise ValueError(g.kind)
     assert head_scale is not None, 'params define no head mesh'
+    if meshdir is not None:
+        spec.meshdir = meshdir
+    set_inertia_from_geometry(spec, {b.name: b.mass_fraction * params.mass for b in params.bodies})
     return spec
 
 
-def default_human_spec(gender: str, head_collision_files: List[str], head_visual_file: Optional[str]) -> mujoco.MjSpec:
-    return build_human_spec(human_params(gender), head_collision_files, head_visual_file)
+def default_human_spec(gender: str, head_collision_files: List[str], head_visual_file: Optional[str],
+                       meshdir: Optional[str] = None) -> mujoco.MjSpec:
+    return build_human_spec(human_params(gender), head_collision_files, head_visual_file, meshdir=meshdir)

@@ -101,7 +101,7 @@ def test_joint_limits_hold_under_random_actions(env, monkeypatch):
         for _ in range(200):
             env.step(env.action_space.sample())
             t = targets[-1]
-            np.testing.assert_array_equal(env.sim.data.ctrl, t)       # what the servos were sent
+            np.testing.assert_array_equal(env.sim.data.ctrl[env.robot_actuators], t)   # what the servos were sent
             assert np.all(t >= lo) and np.all(t <= hi), t            # commanded: exactly within the limits
             q = env.robot_joint_angles()
             worst = max(worst, float(np.max(np.maximum(lo - q, q - hi))))

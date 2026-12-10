@@ -1,22 +1,23 @@
 """Kinova Jaco 2 (j2s7s300), 7 DOF, mounted on the wheelchair.
 
-Task constants are copied from ``assistive_gym/envs/agents/jaco.py`` (the PyBullet
-reference). Joint names are the URDF's; PyBullet's joint indices 1..7 are the arm
-joints, 8 is the end effector frame, 9/11/13 the finger joints.
+Task constants are copied from ``assistive_gym/envs/agents/jaco.py`` (upstream ``fb799c3``;
+the fork has the same values). Joint names are the URDF's; PyBullet's joint indices 1..7
+are the arm joints, 8 is the end effector frame, 9/11/13 the finger joints.
 
-Control
--------
-The reference sends each joint a PyBullet POSITION_CONTROL motor with position gain
-0.1 and maximum force 200 at a 0.02 s timestep. Bullet solves that motor as a
-velocity constraint, ``qdot = 0.1 * (target - q) / 0.02 = 5 (target - q)``, i.e. a
-first-order servo with a 0.2 s time constant and no steady-state error up to the force
-limit. MuJoCo has no such motor; the port uses a position actuator with
-``kp / kv = 5`` (the same rate), ``kv`` large compared with the arm's inertia so the
-response is first order, the same 200 N m force limit, and gravity compensation on
-the arm bodies so the servo has no gravity sag (Bullet's constraint motor has none).
-Each arm joint also gets 0.1 kg m^2 of armature (rotor inertia, absent from the URDF):
-without it the wrist roll (8e-4 kg m^2) and the force-limited servo oscillate at the
-5 ms timestep and the simulation diverges.
+Control (card #85: upstream's actuators)
+----------------------------------------
+Upstream sends each arm joint a PyBullet POSITION_CONTROL motor with position gain 0.05
+and force 1.0 (``Robot.motor_gains``, ``Robot.motor_forces``) at a 0.02 s step, and sets the
+robot's per-body gravity to zero. Bullet solves that motor as a velocity constraint,
+``qdot = 0.05 * (target - q) / 0.02 = 2.5 (target - q)``, limited to 1 N m. The port uses
+a MuJoCo position actuator per joint with ``kp / kv = 2.5 s^-1`` and a 1 N m force limit
+(``AssistiveMujocoEnv.set_servo_gains`` picks ``kv`` from the joint's inertia), and
+``gravcomp = 1`` on every arm body instead of zero gravity.
+
+The real arm is far stronger (Kinova's ROS description: 40/80/40/40/20/20/20 N m,
+36/36/36/36/48/48/48 deg/s; :data:`KINOVA_ROS_LIMITS`). Upstream's action scaling asks for
+at most 0.25 rad per 0.1 s step, i.e. a servo speed of at most 2.5 * 0.25 = 0.625 rad/s,
+which is within the real joint speeds (0.628 and 0.838 rad/s).
 """
 from dataclasses import dataclass, field
 from typing import Dict, List
@@ -41,6 +42,10 @@ class Jaco:
     gripper_bodies: List[str] = field(default_factory=lambda: (
         ['j2s7s300_link_7', 'j2s7s300_end_effector'] +
         ['j2s7s300_link_finger_%d' % i for i in range(1, 4)] + ['j2s7s300_link_finger_tip_%d' % i for i in range(1, 4)]))
+    # bodies that only turn about the base's vertical axis: no initial pose moves them away from
+    # the person (ScratchItchEnv._clear_of_scene)
+    mount_bodies: List[str] = field(default_factory=lambda: ['root', 'j2s7s300_link_base', 'j2s7s300_link_1',
+                                                             'j2s7s300_link_2'])
     wheelchair_mounted: bool = True
     action_multiplier: float = 1.0   # Robot.action_multiplier (reference default)
     gripper_pos: Dict[str, List[float]] = field(default_factory=lambda: {
@@ -58,32 +63,24 @@ class Jaco:
     toc_ee_orient_rpy: Dict[str, list] = field(default_factory=lambda: {
         'scratch_itch': [0, np.pi / 2.0, 0], 'feeding': [np.pi / 2.0, 0, np.pi / 2.0], 'drinking': [0, np.pi / 2.0, 0],
         'bed_bathing': [0, np.pi / 2.0, 0], 'dressing': [[0, -np.pi / 2.0, 0]], 'arm_manipulation': [0, np.pi / 2.0, 0]})
-    # servo (see module docstring)
-    pybullet_position_gain: float = 0.1
+    # servo (see module docstring): upstream Robot.motor_gains / motor_forces at env.py's time step
+    pybullet_position_gain: float = 0.05
     pybullet_timestep: float = 0.02
-    # kp = 5 kv = 750: the largest target step (0.25 rad) asks for 187.5 N m, under the 200 N m
-    # limit, so free motion never saturates the servo. A saturated substep is integrated
-    # explicitly and kicked the elbow to 4 rad/s with kv = 200 (card #67 log).
-    servo_kv: float = 150.0
-    motor_force_limit: float = 200.0   # Robot.motor_forces in the reference
-    # Reflected rotor inertia (kg m^2) on each arm joint. Not in the URDF. Without it the wrist
-    # joint has 8e-4 kg m^2 and the force-limited servo oscillates at a 5 ms step (card #67 log).
-    joint_armature: float = 0.1
+    motor_force_limit: float = 1.0     # N m (upstream Robot.motor_forces; the fork used 200)
+    # Reflected rotor inertia (kg m^2) per arm joint. Not in the URDF and not in upstream; the
+    # real value is not known from a source (card #85 doc), so it stays 0 as upstream.
+    joint_armature: float = 0.0
 
     @property
     def servo_rate(self) -> float:
         return self.pybullet_position_gain / self.pybullet_timestep
-
-    @property
-    def servo_kp(self) -> float:
-        return self.servo_rate * self.servo_kv
 
     def n(self, local_name: str) -> str:
         return self.prefix + local_name
 
     def add_to_scene(self, spec: mujoco.MjSpec, task: str, base_pos, base_quat):
         """Attach the arm at the base pose, freeze the fingers at the task's gripper opening,
-        add the servos and gravity compensation."""
+        add the servos (gains set per reset by the task) and gravity compensation."""
         attach_asset(spec, self.asset, self.prefix, base_pos, base_quat)
         freeze_joints(spec, {self.n(j): v for j, v in zip(self.finger_joints, self.gripper_pos[task])},
                       [self.n(j) for j in self.finger_joints])
@@ -97,8 +94,20 @@ class Jaco:
             joint = spec.joint(self.n(jname))
             joint.armature = self.joint_armature
             act = spec.add_actuator(name=self.n('servo_' + jname), target=self.n(jname), trntype=mujoco.mjtTrn.mjTRN_JOINT)
-            act.set_to_position(kp=self.servo_kp, kv=self.servo_kv)
+            act.set_to_position(kp=1.0, kv=1.0)  # set per reset: AssistiveMujocoEnv.set_servo_gains
             act.ctrlrange = list(joint.range)
             act.ctrllimited = mujoco.mjtLimited.mjLIMITED_TRUE
             act.forcerange = [-self.motor_force_limit, self.motor_force_limit]
             act.forcelimited = mujoco.mjtLimited.mjLIMITED_TRUE
+
+
+# Joint limits of the real arm as Kinova publishes them in its ROS description
+# (github.com/Kinovarobotics/kinova-ros, kinova_description/urdf/j2s7s300.xacro lines 62-123,
+# commit 924781d3dfe241b2b94b3c72a804b80d3658cf02, BSD-3-Clause; kinova_common.xacro maps them to
+# URDF <limit effort velocity>). Not a datasheet: Kinova's Gen2 datasheet with actuator torque
+# ratings was not found in card #85. Listed beside upstream's 1 N m in docs/mujoco-migration.md;
+# not used by the simulation.
+KINOVA_ROS_LIMITS = {
+    'effort_nm': (40.0, 80.0, 40.0, 40.0, 20.0, 20.0, 20.0),
+    'velocity_deg_s': (36.0, 36.0, 36.0, 36.0, 48.0, 48.0, 48.0),
+}

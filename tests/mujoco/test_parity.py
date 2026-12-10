@@ -8,7 +8,8 @@ import mujoco
 
 from assistive_mujoco.core.scene import asset_path
 from assistive_mujoco.core.transforms import quat_from_euler, xyzw_to_wxyz
-from assistive_mujoco.human.params import SITTING_POSE, human_params
+from assistive_mujoco.human.human import SeatedPoser
+from assistive_mujoco.human.params import RIGHT_ARM_JOINTS, human_params
 from assistive_mujoco.tasks.scratch_itch import ScratchItchJacoEnv
 
 from conftest import REPO
@@ -74,7 +75,9 @@ def test_jaco_forward_kinematics_matches_pybullet(bullet):
     assert worst_rot < TOL_ROT, worst_rot
 
 
-def _reference_human(cid, gender):
+def _reference_human(cid, gender, angles):
+    """The fork's PyBullet capsule human (same shapes and frames as upstream's; the fork only drops
+    the joint limits stock pybullet cannot take) with the given joint angles by name."""
     path = os.path.join(REPO, 'assistive_gym', 'envs', 'human_creation.py')
     spec = importlib.util.spec_from_file_location('ref_human_creation', path)
     mod = importlib.util.module_from_spec(spec)
@@ -86,17 +89,23 @@ def _reference_human(cid, gender):
                                       physicsClientId=cid)
     params = human_params(gender)
     index = {j.name: j.pybullet_index for b in params.bodies for j in b.joints}
-    by_index = {index[name]: value for name, value in SITTING_POSE.items()}
+    by_index = {index[name]: value for name, value in angles.items()}
     for j in range(p.getNumJoints(body, physicsClientId=cid)):
         p.resetJointState(body, j, by_index.get(j, 0.0), 0, physicsClientId=cid)
     return body
 
 
-@pytest.mark.parametrize('gender', ['male', 'female'])
-def test_seated_human_link_frames_match_pybullet(bullet, gender):
-    ref = _reference_human(bullet, gender)
-    model = ScratchItchJacoEnv.compiled_model(gender)
-    data = mujoco.MjData(model)
+@pytest.mark.parametrize('gender,limit_scale', [('male', 1.0), ('female', 1.0), ('male', 0.55), ('female', 0.8)])
+def test_seated_human_link_frames_match_pybullet(bullet, gender, limit_scale):
+    """The port's seated human after reset (frozen bodies re-posed, right arm joints set) has the
+    link frames of the PyBullet human at upstream's clipped seated angles."""
+    env = ScratchItchJacoEnv()
+    draws = dict(gender=gender, impairment='limits' if limit_scale < 1 else 'none', limit_scale=limit_scale,
+                 strength=1.0, tremors=np.zeros(10))
+    env.reset(seed=0, options={'human_draws': draws})
+    model, data = env.sim.model, env.sim.data
+    angles = SeatedPoser(gender, model, RIGHT_ARM_JOINTS).seated_angles(limit_scale)
+    ref = _reference_human(bullet, gender, angles)
     mujoco.mj_kinematics(model, data)
     for b in human_params(gender).bodies:
         bid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, 'human/' + b.name)
@@ -107,6 +116,7 @@ def test_seated_human_link_frames_match_pybullet(bullet, gender):
             pos, orn = st[4], st[5]
         assert np.linalg.norm(np.array(pos) - data.xpos[bid]) < TOL_POS, b.name
         assert _rot_angle(xyzw_to_wxyz(orn), data.xquat[bid]) < TOL_ROT, b.name
+    env.close()
 
 
 def test_scene_poses_match_reference_constants():

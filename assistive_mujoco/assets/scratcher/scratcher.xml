@@ -5,9 +5,9 @@
 
   <worldbody>
     <body name="scratcher">
-      <geom name="scratcher_handle" size="0.025 0.025 0.025" type="box" rgba="1 1 1 1"/>
-      <geom name="scratcher_shaft" size="0.01 0.025" pos="0.05 0 0" quat="0.707105 0 0.707108 0" type="cylinder" rgba="1 1 1 1"/>
-      <geom name="scratcher_tip" size="0.01" pos="0.075 0 0" rgba="1 1 1 1"/>
+      <geom name="scratcher_handle" size="0.025 0.025 0.025" type="box" rgba="1 1 1 1" mass="0.1"/>
+      <geom name="scratcher_shaft" size="0.01 0.025" pos="0.05 0 0" quat="0.707105 0 0.707108 0" type="cylinder" rgba="1 1 1 1" mass="0.1"/>
+      <geom name="scratcher_tip" size="0.01" pos="0.075 0 0" rgba="1 1 1 1" mass="0.1"/>
       <site name="tool_tip" pos="0.075 0 0"/>
     </body>
   </worldbody>
