@@ -210,19 +210,21 @@ rest are choices.
    wheelchair as max(draw, 0.25) in the port and draw × 0.5 upstream; the wheelchair is
    fixed, so that has no effect here. The contact position is MuJoCo's `contact.pos`
    (between the surfaces), not the point on the human the reference reads. **What remains**:
-   with random actions the port's forces on the person are lower than upstream's and its
-   contacts shorter. With card #85 run 4's joint clamp (all impairments), at fork `e0a6199`:
+   with random actions the port's forces on the person are lower than upstream's, and it has
+   force on the person for less of the time. With card #85 run 4's joint clamp (all
+   impairments), at fork `e0a6199`:
    * The per-seed peak's 90th percentile, read in the last physics substep in both, is 3.54
      against 8.17 N; the step-end peak over 100 seeds is 15.14 against 19.27 N.
-   * The port has force on the person in 808 steps against 1019, but only on 1793 physics
-     substeps against 4766.
+   * The port has force on the person in 808 steps against 1019 in total (only 39 steps have
+     force in both), and on 1793 physics substeps against 4766: the total time with force,
+     not the length of single contacts (card #113).
    * Card #81 runs 2–3 reported "402 against 973 contact steps". That compared the port's
      after-step read with upstream's last substep; card #81 run 4 counts both the same way.
    * Card #85 run 5 limits the clamp to a tremor human; this comparison was not rerun on that
      code.
 
-   No contact setting tried closes the gap, though friction 1.0 lengthens the port's
-   contacts. Stiffer person servos (difference 2; diagnostic) move contact duration most of
+   No contact setting tried closes the gap, though friction 1.0 raises the port's time with
+   force. Stiffer person servos (difference 2; diagnostic) move the time with force most of
    the way. The last-substep 90th percentile comes close to upstream's only with the robot's
    servos stiffened too, and no change tried closes the gap (`docs/mujoco-contact.md`
    sections 3–4).
@@ -633,7 +635,8 @@ New, filed from card #67 into the inbox:
   (`docs/mujoco-contact.md`): settings in `core/contact.py`; the 1000 N bound only catches
   blow-ups. Its finding for #102: the port's servos give way under contact (the person's arm
   moves 28–30 mm under a 2 N push, upstream's at most 0.3 mm), and stiffer servos are what
-  most lengthens the port's contacts, so #102 should cover the person's servos too.
+  most raises the port's total time with force on the person, so #102 should cover the
+  person's servos too.
 * Rendering and a viewer for the MuJoCo envs (`rgb_array`, `env_viewer` equivalent).
 
 New, filed from card #85 into the inbox:
