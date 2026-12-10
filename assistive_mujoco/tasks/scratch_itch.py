@@ -258,6 +258,7 @@ class ScratchItchEnv(AssistiveMujocoEnv):
         robot_bodies = [b for b in subtree_body_ids(m, self.robot_base_id) if b not in tool_bodies]
         self.tool_geoms = geoms_of_bodies(m, tool_bodies)
         self.robot_geoms = geoms_of_bodies(m, robot_bodies)
+        self._robot_geom_set = set(self.robot_geoms)
         mount = {name2id(B, r.n(b)) for b in r.mount_bodies}
         self.robot_mount_geoms = [g for g in self.robot_geoms if m.geom_bodyid[g] in mount]
         self.robot_moving_geoms = [g for g in self.robot_geoms if m.geom_bodyid[g] not in mount]
@@ -309,6 +310,8 @@ class ScratchItchEnv(AssistiveMujocoEnv):
                                  self.human_clearance) < self.human_clearance:
             return None
         if self.sim.min_distance(self.robot_geoms + self.tool_geoms, self.furniture_geoms, 1e-3) <= 0.0:
+            return None
+        if self._robot_self_penetration():
             return None
         # the moving arm keeps >= human_clearance here, so this is the whole robot's clearance up to it
         return self.sim.min_distance(self.robot_mount_geoms, self.human_geoms, self.human_clearance)
@@ -462,6 +465,25 @@ class ScratchItchEnv(AssistiveMujocoEnv):
             d.qvel[m.jnt_dofadr[m.body_jntadr[self.robot_base_id]]:][:6] = 0
         mujoco.mj_kinematics(m, d)
 
+    def _robot_self_penetration(self) -> bool:
+        """Whether two robot geoms that collide under upstream's self-collision rule (Sawyer, Panda:
+        ``URDF_USE_SELF_COLLISION`` and their filters) overlap. Upstream does not test this. On the
+        Sawyer the TOC search's IK solution put the forearm and wrist 2-16 cm into the pedestal on
+        10 of 20 reset seeds, and MuJoCo's contacts then threw the arm at up to 45 rad/s in the
+        first step (card #68 log); the fork rejects such a pose like one touching the person.
+        Robots without self-collision (and the Jaco, whose port keeps #67's rule): never. Needs
+        the kinematics of the pose; overwrites the contact list (``reset`` recomputes it)."""
+        if not getattr(self.robot, 'self_collision', False):
+            return False
+        m, d = self.sim.model, self.sim.data
+        mujoco.mj_collision(m, d)
+        robot = self._robot_geom_set
+        for i in range(d.ncon):
+            c = d.contact[i]
+            if c.dist < 0 and int(c.geom1) in robot and int(c.geom2) in robot:
+                return True
+        return False
+
     def _init_pose_clear(self) -> bool:
         """The clearance test of an initial pose for the robots placed by a base search or a random
         base (the fork's card #44 rule as the Jaco's): the whole robot and the tool keep
@@ -487,7 +509,8 @@ class ScratchItchEnv(AssistiveMujocoEnv):
         (position only); a base pose counts only if the start goal is reached, and the best has the
         most goals reached, then the largest summed JLWKI. Upstream keeps drawing until one base pose
         counts; the port stops after TOC_EXTRA_ATTEMPTS more. Returns (base_pos, base_quat, q_start,
-        goals reached, attempts) or None."""
+        goals reached, attempts) or None. The fork also drops a base pose whose start pose makes the
+        robot penetrate itself (:meth:`_robot_self_penetration`)."""
         rng = self.np_random
         offset = np.array(self.robot.toc_base_pos_offset[self.task], dtype=np.float64)
         best, attempts = None, 0
@@ -501,6 +524,9 @@ class ScratchItchEnv(AssistiveMujocoEnv):
             for j, (goal_pos, goal_quat) in enumerate(goals):
                 q0 = self.ik.sample_lower + (self.ik.sample_upper - self.ik.sample_lower) * rng.random(len(self.robot_qadr))
                 q, pos_err, rot_err = self.ik.solve(goal_pos, goal_quat, q0, max_iters=TOC_IK_ITERATIONS)
+                if j == 0 and pos_err < TOC_IK_THRESHOLD and rot_err < TOC_IK_THRESHOLD and self._robot_self_penetration():
+                    reached = -1   # the fork's rule: a start pose inside the robot itself does not count
+                    break
                 if pos_err < TOC_IK_THRESHOLD and rot_err < TOC_IK_THRESHOLD:
                     reached += 1
                     manipulability += self._toc_jlwki()
