@@ -187,6 +187,22 @@ rest are choices.
    rigid constraints with error reduction. Contact parameters were not tuned (out of scope;
    the contact-force calibration card does it). The contact position is MuJoCo's
    `contact.pos` (between the surfaces), not the point on the human the reference reads.
+   **Friction differs by a factor of 4** (card #85 review, finding 3; `checks/friction.txt`).
+   Upstream leaves every robot, human, tool and wheelchair link at Bullet's default lateral
+   friction 0.5 (the tool's rolling and spinning friction 0.001; card #84 `bodies.csv`), and
+   Bullet multiplies the values of a pair (`btManifoldResult::calculateCombinedFriction`,
+   Zackory bullet3 `0e932fd`, `src/BulletCollision/CollisionDispatch/btManifoldResult.cpp`
+   lines 56–66), so robot–human, tool–human and robot–tool pairs have friction
+   0.5 × 0.5 = 0.25. The port's geoms keep MuJoCo's default (1, 0.005, 0.0001) with `condim`
+   3 (sliding friction only), and MuJoCo gives a pair the larger of its two values, so the
+   same pairs have sliding friction 1.0 (seen on the compiled hand–link 1 contact of seed
+   0). A contact can therefore carry four times upstream's tangential force before it slides,
+   which changes how the tool drags on the skin; the normal forces compared in section 5
+   come from runs with this difference. Not changed on this card (contact parameters are
+   out of its scope; sliding friction 0.25 on the robot, human, tool and wheelchair geoms
+   would give upstream's pair values among them). The
+   floor's randomised friction pairs with the wheelchair as max(draw, 1) in the port and
+   draw × 0.5 upstream; the wheelchair is fixed, so that has no effect here.
 2. **Servo emulation.** Bullet's motors are velocity constraints solved together (and with
    contacts and the tool constraint) by its sequential-impulse solver, each limited to
    `force × dt` of impulse per step. MuJoCo has no bounded velocity constraint for
@@ -249,20 +265,39 @@ rest are choices.
    (excluded pairs, as upstream).
 8. **Initial pose.** IK algorithm as card #67 (damped least squares with active-set limits,
    at most 100 restarts; upstream: PyBullet's IK, 1000 restarts × 3 attempts), same success
-   test (1 cm and `|q* − q| < 0.01`). Clearance: robot and tool at least 5 cm from the
-   human and not touching the wheelchair, except that the Jaco's mount (base, links 1
-   and 2, `Jaco.mount_bodies`) is left out of the 5 cm test. Reason: with
-   `limit_scale < 90/128` the clipped elbow can put the right hand within 5 cm of, or
-   inside, the mount, which no IK solution can move (with the mount in the test such
-   resets raised `InitialPoseError`). Those resets start with the hand at the mount, as
-   upstream's must (same pose, same mount); the whole robot's clearance is in
-   `info['human_clearance']`. Seeds 0–999 (`checks/resets_summary.txt`): 101 resets, all
-   `limits` with `limit_scale` 0.503–0.684, start with the robot within 5 cm of the
-   person, 56 of them touching; the contact force in the reset state reaches 290 N, but
-   from the first control step on it stays small (the 8 such seeds among 0–99 in the force
-   check: at most 6.41 N over 200 steps, `checks/forces_summary.txt`). The moving links
-   and tool keep at least 8.4 cm. Upstream keeps the closest IK pose even when it touches
-   the person.
+   test (1 cm and `|q* − q| < 0.01`). Every restart's solution is tested in the scene
+   (`ScratchItchEnv._initial_pose`, card #85 review, finding 1):
+   * **never used**: the moving arm (links 3–7, gripper) or the tool within 5 cm of the
+     person (the fork's card #44 clearance), or any part touching the wheelchair; with no
+     other solution the reset raises `InitialPoseError`;
+   * **ranked**, best first: no contact between the whole robot or tool and the person
+     (upstream's own test, `get_closest_points(human, distance=0)` on every robot link: it
+     counts an IK solve as a success only without contact); then target reached; then the
+     whole robot's clearance from the person up to 5 cm (with contact: the smallest
+     penetration); then closeness to the target. The search stops at the first solution that
+     reaches the target with the whole robot 5 cm away.
+
+   Only the mount, base, link 1 and link 2 (`Jaco.mount_bodies`) may come closer than 5 cm,
+   and only when no solution keeps them away. Reason: with `limit_scale < 90/128` the
+   clipped elbow puts the right hand next to the Jaco's shoulder. Link 2 turns about joint
+   2, whose axis is horizontal, so many arm poses move it; link 1 turns only about the
+   vertical joint-1 axis, and on some seeds every solution near the target leaves the hand
+   inside it. (Run 2 left these four bodies out of the test altogether, on the wrong premise
+   that link 2 also turns only about the vertical axis; for seed 874 it kept link 2 0.4 mm
+   inside the hand although a contact-free solution reaching the target exists. The port
+   now starts seed 874 contact-free.) Seeds 0–999 (`checks/resets_summary.txt`): 900
+   resets keep the whole robot 5 cm from the person; 47 come closer without contact; 53
+   start touching (link 1 on all 53, link 2 also on 23; penetration up to 3.6 cm; target
+   reached on 50), all `limits` with `limit_scale` 0.503–0.676. On those 53, none of the
+   100 restarts' solutions was contact-free; turning joint 1 alone would clear link 1 on 30
+   of them (a probe, not saved, that ignored the IK target and the other links), so a
+   contact-aware IK might find more contact-free starts. Upstream starts such resets in
+   contact as well (its seed 15, `limits` 0.527, touches Jaco links 1 and 2: Codex
+   review's spot check; card #84's seed 15 has contact on all 200 steps). The contact
+   force in the reset state reaches 299.5 N (seed 831); it acts in the first physics
+   substep and is pushed apart within the first control step (section 5, force rows).
+   The moving links and tool keep at least 8.4 cm. Reset time: mean 0.434 s, 0.958 s on the
+   resets within 5 cm (they use all 100 restarts).
 9. **Random draws after the IK** differ (the IK consumes different numbers), so for the
    same seed the target point on the arm differs. The parity tests replay upstream's human
    draws (`reset(options={'human_draws': ...})`).

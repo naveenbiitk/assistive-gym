@@ -438,6 +438,15 @@ def check_friction(out, seed=0):
     lines.append('contacts between the person and the robot or tool in the reset state: %d' % len(pairs))
     lines += ['  ' + p for p in pairs]
     env.close()
+    # MuJoCo's rule for a pair of geoms of equal priority, on a two-sphere model (0.5 and 0.25)
+    probe = mujoco.MjModel.from_xml_string(
+        '<mujoco><worldbody><geom type="sphere" size="0.1" friction="0.5 0.005 0.0001"/>'
+        '<body pos="0 0 0.15"><freejoint/><geom type="sphere" size="0.1" friction="0.25 0.005 0.0001"/></body>'
+        '</worldbody></mujoco>')
+    pd = mujoco.MjData(probe)
+    mujoco.mj_forward(probe, pd)
+    lines.append('MuJoCo pair rule, spheres with sliding friction 0.5 and 0.25: %d contact(s), contact friction %s '
+                 '(the larger of the two)' % (pd.ncon, np.round(pd.contact[0].friction[:3], 6) if pd.ncon else None))
     ref = os.path.join(REFERENCE or '', 'bodies.csv')
     if REFERENCE and os.path.exists(ref):
         with open(ref) as f:
