@@ -1,6 +1,10 @@
 """Numbers for card #85 (ScratchItchJaco on upstream Assistive Gym physics), MuJoCo port.
 
-    python tools/card85_checks.py --out runs/2026-12-09-card85/checks [--only masses,inertia,gravity,servo,chatter,forces,resets,speed,response,upstream_forces] [--reference DIR]
+    python tools/card85_checks.py --out runs/2026-12-09-card85/checks [--only masses,inertia,gravity,servo,chatter,forces,resets,speed,response,upstream_forces] [--reference DIR] [--servo-rule independent|coupled]
+
+Card #102: the env's servos default to the 'coupled' rule (Bullet's motors as rows of MuJoCo's solver). This script
+runs card #85's 'independent' rule unless --servo-rule coupled is given, so it reproduces card #85's numbers; its
+servo, chatter and response checks belong to that rule (tools/card102_checks.py has them for the coupled one).
 
 Writes into --out:
   masses.txt     robot, human and tool masses and gravcomp, port vs upstream's numbers
@@ -750,8 +754,16 @@ def main():
     ap.add_argument('--out', required=True)
     ap.add_argument('--only', default=','.join(CHECKS))
     ap.add_argument('--reference', default=REFERENCE, help="card #84's output folder (for 'response')")
+    ap.add_argument('--servo-rule', default='independent', choices=ScratchItchJacoEnv.SERVO_RULES,
+                    help="card #85's numbers come from 'independent' (its servos); the env's default since card #102 "
+                         "is 'coupled', for which servo, chatter and response are in tools/card102_checks.py")
     args = ap.parse_args()
     REFERENCE = args.reference
+    ScratchItchJacoEnv.SERVO_RULE = args.servo_rule
+    servo_specific = {'servo', 'chatter', 'response'} & set(args.only.split(','))
+    if args.servo_rule == 'coupled' and servo_specific:
+        raise SystemExit('%s step MuJoCo directly and tune card #85 servo gains; use tools/card102_checks.py for the '
+                         'coupled rule' % ', '.join(sorted(servo_specific)))
     os.makedirs(args.out, exist_ok=True)
     for name in args.only.split(','):
         t = time.time()

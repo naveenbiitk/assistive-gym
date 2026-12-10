@@ -60,21 +60,30 @@ def test_tremor_human_trembles_with_bounded_forces(name, setup, group, seeds):
         env.close()
     assert peaks.max() < FORCE_BOUND, name
     assert speed < 5.0, name   # tremor speeds: at most 1.5 rad/s (tremor_summary.txt)
-    # it trembles: each joint swings over a part of its +-tremor target range (median 0.04 lying and
-    # 0.08 seated in the port, 0.11-0.13 upstream: the servo emulation, card #85 difference 2 / #102)
+    # it trembles: each joint swings over a part of its +-tremor target range (0.11-0.13 upstream; card
+    # #85's independent servos gave the port 0.04 lying and 0.08 seated, card #102's coupled ones more)
     assert 0.03 < np.median(ratios) < 0.5, name
 
 
-def test_tremor_amplitude_matches_the_servo_rule():
+# a Bullet position motor, gain 0.05 per physics step, its target flipped every 5 steps, swings by this
+# share of the target swing; upstream measured 0.128 (card #69 tremor_summary.txt)
+BULLET_TREMOR_RATIO = (1 - 0.95 ** 5) / (1 + 0.95 ** 5)
+
+
+@pytest.mark.parametrize('servo_rule,low,high', [
+    ('coupled', BULLET_TREMOR_RATIO - 0.002, BULLET_TREMOR_RATIO + 0.002),   # card #102
+    ('independent', 0.06, 0.11),                                            # card #85: 0.08
+])
+def test_tremor_amplitude_matches_the_servo_rule(servo_rule, low, high):
     """The tremor target flips sign every control step; each joint swings at a fraction of the target
-    swing set by the servos. Over 10 seeds, the median per-seed ratio lies within 0.06-0.11 (port
-    0.08 over 100 seeds; upstream 0.128, which is Bullet's motor rule (1 - 0.95^5) / (1 + 0.95^5))."""
-    env = HumanSceneEnv(setup='seated', controllable_joints=group_joints('right_arm'), human_impairment='tremor')
+    swing set by the servos. Median per-seed ratio over 10 seeds."""
+    env = HumanSceneEnv(setup='seated', controllable_joints=group_joints('right_arm'), human_impairment='tremor',
+                        servo_rule=servo_rule)
     try:
         _, ratios, _ = _run(env, range(10), steps=60)
     finally:
         env.close()
-    assert 0.06 < np.median(ratios) < 0.11
+    assert low < np.median(ratios) < high
 
 
 def _upstream_draws(env, seed):

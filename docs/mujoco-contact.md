@@ -276,6 +276,27 @@ attachment's compliance (above). Exact emulation of Bullet's motors is card #102
 servos need the same treatment as the robot's. The ×20 variants are diagnostics, not settings:
 they were not checked for chatter or free-space response.
 
+**Card #102 (coupled servos, `docs/mujoco-migration.md` difference 2).** Since card #102 the env
+emulates Bullet's motors as bounded velocity rows of MuJoCo's solver, for the robot and the
+person. Card #102 reran this card's probe, forces, replay and touch with the default contact
+settings, for both servo rules on the same code (fork `d092df2`; hub
+`experiments/files/2026-12-10-card102-coupled-servos/card81-coupled/` and
+`card81-independent/`). The contact settings are unchanged. Results:
+
+* The live arm under the tool probe now moves 0.02–0.41 mm (upstream 0.05–0.29 mm; card
+  #85's servos 28–30 mm).
+* Substeps with force on the person: 4632, against upstream's 4766 (card #85's servos: 1671).
+* Last-substep 90th percentile: 9.16 against 8.17 N (3.54 N).
+* Step-end peaks are now above upstream's: max 33.10 against 19.27 N, and the touch peaks are
+  2.01 × upstream's.
+
+The robot's servos at their limit also make the tool and fingers bounce on the wheelchair and
+the person at the 0.02 s step (migration doc difference 2, "Chatter"). In the probe the free
+tool rests at about 2 N on the live arm, then leaves it after 0.7, 0.6 and 0.5 s at 0.05, 0.2
+and 0.5 m/s (onto the chest at the two faster speeds), which upstream's and the locked arm do not
+(`card102/card81-coupled/probe_live_free_timeline.txt`, from `probe_timeline.py`). Both are hub card #120. Sections 3–4 above keep card #81's numbers, which
+came from card #85's servos.
+
 ## 5. What the settings cannot match
 
 * **Speculative contact.** Bullet can stop a body at the surface before it touches (it did

@@ -267,10 +267,11 @@ class HumanController:
 
     Per reset, :meth:`reset` applies upstream's rules:
 
-    The servos are position actuators whose damping the env refreshes every control step as for the
-    robot (``AssistiveMujocoEnv.refresh_servo_damping``, Bullet's position motor emulated, card #85):
-    the env puts :attr:`actuator_ids` and :attr:`servo_rates` into its servo lists (position control
-    only; with torque control the actuators are plain motors).
+    The servos emulate Bullet's position motor as the robot's do: the env passes
+    :attr:`actuator_ids`, :attr:`servo_rates` and :attr:`force_limit` to
+    ``AssistiveMujocoEnv.set_servo_gains`` (card #102's coupled rule, or card #85's independent one),
+    under position control only; with torque control the actuators are plain motors. Setting the
+    ``force_limit`` here alone does not make a servo.
 
     * upstream adds the human to ``env.agents`` when it is controllable or has a tremor
       (``env.py:130``); then ``take_step`` drives its motors with the human's ``motor_gains`` and

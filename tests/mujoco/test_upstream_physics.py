@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 import mujoco
 
-from assistive_mujoco.core.sim import SimulationUnstable
+from assistive_mujoco.core.sim import SERVO_SOLIMP, SimulationUnstable
 from assistive_mujoco.core.transforms import to_frame, wxyz_to_xyzw
 from assistive_mujoco.human import human as human_mod
 from assistive_mujoco.human.human import SeatedPoser, upstream_self_collision
@@ -136,24 +136,29 @@ def test_world_gravity_acts_on_a_free_body():
 
 
 # --------------------------------------------------------------------------- actuators
-def _servo(model, a):
-    kp = model.actuator_gainprm[a, 0]
-    assert model.actuator_biasprm[a, 1] == pytest.approx(-kp)
-    kv = -model.actuator_biasprm[a, 2]
-    return kp, kv, tuple(model.actuator_forcerange[a])
+def _servo(env, a):
+    """The coupled servo of actuator a (card #102): rate, force limit (the dof's friction loss,
+    which bounds the row) and the actuator's force range. The actuator itself applies no force."""
+    m = env.sim.model
+    assert m.actuator_gainprm[a, 0] == 0 and np.all(m.actuator_biasprm[a, :3] == 0)
+    dof = m.jnt_dofadr[m.actuator_trnid[a, 0]]
+    np.testing.assert_array_equal(m.dof_solimp[dof], SERVO_SOLIMP)
+    return env.sim.servo_rate[a], m.dof_frictionloss[dof], tuple(m.actuator_forcerange[a])
 
 
 def test_robot_actuators_are_upstreams(env):
     """Upstream Robot.motor_gains = 0.05 and motor_forces = 1.0 at a 0.02 s step: velocity target
-    2.5 (q* - q), at most 1 N m. Position actuators with kp / kv = 2.5 /s and force range +-1."""
+    2.5 (q* - q), at most 1 N m. Coupled servo rows with rate 2.5 /s and bound 1 N m; the
+    actuators hold the targets (ctrl) and apply no force."""
     env.reset(seed=0)
     m = env.sim.model
+    assert env.servo_rule == 'coupled'
     assert len(env.robot_actuators) == 7
     for a in env.robot_actuators:
-        kp, kv, fr = _servo(m, a)
-        assert kv > 0 and kp / kv == pytest.approx(2.5, rel=1e-12)
+        rate, force, fr = _servo(env, a)
+        assert rate == pytest.approx(2.5, rel=1e-12) and force == 1.0
         assert fr == (-1.0, 1.0)
-        assert m.actuator_forcelimited[a] and m.actuator_ctrllimited[a]
+        assert m.actuator_ctrllimited[a]
         assert m.actuator_trntype[a] == mujoco.mjtTrn.mjTRN_JOINT
         assert m.dof_armature[m.jnt_dofadr[m.actuator_trnid[a, 0]]] == 0.0  # as the URDF and upstream
 
@@ -167,8 +172,8 @@ def test_human_servos_follow_the_impairment(env, impairment, strength, rate, for
     _reset_with(env, impairment, limit_scale=0.8 if impairment == 'limits' else 1.0, strength=strength)
     m, d = env.sim.model, env.sim.data
     for a in env.human_actuators:
-        kp, kv, fr = _servo(m, a)
-        assert kv > 0 and kp / kv == pytest.approx(rate, rel=1e-12)
+        r, f, fr = _servo(env, a)
+        assert r == pytest.approx(rate, rel=1e-12) and f == pytest.approx(force, rel=1e-12)
         assert fr == pytest.approx((-force, force))
     np.testing.assert_array_equal(d.ctrl[env.human_actuators], d.qpos[env.human_qadr])
 
@@ -192,52 +197,171 @@ def test_non_tremor_human_targets_stay(env):
         np.testing.assert_array_equal(env.sim.data.ctrl[env.human_actuators], seated)
 
 
-def test_servo_damping_follows_the_configuration(env):
-    """kv = I_j / dt with I_j = 1 / (M^-1)_jj at the current state, refreshed every control step."""
-    env.reset(seed=4)
-    for _ in range(5):
-        env.step(env.action_space.sample())
-        env.refresh_servo_damping()
-        m, d = env.sim.model, env.sim.data
-        full = np.zeros((m.nv, m.nv))
-        mujoco.mj_fullM(m, d, full)
-        inertia = 1.0 / np.diag(np.linalg.inv(full))
-        for a, dof in zip(env.servo_ids, env.servo_dofs):
-            assert -m.actuator_biasprm[a, 2] == pytest.approx(inertia[dof] / env.time_step, rel=1e-12)
+def _servo_row(env, dof):
+    d = env.sim.data
+    rows = [i for i in range(d.nefc) if d.efc_type[i] == mujoco.mjtConstraint.mjCNSTR_FRICTION_DOF and d.efc_id[i] == dof]
+    assert len(rows) == 1
+    return rows[0]
+
+
+def test_servo_reaches_its_velocity_target_in_one_step(env):
+    """Bullet's motor row (card #102): one physics step drives the joint velocity to rate (q* - q)
+    when that needs less than the force limit, and holds the other joints at their targets."""
+    _reset_with(env, 'none')
+    sim, d = env.sim, env.sim.data
+    q = env.robot_joint_angles()
+    d.ctrl[env.robot_actuators] = q
+    d.ctrl[env.robot_actuators[6]] = q[6] + 0.01          # wrist: 0.025 rad/s needs little torque
+    sim.forward()
+    sim.physics_step()
+    v = d.qvel[env.robot_dofadr]
+    assert abs(d.efc_force[_servo_row(env, env.robot_dofadr[6])]) < 1.0      # not at the limit
+    assert v[6] == pytest.approx(2.5 * 0.01, rel=1e-3)   # the row is nearly hard (SERVO_SOLIMP)
+    assert np.abs(v[:6]).max() < 1e-5
+    assert np.abs(d.qvel[env.human_dofadr]).max() < 1e-5
+
+
+def test_saturated_servo_pushes_at_its_limit_against_held_joints(env):
+    """A target the force limit cannot reach in one step: the row's force is exactly the limit
+    (impulse force x dt), and the other servos hold their joints, so joint 1 accelerates against
+    about its locked inertia M_11, as upstream's did (card #85: implied 0.763 kg m^2, locked 0.746),
+    not its free inertia 1 / (M^-1)_11."""
+    _reset_with(env, 'none')
+    sim, m, d = env.sim, env.sim.model, env.sim.data
+    q = env.robot_joint_angles()
+    d.ctrl[env.robot_actuators] = q
+    d.ctrl[env.robot_actuators[0]] = q[0] + 0.25
+    sim.forward()
+    full = np.zeros((m.nv, m.nv))
+    mujoco.mj_fullM(m, d, full)
+    dof = env.robot_dofadr[0]
+    locked = full[dof, dof]
+    free = 1.0 / np.linalg.inv(full)[dof, dof]
+    sim.physics_step()
+    assert d.efc_force[_servo_row(env, dof)] == pytest.approx(1.0, abs=1e-9)
+    implied = 1.0 * env.time_step / d.qvel[dof]
+    assert implied == pytest.approx(locked, rel=0.05), (implied, locked, free)
+    assert abs(implied - locked) < 0.2 * abs(free - locked)
+
+
+def test_live_arm_holds_under_a_push(env):
+    """Card #81 found the port's arm gave way 28-30 mm under a 2 N push where upstream's moved at
+    most 0.29 mm: a blocked Bullet motor pushes up to its force limit without needing an angle
+    error. A 2 N push on the forearm for 1 s (zero action, strength 1, contacts not involved)
+    moves the coupled servos' live joints by less than 1e-3 rad; card #85's independent rule
+    lets them move more than 0.02 rad."""
+    moved = {}
+    for rule in ('coupled', 'independent'):
+        e = env if rule == 'coupled' else ScratchItchJacoEnv(servo_rule=rule)
+        try:
+            _reset_with(e, 'none')
+            m, d = e.sim.model, e.sim.data
+            forearm = _body(m, 'human/right_forearm')
+            q0 = d.qpos[e.human_qadr].copy()
+            d.xfrc_applied[forearm, :3] = (0.0, 0.0, -2.0)
+            worst = 0.0
+            for _ in range(10):
+                e.step(np.zeros(7, dtype=np.float32))
+                worst = max(worst, float(np.abs(d.qpos[e.human_qadr] - q0).max()))
+            d.xfrc_applied[:] = 0
+            moved[rule] = worst
+        finally:
+            if e is not env:
+                e.close()
+    print('live arm moved under a 2 N push (rad):', moved)
+    assert moved['coupled'] < 1e-3 and moved['independent'] > 0.02, moved
+
+
+def test_servo_reference_fast_path_equals_general_path(env):
+    """Simulator._servo_reference writes the servo rows' reference accelerations by their position
+    (efc rows ne .. ne + nf - 1, in dof order) when the servo dofs are exactly the dofs with friction
+    loss, and by searching efc_type / efc_id otherwise. Both give the same values, with contacts
+    present, and a servo with limit 0 (no row) falls back to the search."""
+    for seed in (3, 15):
+        env.reset(seed=seed)
+        env.action_space.seed(seed)
+        sim = env.sim
+        m, d = sim.model, sim.data
+        assert sim._servo_rows is not None
+        for _ in range(30):
+            env.step(env.action_space.sample())
+        mujoco.mj_step1(m, d)
+        sim._servo_reference()
+        fast = d.efc_aref[:d.nefc].copy()
+        rows, sim._servo_rows = sim._servo_rows, None
+        sim._servo_reference()
+        np.testing.assert_array_equal(d.efc_aref[:d.nefc], fast)
+        sim._servo_rows = rows
+        mujoco.mj_step2(m, d)
+    sim.set_servos(env.human_actuators[:1], 0.5, 0.0)      # no row for this servo
+    assert sim._servo_rows is not None and len(sim._servo_rows[0]) == 16
+    sim.forward()
+    assert sim.data.nf == 16
+
+
+def test_independent_rule_damping_follows_the_configuration():
+    """Card #85's rule, kept for comparisons: kv = I_j / dt with I_j = 1 / (M^-1)_jj at the current
+    state, refreshed every control step."""
+    env = ScratchItchJacoEnv(servo_rule='independent')
+    try:
+        env.reset(seed=4)
+        assert not env.sim.has_servos
+        for _ in range(5):
+            env.step(env.action_space.sample())
+            env.refresh_servo_damping()
+            m, d = env.sim.model, env.sim.data
+            full = np.zeros((m.nv, m.nv))
+            mujoco.mj_fullM(m, d, full)
+            inertia = 1.0 / np.diag(np.linalg.inv(full))
+            for a, dof in zip(env.servo_ids, env.servo_dofs):
+                kp = m.actuator_gainprm[a, 0]
+                assert m.actuator_biasprm[a, 1] == pytest.approx(-kp)
+                assert -m.actuator_biasprm[a, 2] == pytest.approx(inertia[dof] / env.time_step, rel=1e-12)
+                assert kp / -m.actuator_biasprm[a, 2] == pytest.approx(env.servo_rate[a], rel=1e-12)
+                assert m.dof_frictionloss[dof] == 0
+    finally:
+        env.close()
+
+
+def test_servo_rule_is_checked():
+    with pytest.raises(ValueError):
+        ScratchItchJacoEnv(servo_rule='stiff')
+
+
+def count_double_reversals(env, seeds, steps):
+    """Double velocity reversals (+, -, + over three substeps of one control step, above 0.05
+    rad/s) of the robot's and the live human joints, under random actions, read through
+    Simulator.on_substep (so with the env's own servo rule and joint clamp)."""
+    robot = human = 0
+    for seed in seeds:
+        env.reset(seed=seed)
+        env.action_space.seed(seed)
+        sim = env.sim
+        d = sim.data
+        vs = []
+        sim.on_substep = lambda: vs.append(d.qvel.copy())
+        try:
+            for _ in range(steps):
+                env.step(env.action_space.sample())
+        finally:
+            sim.on_substep = None
+        blocks = np.array(vs).reshape(steps, sim.n_substeps, -1)
+        sg = np.sign(blocks) * (np.abs(blocks) > 0.05)
+        flips = sg[:, 1:] * sg[:, :-1] < 0
+        dbl = (flips[:, 1:] & flips[:, :-1]).sum(axis=(0, 1))
+        robot += int(dbl[env.robot_dofadr].sum())
+        human += int(dbl[env.human_dofadr].sum())
+    return robot, human
 
 
 def test_servos_do_not_chatter(env):
     """Within a control step (constant targets) no joint velocity reverses twice (+, -, + over
     three substeps, above 0.05 rad/s), on 5 seeds x 100 random steps. Card #85 log: with kv from
-    the mass-matrix diagonal, or fixed for an episode, thousands of such reversals."""
-    count = 0
-    for seed in range(5):
-        env.reset(seed=seed)
-        env.action_space.seed(seed)
-        sim = env.sim
-        m, d = sim.model, sim.data
-        substeps = []
-
-        def recording_step(ctrl=None):
-            # Simulator.step with the velocities of every substep recorded
-            sim.check_settings()
-            vs = []
-            for _ in range(sim.n_substeps):
-                mujoco.mj_step(m, d)
-                vs.append(d.qvel.copy())
-            mujoco.mj_forward(m, d)
-            substeps.append(np.array(vs))
-        sim.step = recording_step
-        try:
-            for _ in range(100):
-                env.step(env.action_space.sample())
-        finally:
-            del sim.step
-        for vs in substeps:
-            sg = np.sign(vs) * (np.abs(vs) > 0.05)
-            flips = sg[1:] * sg[:-1] < 0
-            count += int((flips[1:] & flips[:-1]).sum())
-    assert count <= 5, count
+    the mass-matrix diagonal, or fixed for an episode, thousands of such reversals. The coupled
+    rule's reversals over 30 seeds x 200 steps happen where the tool or a finger bounces on the
+    wheelchair or the person (hub card #102 record)."""
+    robot, human = count_double_reversals(env, range(5), 100)
+    assert robot + human <= 5, (robot, human)
 
 
 # --------------------------------------------------------------------------- human
@@ -409,8 +533,8 @@ def test_limits_seed_has_soft_limits_alone_as_upstream(shared_env):
     print('seed %d, soft limits: past a limit by up to %.5f rad after a substep, %.5f rad at a step end'
           % (SOFT_LIMIT_SEED, sub, end))
     assert clamped == 0
-    assert 0.03 < sub < SOFT_LIMIT_SUBSTEP_BOUND      # passes the soft limit (run 5: 0.0476 rad)
-    assert 0.0 < end < SOFT_LIMIT_STEP_END_BOUND       # run 5: 0.0314 rad
+    assert 0.03 < sub < SOFT_LIMIT_SUBSTEP_BOUND      # passes the soft limit (coupled: 0.0586; card #85 run 5: 0.0476 rad)
+    assert 0.0 < end < SOFT_LIMIT_STEP_END_BOUND       # coupled: 0.0360; card #85 run 5: 0.0314 rad
 
 
 def test_tremor_arm_stays_within_its_limits_under_contact(shared_env):

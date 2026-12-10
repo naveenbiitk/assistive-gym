@@ -516,13 +516,15 @@ def check_pinch(out, seeds=range(100)):
 
 
 def check_damping(out, seeds=range(20)):
-    """Tremble amplitude against the servo damping factor (card #85 difference 2, the servo emulation)."""
+    """Tremble amplitude against the servo damping factor (card #85 difference 2, the servo emulation). The
+    factor exists only in card #85's rule, so this runs ``servo_rule='independent'`` (card #102)."""
     lines = ['Tremor human, seated, zero actions, seeds %d-%d x 200 steps: tremble range over the last 20 steps / '
              '(2 x tremor), median over joints then seeds, for AssistiveMujocoEnv.SERVO_DAMPING (kv = factor x I_j / dt, '
              'kp = rate x kv; the port uses 1). Diagnostic only.' % (seeds[0], seeds[-1])]
     for factor in (1.0, 4.0, 20.0):
         for name, joints in (('seated_right_arm', 'right_arm'), ('seated_head', 'head')):
-            env = HumanSceneEnv(setup='seated', controllable_joints=group_joints(joints), human_impairment='tremor')
+            env = HumanSceneEnv(setup='seated', controllable_joints=group_joints(joints), human_impairment='tremor',
+                                servo_rule='independent')
             env.SERVO_DAMPING = factor
             ratios, peaks = [], []
             for seed in seeds:

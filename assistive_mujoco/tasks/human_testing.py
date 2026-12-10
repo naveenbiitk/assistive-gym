@@ -192,9 +192,11 @@ class HumanSceneEnv(AssistiveMujocoEnv):
             self.servo_ids = np.array([], dtype=int)
         self.servo_dofs = np.array([m.jnt_dofadr[m.actuator_trnid[a, 0]] for a in self.servo_ids], dtype=int)
         self.servo_rate = np.zeros(m.nu)
-        if len(self.servo_ids):
-            self.servo_rate[self.servo_ids] = self.human.servo_rates
         self._servo_unit = None
+        if len(self.servo_ids):
+            # upstream's motors on the live joints under either servo rule (card #102): without this the
+            # coupled rule would leave the actuators at their build-time placeholder gains
+            self.set_servo_gains(self.servo_ids, self.human.servo_rates, self.human.force_limit)
         d.qvel[:] = 0.0
         self.sim.forward()
         self.refresh_servo_damping()

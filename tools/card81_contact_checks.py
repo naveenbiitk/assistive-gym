@@ -44,6 +44,11 @@ Variants (--variant) change contact settings of the compiled model before anythi
 human geoms (the env before card #81); 'chosen' applies assistive_mujoco.core.contact's settings again. Diagnostics
 that are not contact settings: 'hkv<f>' / 'rkv<f>' scale the human's / robot's servo kv and kp by f, 'hlock' locks
 the human's right arm (armature 1e6).
+
+Servos (card #102): --servo-rule coupled (the env's default since card #102: Bullet's motors as bounded velocity rows
+of MuJoCo's solver) or independent (card #85's per-joint actuators, which card #81's runs used). 'hkv' / 'rkv' scale
+the independent rule's gains and need --servo-rule independent. The probe steps through Simulator.physics_step, which
+is mj_step with the env's servo rule.
 """
 import argparse
 import csv
@@ -215,6 +220,8 @@ def wrap_servos(env, variant):
     fh, fr = servo_factors(variant)
     if (fh, fr) == (1.0, 1.0) or getattr(env, '_card81_servo_wrapped', False):
         return
+    if env.servo_rule != 'independent':
+        raise SystemExit("variant %r scales card #85's servo gains: run with --servo-rule independent" % variant)
     orig = env.refresh_servo_damping
 
     def refresh():
@@ -826,7 +833,7 @@ def check_probe(out, variant, **_):
                                 else:
                                     mujoco.mj_kinematics(m, d)     # positions of the state the step starts from
                                     push(name)
-                                mujoco.mj_step(m, d)
+                                env.sim.physics_step()      # mj_step with the env's servo rule (card #102)
                                 ftot = flimb = 0.0
                                 nc = npos = 0
                                 dists, hb = [], set()
@@ -926,8 +933,11 @@ def main():
     ap.add_argument('--reference', default=REFERENCE, help="card #84's output folder")
     ap.add_argument('--summarize', action='store_true', help='only rewrite the summaries from existing CSVs')
     ap.add_argument('--upstream', default=None, help="upstream_contact.py's output folder(s), comma-separated")
+    ap.add_argument('--servo-rule', default='coupled', choices=ScratchItchJacoEnv.SERVO_RULES,
+                    help="the env's servo rule (card #102); card #81's runs used 'independent'")
     args = ap.parse_args()
     REFERENCE, UPSTREAM = args.reference, args.upstream
+    ScratchItchJacoEnv.SERVO_RULE = args.servo_rule      # every env of this run, the probe's included
     os.makedirs(args.out, exist_ok=True)
     summaries = dict(forces=summarize_forces, replay=summarize_replay, touch=summarize_touch, probe=summarize_probe,
                      pairs=lambda *a: None)

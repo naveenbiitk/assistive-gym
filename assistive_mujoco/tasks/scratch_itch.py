@@ -425,19 +425,12 @@ class ScratchItchEnv(AssistiveMujocoEnv):
         # servos hold the initial pose (each driven joint's own angle)
         d.ctrl[self.robot_actuators] = d.qpos[self.sim.model.jnt_qposadr[self.sim.model.actuator_trnid[self.robot_actuators, 0]]]
         self.generate_target()
+        if self.servo_rule == 'coupled':
+            # the servo rows are part of the state's constraint solve: set them before forward()
+            self._set_episode_servos(draws['strength'])
         self.sim.forward()
-        # servos: robot as upstream Robot (gain 0.05, force 1; the Stretch's own lists); human as
-        # setup_joints, or a tremor human as take_step drives it (gain 0.05, force 1, targets in
-        # update_human_targets)
-        self.set_servo_gains(self.robot_actuators, self.robot.servo_rate, self.robot.servo_force_limit)
-        if not self.robot.gravcomp:
-            self._servo_gravity_feedforward()
-        if self.impairment == 'tremor':
-            self.set_servo_gains(self.human_actuators, HUMAN_TREMOR_GAIN / self.robot.pybullet_timestep,
-                                 HUMAN_TREMOR_FORCE)
-        else:
-            self.set_servo_gains(self.human_actuators, HUMAN_REACTIVE_GAIN / self.robot.pybullet_timestep,
-                                 HUMAN_REACTIVE_FORCE * draws['strength'])
+        if self.servo_rule != 'coupled':
+            self._set_episode_servos(draws['strength'])   # card #85's order, kept for its numbers
         self.refresh_servo_damping()
         self.prev_target_contact_pos = np.zeros(3)
         self.render_human()  # the state is final here; _get_obs only reads it
@@ -689,6 +682,22 @@ class ScratchItchEnv(AssistiveMujocoEnv):
         mujoco.mj_forward(m, d)
         dofs = m.jnt_dofadr[m.actuator_trnid[self.robot_actuators, 0]]
         m.actuator_biasprm[self.robot_actuators, 0] = d.qfrc_bias[dofs] - d.qfrc_gravcomp[dofs]
+
+    def _set_episode_servos(self, strength):
+        """Servos: robot as upstream's Robot (gain 0.05, force 1; the Stretch's own lists); human as
+        setup_joints, or a tremor human as take_step drives it (gain 0.05, force 1, targets in
+        update_human_targets). A robot with gravity (the Stretch) gets card #68's gravity feedforward
+        under the ``independent`` rule only: a ``coupled`` servo is a velocity constraint that supplies
+        the holding force itself, up to its limit, as Bullet's motor does."""
+        self.set_servo_gains(self.robot_actuators, self.robot.servo_rate, self.robot.servo_force_limit)
+        if not self.robot.gravcomp and self.servo_rule != 'coupled':
+            self._servo_gravity_feedforward()
+        if self.impairment == 'tremor':
+            self.set_servo_gains(self.human_actuators, HUMAN_TREMOR_GAIN / self.robot.pybullet_timestep,
+                                 HUMAN_TREMOR_FORCE)
+        else:
+            self.set_servo_gains(self.human_actuators, HUMAN_REACTIVE_GAIN / self.robot.pybullet_timestep,
+                                 HUMAN_REACTIVE_FORCE * strength)
 
     def update_human_targets(self):
         """Upstream take_step for a tremor human: the seated pose plus the tremor offsets, with
