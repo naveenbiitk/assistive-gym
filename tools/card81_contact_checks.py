@@ -23,15 +23,21 @@ Parts (files written into --out; an existing file is never overwritten):
           Card #84's scripted touch, replayed: from upstream's reset state of seeds 0-9 (card #84 resets.jsonl: human
           draws, robot joint angles, target), the port is sent exactly the actions upstream's IK sent
           (upstream_contact.py touch part, up_touch.csv). Forces per step (env read) and per substep.
+  pairs   pairs_<variant>.txt
+          The forces protocol, counting contacts per robot/tool-human geom pair by geom type (which colliders give
+          two contacts with and without multi-contact CCD).
   probe   probe_<variant>.csv, probe_summary_<variant>.txt
           Prescribed motion on the upper arm of upstream's seed-0 person (female, no impairment) at its itch target:
           a free copy of the tool (tip first along the surface normal) or of Jaco link 6 (lying along the arm,
           pressing with its side) is set before every 0.02 s physics step to a pose on the normal and a velocity
           along it: from 1 cm away in at v to depth D past first touch, held 25 steps, back out. Same schedule,
-          geometry, masses and inertia as upstream_contact.py's probe. Right arm live (the env's servos) or locked
-          (armature 1e6 on its joints). Per physics step: normal force on the human, contacts, penetration.
+          geometry, masses and inertia as upstream_contact.py's probe (the tool gets upstream's mass properties,
+          TOOL_*). Right arm live (the env's servos; no joint clamp, as upstream's probe steps Bullet directly) or
+          locked (armature 1e6 on its joints). Per physics step: normal force on the human, contacts and penetration
+          of that step, then positions after it (as upstream reads them after stepSimulation).
           Free mode: the probe starts 1 cm away moving at v toward the arm and is then left to the simulator for 50
-          steps with a constant 2 N push along -n at its centre of mass: impact and resting contact.
+          steps with a constant 2 N push along -n at the point upstream pushes (its base inertial frame: the tool's
+          handle centre, link 6's centre of mass), with the matching torque about the centre of mass.
 
 Variants (--variant) change contact settings of the compiled model before anything is stepped; see apply_variant.
 'default' is the env as built; 'stock' puts MuJoCo's default solref, solimp and friction back on the robot, tool and
@@ -41,6 +47,7 @@ the human's right arm (armature 1e6).
 """
 import argparse
 import csv
+import gzip
 import json
 import os
 import sys
@@ -71,11 +78,31 @@ REFERENCE = os.environ.get('ASSISTIVE_UPSTREAM_REFERENCE')
 UPSTREAM = None
 
 
+def _existing(path):
+    """``path`` or, failing that, ``path + '.gz'`` (the hub keeps large CSVs gzipped); None if neither exists."""
+    for p in (path, path + '.gz'):
+        if os.path.exists(p):
+            return p
+    return None
+
+
+def open_text(path):
+    """Open a CSV for reading, plain or gzipped (``path`` or ``path + '.gz'``)."""
+    found = _existing(path)
+    if found is None:
+        raise FileNotFoundError('%s (or %s.gz)' % (path, path))
+    if found.endswith('.gz'):
+        return gzip.open(found, 'rt', newline='')
+    return open(found, newline='')
+
+
 def upstream_file(name):
-    """Path of an upstream_contact.py output file in one of the --upstream folders, or None."""
+    """Path of an upstream_contact.py output file (plain or .gz) in one of the --upstream folders, or None."""
     for folder in (UPSTREAM or '').split(','):
-        if folder and os.path.exists(os.path.join(folder, name)):
-            return os.path.join(folder, name)
+        if folder:
+            found = _existing(os.path.join(folder, name))
+            if found is not None:
+                return found
     return None
 
 # probe protocol: identical to upstream_contact.py
@@ -85,10 +112,22 @@ GAP0 = 0.01
 HOLD_STEPS = 25
 AWAY_STEPS = 5
 FREE_STEPS = 50                    # free mode: 1 s
-PUSH = 2.0                         # free mode: constant push along -n at the centre of mass, N
+PUSH = 2.0                         # free mode: constant push along -n at upstream's load point (see below), N
 LINK6_MASS = 0.463
 LINK6_COM = (0.0, 0.0497208855, -0.0028562765)
 LINK6_INERTIA = (0.0004321316048, 9.26e-05, 0.0004321316048)
+# The probe tool gets upstream's mass properties (card #81 run 3, review finding 1), so both simulators push the
+# same body. Upstream's free tool_scratch.urdf has three links of 0.1 kg with their centres of mass at the handle
+# centre (handle, and the shaft link, whose inertial origin is its joint frame) and at the tip (0.075 m along x).
+# Bullet replaces the URDF's 1 kg m^2 tensors by its own from the collision shapes (card #84 bodies.csv: handle
+# 4.16667e-5 x 3; shaft 1.126675e-5, 3.176683e-5, 3.176675e-5; tip 4e-6 x 3). Together: COM 0.025 m along x from
+# the handle centre, inertia about it (Ixx, Iyy, Izz) = the sum of the three + 0.1 kg x (0.025^2 + 0.025^2 + 0.05^2)
+# on y and z. The port's own tool puts the shaft's mass at the shaft's centre (COM 0.0417 m from the handle centre).
+TOOL_MASS = 0.3
+TOOL_COM = (0.025, 0.0, 0.0)
+TOOL_INERTIA = (5.693342e-05, 4.524335e-04, 4.524334e-04)
+# Upstream applies the free-mode push at the probe's base inertial frame (p.getBasePositionAndOrientation): for the
+# tool that is the handle centre (the body frame origin here), for link 6 its centre of mass.
 
 
 def schedule(v, depth, dt):
@@ -324,15 +363,58 @@ def check_forces(out, variant, seeds=range(100), steps=200, prefix='forces', ref
         summarize_replay(out, variant)
 
 
+def check_pairs(out, variant, seeds=range(100), steps=200):
+    """Contacts per geom pair on the human by geom type: the forces protocol (random actions, every substep), counting
+    for each robot/tool-human geom pair in contact how many contacts MuJoCo made for it. Shows which colliders give
+    more than one contact with and without multi-contact CCD (review finding 3)."""
+    env = ScratchItchJacoEnv()
+    m = env.sim.model
+    tname = lambda g: mujoco.mjtGeom(int(m.geom_type[g])).name.replace('mjGEOM_', '').lower()
+    human = set(env.human_geoms)
+    hist = Counter()        # (robot/tool geom type, human geom type, contacts in the pair) -> pair-substeps
+    multi = Counter()       # (robot/tool geom, human geom) with 2 or more contacts -> pair-substeps
+    for s in seeds:
+        env.reset(seed=s)
+        after_reset(env, variant)
+        actions = np.random.RandomState(s).uniform(-1, 1, size=(steps, 7)).astype(np.float32)
+        try:
+            for k in range(steps):
+                env.sim._card81_substeps = []
+                env.step(actions[k])
+                for sub in env.sim._card81_substeps:
+                    for (g1, g2), cnt in sub['pairs'].items():
+                        hg, og = (g1, g2) if g1 in human else (g2, g1)
+                        hist[(tname(og), tname(hg), cnt)] += 1
+                        if cnt >= 2:
+                            multi[(m.geom(og).name or m.body(int(m.geom_bodyid[og])).name,
+                                   m.geom(hg).name or m.body(int(m.geom_bodyid[hg])).name)] += 1
+        except SimulationUnstable:
+            pass
+    env.close()
+    lines = ['# contacts per robot/tool-human geom pair, variant %s; %d seeds x %d random steps, every substep'
+             % (variant, len(seeds), steps),
+             '# robot/tool geom type, human geom type, contacts in the pair: pair-substeps']
+    for key in sorted(hist):
+        lines.append('%s - %s, %d contact(s): %d' % (key + (hist[key],)))
+    lines.append('# pairs with 2 or more contacts (geom or body names): pair-substeps')
+    for key, c in multi.most_common():
+        lines.append('%s - %s: %d' % (key + (c,)))
+    with open_new(out, 'pairs_%s.txt' % variant) as f:
+        f.write('\n'.join(lines) + '\n')
+    print('\n'.join(lines))
+
+
 def check_replay(out, variant, seeds=range(20)):
     check_forces(out, variant, seeds=seeds, prefix='replay', refs=reference_resets())
 
 
 def summarize_replay(out, variant):
-    rows = list(csv.DictReader(open(os.path.join(out, 'replay_%s.csv' % variant))))
+    with open_text(os.path.join(out, 'replay_%s.csv' % variant)) as f:
+        rows = list(csv.DictReader(f))
     up = {}
     if upstream_file('up_forces.csv'):
-        up = {r['seed']: r for r in csv.DictReader(open(upstream_file('up_forces.csv')))}
+        with open_text(upstream_file('up_forces.csv')) as f:
+            up = {r['seed']: r for r in csv.DictReader(f)}
     lines = ['# random actions (RandomState(s)) from upstream reset states, port variant %s / upstream; per seed:' % variant,
              '# peak env read, peak any substep, steps with contact (env read), peak tool force (env read); '
              'start clearance of the port robot from the person']
@@ -367,9 +449,9 @@ def _stats(vals):
 
 
 def summarize_forces(out, variant):
-    with open(os.path.join(out, 'forces_%s.csv' % variant)) as f:
+    with open_text(os.path.join(out, 'forces_%s.csv' % variant)) as f:
         rows = list(csv.DictReader(f))
-    with open(os.path.join(out, 'forces_steps_%s.csv' % variant)) as f:
+    with open_text(os.path.join(out, 'forces_steps_%s.csv' % variant)) as f:
         steps = list(csv.DictReader(f))
     col = lambda k: [float(r[k]) for r in rows]
     near = [r for r in rows if float(r['init_human_clearance']) < 0.05]
@@ -451,7 +533,7 @@ def check_touch(out, variant, seeds=range(10)):
     path = upstream_file('up_touch.csv')
     if path is None:
         raise SystemExit('needs upstream_contact.py touch output (--upstream)')
-    with open(path) as f:
+    with open_text(path) as f:
         up = list(csv.DictReader(f))
     env = ScratchItchJacoEnv()
     head = ['seed', 'phase', 'step', 'env_force_on_human', 'env_tool_force', 'last_substep_force', 'max_substep_force',
@@ -486,7 +568,7 @@ def check_touch(out, variant, seeds=range(10)):
 
 
 def summarize_touch(out, variant):
-    with open(os.path.join(out, 'touch_%s.csv' % variant)) as f:
+    with open_text(os.path.join(out, 'touch_%s.csv' % variant)) as f:
         rows = list(csv.DictReader(f))
     lines = ['# card #84 touch: upstream actions replayed in the port from upstream reset states, variant %s' % variant,
              '# per seed: port / upstream. hold = mean of the 20 hold steps (env read)']
@@ -534,6 +616,11 @@ class ProbeEnv(ScratchItchJacoEnv):
         pt = spec.body('probe_tool/scratcher')
         pt.add_freejoint()
         pt.gravcomp = 1.0
+        pt.explicitinertial = True        # upstream's mass properties (TOOL_*), not the geoms'
+        pt.mass = TOOL_MASS
+        pt.ipos = list(TOOL_COM)
+        pt.iquat = [1, 0, 0, 0]
+        pt.inertia = list(TOOL_INERTIA)
         # probe 2: link 6 (the robot's collision mesh, URDF mass and inertia)
         mesh = [m_.name for m_ in spec.meshes if m_.name.endswith('wrist_spherical_2')][0]
         p6 = spec.worldbody.add_body(name='probe_link6', pos=[-5, 5, 1])
@@ -593,9 +680,24 @@ def check_probe(out, variant, **_):
              'link6': lambda s: P + n * (0.12 + s) - 0.05 * y6}
     human = set(env.human_geoms)
 
-    def com_at(name, s):
+    # the point upstream pushes at and reports positions of: its base inertial frame (tool: the handle centre,
+    # the body frame origin here; link 6: the centre of mass)
+    ref_local = {'tool': np.zeros(3), 'link6': m.body_ipos[bodies['link6']].copy()}
+
+    def ref_at(name, s):
         R = R_tool if name == 'tool' else R6
-        return frame[name](s) + R @ m.body_ipos[bodies[name]]
+        return frame[name](s) + R @ ref_local[name]
+
+    def ref_now(name):
+        b = bodies[name]
+        return d.xpos[b] + d.xmat[b].reshape(3, 3) @ ref_local[name]
+
+    def push(name):
+        """Constant PUSH along -n at the reference point: force, plus its torque about the centre of mass."""
+        b = bodies[name]
+        F = -n * PUSH
+        d.xfrc_applied[b, :3] = F
+        d.xfrc_applied[b, 3:] = np.cross(ref_now(name) - d.xipos[b], F)
 
     def place(name, s, v):
         for k in bodies:
@@ -639,7 +741,11 @@ def check_probe(out, variant, **_):
     saved = (d.qpos.copy(), d.qvel.copy(), d.act.copy(), d.ctrl.copy(), d.time, d.qacc_warmstart.copy())
     q_arm0 = d.qpos[arm_qadr].copy()
     meta = {'variant': variant, 'target_pos': P.tolist(), 'normal': n.tolist(), 'tool_quat_wxyz': quats['tool'].tolist(),
-            'link6_quat_wxyz': quats['link6'].tolist()}
+            'link6_quat_wxyz': quats['link6'].tolist(),
+            'tool_mass_com_inertia': [float(m.body_mass[bodies['tool']])] + m.body_ipos[bodies['tool']].tolist()
+            + m.body_inertia[bodies['tool']].tolist(),
+            'link6_mass_com_inertia': [float(m.body_mass[bodies['link6']])] + m.body_ipos[bodies['link6']].tolist()
+            + m.body_inertia[bodies['link6']].tolist()}
     for k in bodies:
         meta['touch_offset_' + k] = touch_offset(k)
     armature0 = m.dof_armature.copy()
@@ -668,12 +774,14 @@ def check_probe(out, variant, **_):
                                 plan = schedule(v, depth, m.opt.timestep)
                             else:
                                 place(name, s0 + GAP0, v)
-                                d.xfrc_applied[body, :3] = -n * PUSH     # at the centre of mass
                                 plan = [('free', float('nan'), float('nan'))] * FREE_STEPS
-                            com_touch = com_at(name, s0)
+                            ref_touch = ref_at(name, s0)
                             for k, (phase, dep, vel) in enumerate(plan, start=1):
                                 if mode == 'prescribed':
                                     place(name, s0 - dep, vel)
+                                else:
+                                    mujoco.mj_kinematics(m, d)     # positions of the state the step starts from
+                                    push(name)
                                 mujoco.mj_step(m, d)
                                 ftot = flimb = 0.0
                                 nc = npos = 0
@@ -698,6 +806,9 @@ def check_probe(out, variant, **_):
                                     hb.add(m.body(int(m.geom_bodyid[hg])).name)
                                     if m.geom_bodyid[hg] == env.limb:
                                         flimb += f6[0]
+                                # positions after the step, as upstream reads them after stepSimulation (mj_step
+                                # leaves xpos at the state it started from); contacts above are the step's own
+                                mujoco.mj_kinematics(m, d)
                                 Rl = limb_frame(env)
                                 Pnow = d.xpos[env.limb] + Rl @ local
                                 w.writerow(['port', name, arm_mode, mode, v, depth, k, phase, '%.5f' % dep, '%.4f' % vel,
@@ -705,7 +816,7 @@ def check_probe(out, variant, **_):
                                             '%.6f' % (min(dists) if dists else float('nan')), ' '.join(sorted(hb)),
                                             '%.6f' % np.linalg.norm(Pnow - P),
                                             '%.6f' % np.abs(d.qpos[arm_qadr] - q_arm0).max(),
-                                            '%.6f' % ((d.xipos[body] - com_touch) @ -n)])
+                                            '%.6f' % ((ref_now(name) - ref_touch) @ -n)])
                             d.xfrc_applied[:] = 0
     m.dof_armature[:] = armature0
     with open(os.path.join(out, 'probe_meta_%s.json' % variant), 'w') as f:
@@ -715,10 +826,12 @@ def check_probe(out, variant, **_):
 
 
 def summarize_probe(out, variant):
-    rows = list(csv.DictReader(open(os.path.join(out, 'probe_%s.csv' % variant))))
+    with open_text(os.path.join(out, 'probe_%s.csv' % variant)) as f:
+        rows = list(csv.DictReader(f))
     up = []
     if upstream_file('up_probe.csv'):
-        up = list(csv.DictReader(open(upstream_file('up_probe.csv'))))
+        with open_text(upstream_file('up_probe.csv')) as f:
+            up = list(csv.DictReader(f))
     key = lambda r: (r['probe'], r['arm'], r['mode'], r['speed'], r['depth'])
     keys = sorted(set(key(r) for r in rows), key=lambda k: (k[2], k[0], k[1], float(k[3]), float(k[4])))
     f = lambda rs, ph=None: [float(r['force_on_human']) for r in rs if ph is None or r['phase'] in ph]
@@ -726,8 +839,10 @@ def summarize_probe(out, variant):
              '# prescribed: peak = largest force before the hold ends; hold = mean over the last 10 of 25 hold steps;'
              ' impulse = sum of force x dt over approach and hold',
              '# free: the first 10 steps (0.2 s) are the impact: largest force, impulse (sum of force x dt), deepest point'
-             ' (centre of mass past first touch, m); then the mean force and depth over the last 10 of 50 steps (push 2 N;'
-             ' link 6 rolls off the round arm in both simulators, so its last steps are not a resting contact)',
+             ' (reference point past first touch along -n, m; the reference point is where upstream pushes and reads'
+             ' positions: the tool\'s handle centre, link 6\'s centre of mass); then the mean force and depth over the last'
+             ' 10 of 50 steps (push 2 N; link 6 rolls off the round arm in both simulators, so its last steps are not a'
+             ' resting contact); arm moved = largest movement of the arm\'s touched point over the 50 steps (1 s), m',
              '# contacts = most contacts at once']
     for k in keys:
         a = [r for r in rows if key(r) == k]
@@ -740,9 +855,10 @@ def summarize_probe(out, variant):
         else:
             depth = lambda rs: [float(r['com_past_touch_m']) for r in rs]
             stat = lambda rs: (max(f(rs)[:10]), sum(f(rs)[:10]) * dt, max(depth(rs)[:10]), float(np.mean(f(rs)[-10:])),
-                               float(np.mean(depth(rs)[-10:])), max(int(r['n_contacts']) for r in rs[:10]))
+                               float(np.mean(depth(rs)[-10:])), max(int(r['n_contacts']) for r in rs[:10]),
+                               max(float(r['limb_point_moved_m']) for r in rs))
             fmt = ('%s %s %s v %s | impact peak %.2f / %.2f N; impulse %.4f / %.4f N s; deepest %.4f / %.4f m; '
-                   'last 10 steps: force %.3f / %.3f N, depth %.4f / %.4f m; contacts %d / %d')
+                   'last 10 steps: force %.3f / %.3f N, depth %.4f / %.4f m; contacts %d / %d; arm moved %.5f / %.5f m')
         sa = stat(a)
         sb = stat(b) if b else (float('nan'),) * len(sa)
         vals = [x for pair in zip(sa, sb) for x in pair]
@@ -753,7 +869,7 @@ def summarize_probe(out, variant):
     print('\n'.join(lines))
 
 
-CHECKS = dict(forces=check_forces, replay=check_replay, touch=check_touch, probe=check_probe)
+CHECKS = dict(forces=check_forces, replay=check_replay, touch=check_touch, probe=check_probe, pairs=check_pairs)
 
 
 def main():
@@ -769,7 +885,8 @@ def main():
     args = ap.parse_args()
     REFERENCE, UPSTREAM = args.reference, args.upstream
     os.makedirs(args.out, exist_ok=True)
-    summaries = dict(forces=summarize_forces, replay=summarize_replay, touch=summarize_touch, probe=summarize_probe)
+    summaries = dict(forces=summarize_forces, replay=summarize_replay, touch=summarize_touch, probe=summarize_probe,
+                     pairs=lambda *a: None)
     for variant in args.variant.split(','):
         for name in args.only.split(','):
             if args.summarize:
