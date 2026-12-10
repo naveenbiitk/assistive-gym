@@ -225,7 +225,8 @@ class ScratchItchEnv(AssistiveMujocoEnv):
         degrees) the right hand rests next to the Jaco's link 1 and link 2; link 2 turns about
         joint 2, whose axis is horizontal, so many arm poses move it away, but on some seeds
         none that reaches the target keeps it 5 cm away, and on a few the hand is inside link 1
-        (which only turns about the vertical joint-1 axis) whatever the arm does. Those resets
+        (which only turns about the vertical joint-1 axis) at every joint-1 angle of a 5 degree
+        grid (card #85 run 3 probe). Those resets
         start closer, and ``info['human_clearance']`` reports the whole robot's clearance.
 
         Returns (reached, q or None, restarts used); the model holds q's kinematics (or the

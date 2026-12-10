@@ -218,7 +218,7 @@ def test_1000_random_steps(env):
 def test_substep_hook_sees_the_forces_of_every_substep(shared_env):
     """Simulator.on_substep runs once per physics substep (5 per control step). Seed 0 starts
     with the hand touching link 1 (MOUNT_CONTACT_SEEDS): the first substep applies the reset
-    state's force, and the contact is pushed apart within the first control step, so the
+    state's force, and the force falls within the first control step, so the
     end-of-step sample alone would miss it (card #85 review, finding 2)."""
     env = shared_env
     env.reset(seed=0)

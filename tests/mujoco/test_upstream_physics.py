@@ -310,8 +310,8 @@ def test_observation_uses_the_tool_tip_link(env):
 # --------------------------------------------------------------------------- force bound
 def test_force_bound_100_seeds_200_random_steps(shared_env):
     """100 seeds x 200 random steps: no NaN, no unstable step, total force on the person under
-    1000 N (card #44's threshold) in every physics substep, the reset transient included (the
-    first substep applies the reset state's contact force). Forces are read after each substep
+    1000 N (card #44's threshold) in every physics substep, the reset transient of these seeds
+    included (the first substep applies the reset state's contact force). Forces are read after each substep
     (``Simulator.on_substep``), not only at the end of each control step (card #85 review,
     finding 2). Measured peaks: experiments/2026-12-09-card85-upstream-physics.md in the hub."""
     env = shared_env

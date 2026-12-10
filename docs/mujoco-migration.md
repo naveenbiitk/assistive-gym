@@ -290,19 +290,19 @@ rest are choices.
    start touching (link 1 on all 53, link 2 also on 23; penetration up to 3.6 cm; target
    reached on 50), all `limits` with `limit_scale` 0.503–0.676. On those 53, none of the
    100 restarts' solutions was contact-free. Link 1 moves only with joint 1, and on 23 of
-   the 53 no joint-1 angle (5° grid) clears it, so these must start in contact whatever the
-   arm does; on the other 30 some joint-1 angle clears link 1 (ignoring the IK target and
+   the 53 no joint-1 angle on a 5° grid clears it, so on that grid no arm pose avoids the
+   contact; on the other 30 some joint-1 angle clears link 1 (ignoring the IK target and
    the other links), so a contact-aware IK might find more contact-free starts (hub probe
    `experiments/files/2026-12-09-card85-run3-probes/link1_sweep.py`, output
    `link1_sweep.csv`). Upstream starts such resets in contact as well (its seed 15,
    `limits` 0.527, touches Jaco links 1 and 2: Codex review's spot check; card #84's seed
    15 has contact on all 200 steps). The contact force in the reset state reaches 299.5 N
-   (seed 831). It acts in the first physics substep and is pushed apart within the first
-   control step: on the 53 touching resets the first substep applies up to 300.3 N, the
-   state after step 1 holds at most 0.58 N, and no later substep in 200 random steps
+   (seed 831). It acts in the first physics substep and falls within the first control step:
+   on the 53 touching resets the first substep applies up to 300.3 N (substeps 2–5 of step 1
+   up to 180.8 N), the state after step 1 holds at most 0.58 N (0 N on 22 of them), and no later substep in 200 random steps
    exceeds 12.51 N (hub probe `reset_transient.py`, output `reset_transient.csv`, same
    folder; section 5).
-   The moving links and tool keep at least 8.4 cm. Reset time: mean 0.434 s, 0.958 s on the
+   The moving links and tool keep at least 8.4 cm. Reset time: mean 0.434 s, 0.956 s on the
    resets within 5 cm (they use all 100 restarts).
 9. **Random draws after the IK** differ (the IK consumes different numbers), so for the
    same seed the target point on the arm differs. The parity tests replay upstream's human
@@ -382,7 +382,7 @@ will apply. Card #84 read upstream's once per control step too, as `info['total_
 (`getContactPoints` after the step's last `stepSimulation`: the forces of that last substep;
 card #84 `make_reference.py` `part_forces`), so the step-end rows compare one sample per control
 step on both sides, though not exactly the same instant (the last substep's force upstream, the
-next state's in the port). A contact that is pushed apart within one control step does not show in
+next state's in the port). A contact force that falls within one control step does not show in
 those samples (card #85 review, finding 2: run 2 reported only them). The "every substep"
 rows read the forces that acted during each physics substep (`Simulator.on_substep`), the
 reset state's contact force included (it acts in the first substep). Upstream has no
@@ -430,7 +430,7 @@ regression bound, not a parity claim (difference 2).
   the impairment says (reactive 0.5 s⁻¹ and 1 N m × strength; tremor 2.5 s⁻¹, 1 N m,
   alternating targets); `kv` follows the configuration.
 * **Force bound**: 100 seeds × 200 random steps, total force on the person under 1000 N in
-  every physics substep, the reset transient included (`test_force_bound_100_seeds_200_random_steps`,
+  every physics substep, the reset transient of seeds 0–99 included (`test_force_bound_100_seeds_200_random_steps`,
   forces read through `Simulator.on_substep`; measured 35.61 N at seed 0's reset, 22.95 N
   after the first step, 8.05 N at control-step ends).
 * **Initial-pose IK** (card #67's criteria, with difference 8): every reset keeps the moving
@@ -473,14 +473,15 @@ regression bound, not a parity claim (difference 2).
 ## 8. Follow-up cards this implies
 
 Existing: #84 reference values from the original Assistive Gym, #85 ScratchItchJaco on the
-original physics (done), #68 robots, #69 human, #70 Feeding/Drinking, #71
+original physics (this document; in review), #68 robots, #69 human, #70 Feeding/Drinking, #71
 BedBathing/ArmManipulation, #72 Dressing, #73 PPO 3 × 1M MuJoCo vs PyBullet, #74
 packaging/CI/legacy.
 New, filed from card #67 into the inbox:
 
 * Contact-force calibration MuJoCo vs PyBullet: compare force distributions under the
-  same random-action protocol over full episodes, choose `solref`/`solimp` (and decide
-  whether the 1000 N limit is the right test when contact happens).
+  same random-action protocol over full episodes, choose `solref`/`solimp` and friction
+  (upstream's pairs have 0.25, the port's 1.0; difference 1), and decide whether the
+  1000 N limit is the right test when contact happens. Now card #81.
 * Rendering and a viewer for the MuJoCo envs (`rgb_array`, `env_viewer` equivalent).
 
 New, filed from card #85 into the inbox:
