@@ -493,7 +493,7 @@ New, filed from card #67 into the inbox:
   1000 N limit is the right test when contact happens. Done as card #81
   (`docs/mujoco-contact.md`): settings in `core/contact.py`; the 1000 N bound only catches
   blow-ups. Its finding for #102: the port's servos give way under contact (the person's arm
-  moves 10–12.6 cm under a 2 N push, upstream's at most 0.3 mm), and that, not the contact
+  moves 31–32 mm under a 2 N push, upstream's at most 0.3 mm), and that, not the contact
   settings, is the largest cause found for the port's lower forces, so #102 should cover the
   person's servos too.
 * Rendering and a viewer for the MuJoCo envs (`rgb_array`, `env_viewer` equivalent).

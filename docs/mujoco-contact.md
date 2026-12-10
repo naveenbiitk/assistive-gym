@@ -121,7 +121,7 @@ to 2.4 rad in the touch, so later steps compare different motions.
 | Force read timing | port: last substep vs the state after the step; upstream reads the last substep (equal on all 20,000 steps) | port 10.73 against 8.55 N at the peak. This explains at most a fifth of the gap, not half. The env keeps its read (card #85's choice). |
 | `solref` / `solimp` | probe and env variants above; `solimp` 0.99 (variant `imp0.99`) | impulses and resting load already agree. `imp0.99`: replay 0.56, touch 0.80, random-action peak 9.15 N. Not a cause. |
 | Friction (1.0 vs 0.25) | `stock` vs chosen | random-action peak 9.93 → 8.55 N, contact steps 584 → 376, replay 0.54 → 0.58, touch 0.65 → 0.81. Changes how long contacts last, not the gap. Chosen for parity anyway. |
-| **Servo emulation** (difference 2 of the migration doc) | probe with the live arm; diagnostic variants with the robot's (`rkv20`), the person's (`hkv20`) or both servos' `kv` and `kp` × 20 (same velocity target) | live arm: the port's arm gives way 10–12.6 cm under 2 N, upstream's at most 0.3 mm. Stiffer servos raise the env forces towards upstream's, more than anything else tried: replay ratio 0.69 / 0.62 / 0.94; touch 1.03 / 1.18 / 1.01; random actions, 90th percentile 2.96 / 4.43 / 4.96 N and contact steps 197 / 705 / 672 (chosen 3.37 N and 376; upstream 8.17 N and 973). **The largest cause found, but not the whole gap** (below). |
+| **Servo emulation** (difference 2 of the migration doc) | probe with the live arm; diagnostic variants with the robot's (`rkv20`), the person's (`hkv20`) or both servos' `kv` and `kp` × 20 (same velocity target) | live arm under the tool's 2 N push: the touched point of the port's arm moves 31–32 mm in 1 s, upstream's at most 0.3 mm. Stiffer servos raise the env forces towards upstream's, more than anything else tried: replay ratio 0.69 / 0.62 / 0.94; touch 1.03 / 1.18 / 1.01; random actions, 90th percentile 2.96 / 4.43 / 4.96 N and contact steps 197 / 705 / 672 (chosen 3.37 N and 376; upstream 8.17 N and 973). **The largest cause found, but not the whole gap** (below). |
 
 How the servo emulation lowers the forces:
 
@@ -130,9 +130,13 @@ How the servo emulation lowers the forces:
 * The port's servo is `τ = clip(kp (q* − q) − kv q̇, ±limit)` with `kv = I_j / 0.02 s` and
   `kp = 2.5 s⁻¹ × kv`. A blocked joint pushes with only `kp × error`, which for the light
   joints is far below the limit.
-* The person's live arm does the same in reverse. Under the probe's 2 N push, upstream's arm
-  stays within 0.3 mm. The port's arm gives way by 10.0–12.6 cm in 1 s, so the force on it
-  falls to 0.75–1.00 N (tool, live arm, free mode, `port/probe_summary_default.txt`).
+* The person's live arm does the same in reverse. Under the probe's 2 N tool push, the touched
+  point of upstream's arm moves at most 0.29 mm (0.0013 rad). The port's moves 31–32 mm
+  (0.10–0.11 rad of arm joint angle) in 1 s, and after 0.36–0.44 s the tool starts to slip off
+  it, so the mean force over the last 10 steps is 0.75–1.00 N against upstream's 2.00 N
+  (`port/probe_default.csv`, columns `limb_point_moved_m`, `arm_q_moved_rad`). Card #85 run 4's
+  clamp of the person's joints at their limits (commits `3df79af` and `a2b4ad9`, not merged
+  when this was written) leaves these numbers unchanged: the arm does not reach a limit.
 * With the same actions the two arms also take different paths (card #85: up to 0.14 rad in
   free space; up to 2.4 rad in the touch replay once in contact), and different paths make
   different contacts.
