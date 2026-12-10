@@ -35,12 +35,15 @@ REF_DIR = os.environ.get('ASSISTIVE_UPSTREAM_REFERENCE', BUNDLED_DIR)
 TOL_POS = 1e-6          # m, for values set rather than simulated
 TOL_ANGLE = 1e-6        # rad, for values set rather than simulated
 TOL_LIMIT = 1e-5        # rad, joint limits: the generated asset XML stores 6 significant digits
-# rad, free-space arm response. Not a parity bound: the port's servos reach upstream's speeds and
-# force-limited accelerations, but Bullet solves all motor constraints together (the other joints
-# hold rigidly) and the port's MuJoCo servos clip each force on its own. Measured on card #85
-# against card #84's sequences: 0.095 (joint steps) and 0.14 (sine); docs/mujoco-migration.md,
-# section 4, difference 2. This catches regressions until the servo emulation is made exact.
-TOL_RESPONSE = 0.15
+# rad, free-space arm response: a parity bound (card #102). With the coupled servo rule (Bullet's
+# motors as bounded velocity rows solved together, docs/mujoco-migration.md section 4,
+# difference 2) the worst joint-angle difference from card #84's sequences is 0.0028 rad (joint
+# steps, 70 steps) and 0.0020 rad (sine, 24 steps); it builds up only while joints 1 and 2
+# accelerate at their force limit, where the port gains about 2 % more speed per step than
+# upstream (mass properties, Bullet's 0.04 link damping; not fully attributed). 0.005 rad is
+# about 1.8 x the largest measured difference and 19 x below card #85's independent servos
+# (0.095 and 0.14 rad, which this bound fails).
+TOL_RESPONSE = 0.005
 
 
 def _path(name):
@@ -259,7 +262,7 @@ def test_bundled_reference_files_match_their_checksums():
 def test_arm_response_matches_reference():
     """The arm's joint angles after each step of card #84's action sequences, from upstream's seed-0
     start pose with seed 0's human draws, while upstream's tool touches nothing. The tolerance is a
-    regression bound, not parity (TOL_RESPONSE)."""
+    parity bound (TOL_RESPONSE)."""
     seqs = _arm_sequences()
     rec0 = next(r for r in _jsonl('resets.jsonl') if int(r['seed']) == 0)
     env = ScratchItchJacoEnv()
@@ -273,7 +276,6 @@ def test_arm_response_matches_reference():
             d.qvel[:] = 0
             d.ctrl[env.robot_actuators] = q0
             env.sim.forward()
-            env.refresh_servo_damping()
             worst[name] = 0.0
             compared = 0
             for r in rows[1:]:

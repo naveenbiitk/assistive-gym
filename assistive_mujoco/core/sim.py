@@ -14,6 +14,15 @@ import numpy as np
 import mujoco
 
 
+_FRICTION_DOF = mujoco.mjtConstraint.mjCNSTR_FRICTION_DOF
+
+# Impedance of the servo rows (card #102): MuJoCo's largest, 0.9999, so a row's regularisation
+# R = (1 - d) / d x its diagonal estimate is 1e-4 of it and the row is nearly hard, as Bullet's motor
+# rows are. Softer rows track worse: at d = 0.99 the arm-response difference from upstream grew
+# from 0.003 to 0.06 rad (hub card #102 record).
+SERVO_SOLIMP = (0.9999, 0.9999, 0.001, 0.5, 2.0)
+
+
 class PhysicsSettingsError(RuntimeError):
     pass
 
@@ -38,6 +47,10 @@ class Simulator:
         self._clamp: Optional[Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = None
         # the model's own joint-limit margins, restored by reset() (set_joint_clamp raises them)
         self._jnt_margin0 = model.jnt_margin.copy()
+        # position servos solved as Bullet's motors (set_servos); per actuator id
+        self.servo_rate = np.zeros(model.nu)
+        self._servo_on = np.zeros(model.nu, dtype=bool)
+        self._servo = None
         self.apply_settings()
 
     # ------------------------------------------------------------------ settings
@@ -61,7 +74,7 @@ class Simulator:
         self.apply_settings()
         self._clamp = None
         self.model.jnt_margin[:] = self._jnt_margin0
-        mujoco.mj_forward(self.model, self.data)
+        self.forward()
 
     # Limit margin of clamped joints (rad). MuJoCo activates a joint-limit constraint only while
     # the distance to the limit is below the joint's margin (default 0), so a joint the clamp has
@@ -111,8 +124,102 @@ class Simulator:
         self.data.qvel[dofadr[out]] = 0.0
         return int(out.sum())
 
+    # ------------------------------------------------------------------ servos (card #102)
+    def set_servos(self, actuator_ids: Sequence[int], rate, force_limit):
+        """Make these joint actuators position motors that work as upstream's PyBullet
+        ``POSITION_CONTROL`` motors do (``btMultiBodyJointMotor``, Zackory bullet3 ``0e932fd``).
+
+        Bullet's motor is one row of its constraint solver: in every physics step it drives the
+        joint velocity to ``rate (q* - q)`` (``rate = positionGain / timestep``, ``q*`` the target,
+        ``q`` the angle at the start of the step) with an impulse of at most ``force x dt``, and
+        the solver finds all motor, contact, joint-limit and weld impulses together. Here each
+        servo is the same row in MuJoCo's solver: a dof friction-loss row, whose force MuJoCo
+        bounds by ``dof_frictionloss`` (set to the force limit), with its reference acceleration
+        replaced before every physics step by ``(rate (q* - q) - qdot) / dt``
+        (:meth:`_servo_reference`), so the row drives the joint velocity to the target velocity
+        within one step unless that needs more than the force limit. MuJoCo's Newton solver
+        then solves every servo together with the contacts, joint limits and welds, as Bullet's
+        solver does. The rows' impedance is :data:`SERVO_SOLIMP` (nearly hard).
+
+        The actuator is kept only to hold the target in ``data.ctrl``: its gains are set to 0,
+        so it applies no force, and its ``forcerange`` records the limit. ``rate`` and
+        ``force_limit`` are scalars or one value per actuator; a force limit of 0 gives no row
+        (Bullet's motor with zero impulse adds none either). Kept by :meth:`reset`; call again
+        to change rates or limits."""
+        m = self.model
+        ids = np.asarray(actuator_ids, dtype=int).ravel()
+        if np.any(m.actuator_trntype[ids] != mujoco.mjtTrn.mjTRN_JOINT):
+            raise ValueError('servos must drive a joint')
+        joints = m.actuator_trnid[ids, 0]
+        if np.any((m.jnt_type[joints] != mujoco.mjtJoint.mjJNT_HINGE) & (m.jnt_type[joints] != mujoco.mjtJoint.mjJNT_SLIDE)):
+            raise ValueError('servos must drive hinge or slide joints')
+        force = np.broadcast_to(np.asarray(force_limit, dtype=np.float64), ids.shape)
+        if np.any(force < 0):
+            raise ValueError('force limits must be >= 0')
+        dofs = m.jnt_dofadr[joints]
+        m.actuator_gainprm[ids, 0] = 0.0
+        m.actuator_biasprm[ids, :3] = 0.0
+        m.actuator_forcerange[ids, 0] = -force
+        m.actuator_forcerange[ids, 1] = force
+        m.dof_frictionloss[dofs] = force
+        m.dof_solimp[dofs] = SERVO_SOLIMP
+        self.servo_rate[ids] = np.broadcast_to(np.asarray(rate, dtype=np.float64), ids.shape)
+        self._servo_on[ids] = True
+        act = np.flatnonzero(self._servo_on)
+        jnt = m.actuator_trnid[act, 0]
+        slot = -np.ones(m.nv, dtype=int)
+        slot[m.jnt_dofadr[jnt]] = np.arange(len(act))
+        self._servo = (act, m.jnt_dofadr[jnt].copy(), m.jnt_qposadr[jnt].copy(), slot)
+
+    @property
+    def has_servos(self) -> bool:
+        return self._servo is not None
+
+    def _servo_reference(self):
+        """Set the servo rows' reference accelerations for the state MuJoCo has just computed
+        (after mj_step1, or mj_fwdVelocity): ``(rate (q* - q) - qdot) / dt``."""
+        act, dof, qadr, slot = self._servo
+        d = self.data
+        rows = np.flatnonzero(d.efc_type[:d.nefc] == _FRICTION_DOF)
+        if rows.size == 0:
+            return
+        k = slot[d.efc_id[rows]]
+        keep = k >= 0               # friction loss of other dofs keeps MuJoCo's own reference
+        rows, k = rows[keep], k[keep]
+        target = self.servo_rate[act[k]] * (d.ctrl[act[k]] - d.qpos[qadr[k]])
+        d.efc_aref[rows] = (target - d.qvel[dof[k]]) / self.timestep
+
+    def physics_step(self):
+        """One physics step (``mj_step``, with the servo rows of :meth:`set_servos`); no joint
+        clamp and no :attr:`on_substep`. :meth:`step` calls it ``n_substeps`` times."""
+        m, d = self.model, self.data
+        if self._servo is None:
+            mujoco.mj_step(m, d)
+            return
+        mujoco.mj_step1(m, d)
+        self._servo_reference()
+        mujoco.mj_step2(m, d)
+
     def forward(self):
-        mujoco.mj_forward(self.model, self.data)
+        """``mj_forward``, with the servo rows' reference accelerations of :meth:`set_servos`, so
+        the constraint forces of the state (contacts included) are those the next physics step
+        applies with the current targets."""
+        m, d = self.model, self.data
+        if self._servo is None:
+            mujoco.mj_forward(m, d)
+            return
+        # mj_forward's stages (engine_forward.c), with the servo reference set after the velocity stage
+        mujoco.mj_fwdPosition(m, d)
+        mujoco.mj_sensorPos(m, d)
+        mujoco.mj_energyPos(m, d)
+        mujoco.mj_fwdVelocity(m, d)
+        mujoco.mj_sensorVel(m, d)
+        mujoco.mj_energyVel(m, d)
+        self._servo_reference()
+        mujoco.mj_fwdActuation(m, d)
+        mujoco.mj_fwdAcceleration(m, d)
+        mujoco.mj_fwdConstraint(m, d)
+        mujoco.mj_sensorAcc(m, d)
 
     def kinematics(self):
         """Positions only (bodies, geoms, sites); enough for poses and distances."""
@@ -130,14 +237,14 @@ class Simulator:
             self.data.ctrl[:] = ctrl
         bad = self.data.warning[mujoco.mjtWarning.mjWARN_BADQACC].number
         for _ in range(self.n_substeps):
-            mujoco.mj_step(self.model, self.data)
+            self.physics_step()
             self.clamp_joints()
             if self.on_substep is not None:
                 self.on_substep()
         if self.data.warning[mujoco.mjtWarning.mjWARN_BADQACC].number != bad:
             # MuJoCo has already reset the state; continuing would hide a physics failure
             raise SimulationUnstable('MuJoCo reported unstable accelerations at time %.4f' % self.data.time)
-        mujoco.mj_forward(self.model, self.data)
+        self.forward()
 
     # ------------------------------------------------------------------ queries
     def body_pose(self, body_id: int) -> Tuple[np.ndarray, np.ndarray]:

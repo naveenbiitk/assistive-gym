@@ -33,8 +33,13 @@ class AssistiveMujocoEnv(gym.Env):
     TIME_STEP = 0.02
     N_SUBSTEPS = 5
     GRAVITY = -9.81
-    # Servo damping: kv = SERVO_DAMPING * M_jj / dt for each position servo, from the joint's
-    # own inertia M_jj at the episode's start (see set_servo_gains).
+    # Position servos (see set_servo_gains). 'coupled' (card #102, the default): Bullet's motors as
+    # bounded velocity rows of MuJoCo's constraint solver, solved together (Simulator.set_servos).
+    # 'independent' (card #85): one position actuator per joint, forces clipped one by one; kept
+    # only to compare with card #85's numbers, not upstream's behaviour.
+    SERVO_RULES = ('coupled', 'independent')
+    SERVO_RULE = 'coupled'
+    # 'independent' only: kv = SERVO_DAMPING * I_j / dt (see refresh_servo_damping).
     SERVO_DAMPING = 1.0
     # Action meaning (reference take_step): clip to [-1, 1], scale by 0.05 (and the robot's
     # action_multiplier), add that delta to the measured joint angles ACTION_REPEAT times
@@ -45,8 +50,11 @@ class AssistiveMujocoEnv(gym.Env):
 
     def __init__(self, robot, task: str, obs_robot_len: int, time_step: float = TIME_STEP,
                  n_substeps: int = N_SUBSTEPS, gravity: float = GRAVITY, render_mode: Optional[str] = None,
-                 width: int = DEFAULT_WIDTH, height: int = DEFAULT_HEIGHT):
+                 width: int = DEFAULT_WIDTH, height: int = DEFAULT_HEIGHT, servo_rule: Optional[str] = None):
         super().__init__()
+        self.servo_rule = self.SERVO_RULE if servo_rule is None else servo_rule
+        if self.servo_rule not in self.SERVO_RULES:
+            raise ValueError('servo_rule must be one of %s, got %r' % (self.SERVO_RULES, servo_rule))
         self.robot = robot
         self.task = task
         self.time_step = float(time_step)
@@ -142,21 +150,27 @@ class AssistiveMujocoEnv(gym.Env):
         """Hook for tasks whose human moves (upstream's tremor targets); called before each control step."""
 
     def set_servo_gains(self, actuator_ids, rate: float, force_limit):
-        """Make position servos that behave like upstream's PyBullet POSITION_CONTROL motor.
+        """Make position servos that behave like upstream's PyBullet POSITION_CONTROL motor:
+        each physics step it drives the joint velocity to ``rate * (target - q)`` with
+        ``rate = positionGain / timestep``, with at most ``force * timestep`` of impulse, solved
+        together with every other motor, contact, limit and weld.
 
-        Bullet's motor is a velocity constraint: each step it drives the joint velocity to
-        ``rate * (target - q)`` with ``rate = positionGain / timestep``, with at most
-        ``force * timestep`` of impulse. A MuJoCo position actuator has
-        ``force = kp (target - q) - kv qdot`` clipped to the force limit, so ``kp = rate kv``
-        aims at the same velocity; ``kv`` (set by :meth:`refresh_servo_damping` before every
-        control step) decides how fast the velocity gets there. This sets rate and force limit."""
+        ``coupled`` rule (the default, card #102): exactly that, as rows of MuJoCo's own
+        constraint solver (:meth:`Simulator.set_servos`). ``independent`` rule (card #85): a
+        position actuator ``force = clip(kp (target - q) - kv qdot, +-force)`` with
+        ``kp = rate kv`` (the same velocity target) and ``kv`` from
+        :meth:`refresh_servo_damping`, each clipped on its own. This sets rate and force limit."""
         ids = np.asarray(actuator_ids, dtype=int)
         self.servo_rate[ids] = rate
+        if self.servo_rule == 'coupled':
+            self.sim.set_servos(ids, rate, force_limit)
+            return
         self.sim.model.actuator_forcerange[ids, 0] = -np.broadcast_to(force_limit, ids.shape)
         self.sim.model.actuator_forcerange[ids, 1] = np.broadcast_to(force_limit, ids.shape)
 
     def refresh_servo_damping(self):
-        """``kv = SERVO_DAMPING * I_j / dt`` and ``kp = rate kv`` for every servo, with ``I_j =
+        """``independent`` rule only (a no-op for ``coupled``, whose servos need no gains):
+        ``kv = SERVO_DAMPING * I_j / dt`` and ``kp = rate kv`` for every servo, with ``I_j =
         1 / (M^-1)_jj`` the inertia joint j feels with all other joints free, at the current
         configuration.
 
@@ -169,6 +183,8 @@ class AssistiveMujocoEnv(gym.Env):
         near singular arm poses (joints 1 and 3 of the Jaco aligned): in both cases the
         servos chattered at up to 12-14 rad/s (card #85 log). Needs the mass matrix of the
         current state (after ``mj_forward``)."""
+        if self.servo_rule == 'coupled':
+            return
         m, d = self.sim.model, self.sim.data
         ids = self.servo_ids
         if len(ids) == 0:

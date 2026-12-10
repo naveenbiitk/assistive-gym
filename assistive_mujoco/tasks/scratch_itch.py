@@ -308,16 +308,12 @@ class ScratchItchEnv(AssistiveMujocoEnv):
         d.qvel[:] = 0
         d.ctrl[self.robot_actuators] = q  # servos hold the initial pose
         self.generate_target()
+        if self.servo_rule == 'coupled':
+            # the servo rows are part of the state's constraint solve: set them before forward()
+            self._set_episode_servos(draws['strength'])
         self.sim.forward()
-        # servos: robot as upstream Robot (gain 0.05, force 1); human as setup_joints, or a tremor
-        # human as take_step drives it (gain 0.05, force 1, targets in update_human_targets)
-        self.set_servo_gains(self.robot_actuators, self.robot.servo_rate, self.robot.motor_force_limit)
-        if self.impairment == 'tremor':
-            self.set_servo_gains(self.human_actuators, HUMAN_TREMOR_GAIN / self.robot.pybullet_timestep,
-                                 HUMAN_TREMOR_FORCE)
-        else:
-            self.set_servo_gains(self.human_actuators, HUMAN_REACTIVE_GAIN / self.robot.pybullet_timestep,
-                                 HUMAN_REACTIVE_FORCE * draws['strength'])
+        if self.servo_rule != 'coupled':
+            self._set_episode_servos(draws['strength'])   # card #85's order, kept for its numbers
         self.refresh_servo_damping()
         self.prev_target_contact_pos = np.zeros(3)
         self.render_human()  # the state is final here; _get_obs only reads it
@@ -326,6 +322,17 @@ class ScratchItchEnv(AssistiveMujocoEnv):
                      'strength': float(draws['strength']), 'human_clearance': float(self.init_human_clearance),
                      'ik_success': bool(self.ik_success),
                      'ik_restarts': int(self.ik_restarts)}
+
+    def _set_episode_servos(self, strength):
+        """Robot servos as upstream's Robot (gain 0.05, force 1); human servos as setup_joints, or a
+        tremor human's as take_step drives them (gain 0.05, force 1, targets in update_human_targets)."""
+        self.set_servo_gains(self.robot_actuators, self.robot.servo_rate, self.robot.motor_force_limit)
+        if self.impairment == 'tremor':
+            self.set_servo_gains(self.human_actuators, HUMAN_TREMOR_GAIN / self.robot.pybullet_timestep,
+                                 HUMAN_TREMOR_FORCE)
+        else:
+            self.set_servo_gains(self.human_actuators, HUMAN_REACTIVE_GAIN / self.robot.pybullet_timestep,
+                                 HUMAN_REACTIVE_FORCE * strength)
 
     def update_human_targets(self):
         """Upstream take_step for a tremor human: the seated pose plus the tremor offsets, with
