@@ -49,11 +49,13 @@ masses, scales and limit scales; `sizes_table.md`):
 * 108 capsule and sphere shapes, the same count as upstream for every body, with equal radius,
   length and offset;
 * joint limits equal; total masses equal;
-* one mass is placed differently, by design: upstream keeps 0.13 m on a helper link at the hips
-  joint (a point mass), and the port puts it on the waist body. Upstream's hips link therefore
-  carries 0.27 m against the port's 0.14 m. Upstream puts each link's centre of mass at its
-  frame with the box inertia of its collision AABB, and the port uses physical centres of mass
-  (card #85, `docs/mujoco-migration.md` section 3).
+* one mass is placed differently, by design: upstream keeps 0.13 × the body mass on a helper
+  link at the hips joint (a point mass), and the port puts it on the waist body. Upstream's hips
+  link therefore carries 0.27 × the body mass against the port's 0.14 × (`sizes_table.md` writes
+  these fractions as "0.13 m", with m the body mass);
+* centres of mass: upstream puts each link's centre of mass at its frame, with the box inertia of
+  its collision AABB, and the port uses physical centres of mass (card #85,
+  `docs/mujoco-migration.md` section 3).
 
 The human has 41 hinge joints (upstream's 42 joints without the fixed joint 24).
 
@@ -138,10 +140,11 @@ change to the emulation (card #102) applies to the human as well.
    fraction of the target swing (range over the last 20 steps / (2 × tremor), the median over
    joints and then seeds). Upstream: 0.128 for the seated right arm, which is exactly Bullet's
    position-motor rule (1 - 0.95⁵) / (1 + 0.95⁵) = 0.128, and 0.111 for the head. Port: 0.08
-   seated and 0.04 lying (`tremor_summary.txt`). The cause is the servo emulation (card #85
-   difference 2): with `kv = I_j / dt` a servo closes half its velocity gap per substep, where
-   Bullet closes all of it. A larger damping factor does not reproduce upstream: 4× gives 0.141
-   and 20× gives 0.749 (seated right arm, 20 seeds, `damping.txt`). Card #102 is replacing the
+   seated and 0.04 lying (`tremor_summary.txt`). The cause is presumably the servo emulation
+   (card #85 difference 2): by its rule, `kv = I_j / dt` closes half a servo's velocity gap per
+   substep, where Bullet's constraint closes all of it. This was not measured on the human. The
+   tremble ratio does depend on the emulation: 4× the damping gives 0.141, and 20× gives 0.749
+   (seated right arm, 20 seeds, `damping.txt`), so no single factor reproduces upstream. Card #102 is replacing the
    emulation, and its change reaches the human through the env's servo lists.
 7. **Bed settle.** With upstream's own joint noise replayed (seeds 0–9), the chest ends within
    17.4 mm (median 7.2 mm) and 9.9° (median 2.0°) of upstream's, 1.4–11.9 mm lower. The leg and
@@ -192,9 +195,10 @@ All from `tools/card69_human_checks.py` (hub `experiments/files/2026-12-10-card6
 * **Set-ups.** 5 s with zero actions, every set-up × impairment × gender, seeds 0–3.
   * Welded bodies do not move, and there is no NaN.
   * Live joints drift at most 0.22 rad (lying tremor).
-  * Peak forces: 26 N lying. 110 N standing with a tremor: at upstream's zero pose the female's
+  * Peak forces: 26 N lying, and 110 N standing with a tremor. At upstream's zero pose the female's
     right forearm starts 16.2 mm inside the hips, and the male's upper arm 7.2 mm inside the chest
-    (`standing_overlaps.txt`, from the hub script `standing_overlaps.py`).
+    (`standing_overlaps.txt`, from the hub script `standing_overlaps.py`). These overlaps are the
+    likely source of the 110 N; the force was not attributed to particular contacts.
 * **Passive checks**, beyond upstream: every joint free and unactuated, under real gravity, for
   5 s (`setups_summary.txt`).
   * Lying, five settle draws per gender: the bed carries 0.980–0.998 of the weight. With 7 of the
@@ -206,8 +210,13 @@ All from `tools/card69_human_checks.py` (hub `experiments/files/2026-12-10-card6
   * The classifier marks 43 % of uniform in-limit arm poses valid.
   * A male arm driven into an invalid pose is reset 356 times in 100 steps and never ends a step
     invalid. A female arm under the same action stays valid.
-* **Control** (`control.txt`). In position mode, action -1 on the elbow moves it 0.04–0.054 rad
-  per step (target 0.25 rad away, motor gain 0.05).
+* **Control** (`control.txt`).
+  * Position mode: action -1 on the elbow moves it 0.04–0.054 rad per step (target 0.25 rad
+    away, motor gain 0.05).
+  * Torque mode: a joint with action 0 gets zero torque, so the rest of the arm is free. The
+    elbow's -1 N m swings the whole arm: the right shoulder x goes from 0.17 to 2.15 rad in 5
+    steps, the joint clamp acts every step, and the elbow angle swings back and forth
+    (`torque_swing.txt`). Torque control was checked only in free space.
 * **Speed** (`speed.txt`). HumanTesting runs at 1031 steps/s, a seated tremor arm at 1748, and a
   lying one at 773, with a 0.073 s reset (the settle).
 * **Unit tests:** `tests/mujoco/test_human_model.py`, `test_human_control.py`,

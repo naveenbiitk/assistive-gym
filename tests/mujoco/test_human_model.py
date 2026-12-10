@@ -64,8 +64,8 @@ def _port_at_upstream_pose(case):
 def test_sizes_match_upstream_create_human(case):
     """Six sizes (both genders, mass, radius_scale, height_scale, limit_scale): every link frame, capsule
     and sphere radius and length, shape offset and joint limit as upstream builds them; masses equal
-    per body except the 0.13 m upstream keeps on a helper link at the hips joint (the port puts it on the
-    waist body), so the totals are equal."""
+    per body except the 0.13 x body mass upstream keeps on a helper link at the hips joint (the port puts
+    it on the waist body), so the totals are equal."""
     model, data, params = _port_at_upstream_pose(case)
     up = {l['link']: l for l in case['links']}
     chest = model.body('chest').id
