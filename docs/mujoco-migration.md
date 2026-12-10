@@ -194,7 +194,9 @@ rest are choices.
    the surface before the bodies overlap (speculative contact); MuJoCo acts once they
    overlap. Card #81's probe pushed the same tool onto the same arm in both: impulses agree
    within 1.4 %, the resting force under a 2 N push within 1.5 %, the impact peaks are
-   1.07–1.61 × upstream's, and stiffer contacts (0.02 or 0.03 s) bounce. **Friction**:
+   1.07–1.61 × upstream's. Stiffer contacts are worse: 0.03 s gives 1.4–2.2 × upstream's
+   peaks and a tool that never settles, and 0.02 s gives 2.1–3.5 × and throws the tool back
+   (card #81 run 3). **Friction**:
    upstream leaves every robot, human, tool and wheelchair link at Bullet's default lateral
    friction 0.5 (the tool's rolling and spinning friction 0.001; card #84 `bodies.csv`), and
    Bullet multiplies the values of a pair (`btManifoldResult::calculateCombinedFriction`,
@@ -208,10 +210,14 @@ rest are choices.
    wheelchair as max(draw, 0.25) in the port and draw × 0.5 upstream; the wheelchair is
    fixed, so that has no effect here. The contact position is MuJoCo's `contact.pos`
    (between the surfaces), not the point on the human the reference reads. **What remains**:
-   with random actions the port's forces on the person are about half of upstream's (peak
-   over 100 seeds 8.55 against 19.27 N); the contact settings do not explain it, and the
-   largest cause card #81 found is the servo emulation (difference 2;
-   `docs/mujoco-contact.md` section 4).
+   with random actions the port's forces on the person are lower than upstream's. With card
+   #85 run 4's joint clamp, the per-seed peak's 90th percentile is 3.37 against 8.17 N and
+   contact steps 402 against 973 (peak over 100 seeds 15.14 against 19.27 N; measured with run
+   4's clamp on every impairment, which card #85 run 5 limits to a tremor human; card #81's
+   comparison was not rerun on run 5's code). The contact
+   settings do not explain it. Stiffer servos (difference 2; diagnostic) move contact
+   duration most of the way, but on the step-end 90th percentile a stiffer contact moves it
+   as far, and no change tried closes the gap (`docs/mujoco-contact.md` section 4).
 2. **Servo emulation.** Bullet's motors are velocity constraints solved together (and with
    contacts and the tool constraint) by its sequential-impulse solver, each limited to
    `force × dt` of impulse per step. MuJoCo has no bounded velocity constraint for
@@ -273,12 +279,17 @@ rest are choices.
    margin 0 it rises 0.63 and 0.59 m (`test_clamped_arm_under_gravity_sinks_and_never_rises`;
    hub `2026-12-09-card85-run5-probes/energy_test_margin0.txt`). That shows the margin stops
    that rise in this setup, not that the clamp adds no energy in every state. With contacts on,
-   the falling hand touches the robot's links 1 and 2 at `limit_scale` 0.6 and bounces up:
-   3 mm at `a2b4ad9`, 1.15 cm after card #81's contact settings were merged (fork PR #13). Of
-   those settings only the friction change (1.0 to 0.25) changes the simulation (card #81's
-   record, `experiments/2026-12-10-card81-contact-calibration.md`), so the larger bounce goes
-   with the lower friction; the cause was not measured separately. With contacts off the hand
-   does not rise (measured at `fd7b02d`). That rise is the contact, not the clamp.
+   the falling hand touches the robot's links 1 and 2 at `limit_scale` 0.6 and then rises:
+   3 mm at `a2b4ad9`, 1.15 cm after card #81's contact settings were merged (fork PR #13). Card
+   #81 run 3 measured that this rise needs both the contact and the clamp: with the clamp off,
+   or with the robot and tool colliding with nothing, the hand does not rise. Of card #81's
+   settings only the friction changes behaviour (0.25 instead of 1.0), and the friction alone
+   takes the rise from 2.9 mm to 1.15 cm (hub `…card81-contact/port-r3/clamp-contact-rise/arm_rise.txt`;
+   follow-up hub card #109). So a contact pushing a clamped joint can lift the arm by about a
+   centimetre in this setup; the energy balance of that case was not measured. Run 4 called
+   the rise "the contact, not the clamp"; card #81's measurement shows it needs both. In the
+   env the clamp acts only on a tremor human, and no tremor seed of 0–999 reached a limit
+   under random actions (below).
 
    *Measured, seeds 0–999 × 200 random steps at the run 5 code* (hub
    `2026-12-09-card85-run5-probes/`, `README.md`). The clamp is on for the 246 tremor seeds,
@@ -325,8 +336,11 @@ rest are choices.
    chest) mass 0 from creation (`baseMass=0 if static else m*0.1`). Upstream's static links
    did not move in card #84's 200-step hold test; welded bodies cannot.
 6. **Tool attachment.** A child body of the end effector: exactly rigid. Upstream uses a
-   fixed constraint limited to 500 N; card #81 measured it at no more than 21.24 N (100
-   seeds × 200 random steps) and 14.57 N (card #84's touch), so the limit never acts.
+   fixed constraint limited to 500 N per row; card #81 measured its rows at no more than
+   19.60 N and 0.72 N m (100 seeds × 200 random steps) and 14.18 N and 0.30 N m (card #84's
+   touch), so the limit never acts. The constraint is not rigid: upstream's tool tip drifts
+   up to 2.9 mm from the rigid pose (at most 1.07 mm while the tool pushes on the person).
+   Whether that changes the tool's forces is not tested (card #81 run 3).
 7. **Gripper.** Fingers frozen at the task's opening (1 rad) as static geometry; upstream
    holds them with position motors (gain 0.05, force 500 N m). The tool never touches them
    (excluded pairs, as upstream).
@@ -554,7 +568,8 @@ regression bound, not a parity claim (difference 2).
   has no clamp; under 200 random steps the robot pushes its elbow past the soft limit by more
   than 0.03 rad and less than 0.06 rad within a substep, and less than 0.04 rad at step ends
   (`test_limits_seed_has_soft_limits_alone_as_upstream`; measured 0.0476 and 0.0314 rad; the
-  bounds are regression bounds, not parity). On tremor seeds 126 and 5, which have contact,
+  bounds are regression bounds, not parity). On tremor seeds 126 and 5, which have contact (130 and 60 substeps; 126 has the most of
+  the tremor seeds),
   each live joint is within its limits exactly after every substep and at every step end
   (`test_tremor_arm_stays_within_its_limits_under_contact`). Because no tremor seed reaches a
   limit, the clamp under contact is tested on seed 152 with the clamp switched on by hand:
@@ -607,9 +622,8 @@ New, filed from card #67 into the inbox:
   1000 N limit is the right test when contact happens. Done as card #81
   (`docs/mujoco-contact.md`): settings in `core/contact.py`; the 1000 N bound only catches
   blow-ups. Its finding for #102: the port's servos give way under contact (the person's arm
-  moves 31–32 mm under a 2 N push, upstream's at most 0.3 mm), and that, not the contact
-  settings, is the largest cause found for the port's lower forces, so #102 should cover the
-  person's servos too.
+  moves 28–30 mm under a 2 N push, upstream's at most 0.3 mm), and stiffer servos are what
+  most lengthens the port's contacts, so #102 should cover the person's servos too.
 * Rendering and a viewer for the MuJoCo envs (`rgb_array`, `env_viewer` equivalent).
 
 New, filed from card #85 into the inbox:

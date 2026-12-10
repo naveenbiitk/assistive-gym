@@ -344,8 +344,9 @@ def test_clamp_sets_joints_past_a_limit_back_with_zero_velocity(env):
 # Seeds for the live arm under contact (hub experiments/files/2026-12-09-card85-run5-probes/,
 # 1000 seeds x 200 random steps at the run 5 code). Seed 152 (limits, limit_scale 0.52): the robot
 # pushes the right elbow past its limit in step 1, 0.048 rad within a substep and 0.031 rad at the
-# end of step 1 with the soft limits alone (Codex review 2). Tremor seeds 126 and 5 have the most
-# contact substeps of the tremor seeds (130 and 60); no tremor seed of 0-999 reaches a limit.
+# end of step 1 with the soft limits alone (Codex review 2). Tremor seed 126 has the most contact
+# substeps of the tremor seeds (130) and seed 5 the most of those under 100 (60); no tremor seed of
+# 0-999 reaches a limit.
 SOFT_LIMIT_SEED = 152
 TREMOR_CONTACT_SEEDS = (126, 5)
 # Soft limits under random actions, all 1000 seeds (only 'limits' seeds pass a limit): at most
@@ -457,11 +458,13 @@ def test_clamped_arm_under_gravity_sinks_and_never_rises(env, impairment, limit_
     at limit_scale 0.6 the clamp is switched on by hand to test it on narrower limits too.
 
     Contacts are switched off so only gravity, the servos, the limits and the clamp act. With
-    card #81's contact settings (merged first in fork PR #13; of those, only the friction change
-    from 1.0 to 0.25 changes the simulation, card #81's record) the falling hand at limit_scale
-    0.6 hits the robot's links 1 and 2 (about 30 N in substeps 3-4) and bounced up 1.15 cm in
-    run 4, which is the contact, not the clamp: with contacts off the hand never rose (hub probe
-    run4-probes/merge_with_81/). This test checks the clamp only."""
+    contacts on, the falling hand at limit_scale 0.6 hits the robot's links 1 and 2 (about 30 N
+    in substeps 3-4) and rose 1.15 cm with card #81's contact settings (2.9 mm with friction
+    1.0; of those settings only the friction change from 1.0 to 0.25 changes behaviour). Card #81
+    run 3 measured that the rise needs both the contact and the clamp: with the clamp off, or
+    with the robot colliding with nothing, the hand does not rise (hub
+    card81-contact/port-r3/clamp-contact-rise/; hub card #109). This test checks the clamp
+    without contact only."""
     _reset_with(env, impairment, limit_scale=limit_scale)
     m, d = env.sim.model, env.sim.data
     if impairment != 'tremor':
