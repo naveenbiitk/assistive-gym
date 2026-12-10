@@ -194,13 +194,21 @@ class ScratchItchEnv(AssistiveMujocoEnv):
         and wheel geoms get priority 1 and their own friction: 0 on the base, 0.5 x the floor's
         draw on the wheels (set per reset, :meth:`reset`). Their contacts with the person or the
         wheelchair (none expected) then use these values too, as Bullet's products would give 0
-        for the base."""
+        for the base.
+
+        The base's frictionless contact is ``condim=1`` (normal force only; the priority makes
+        the pair use it), not friction 0 in a 3-D cone: with the scene's pyramidal cone a
+        zero-friction pyramid has four identical edges, and the solver then fed energy into
+        the free wheels and the base yaw until the robot tipped and flew off (card #68 log:
+        2 m to 11 m drift in 200 zero-action steps on 4 of 6 seeds; with ``condim=1`` the base
+        moves under 1 cm on all 6)."""
         for bname in robot.base_friction_bodies + robot.wheel_bodies:
             bid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, robot.n(bname))
             for g in geoms_of_bodies(model, [bid]):
                 model.geom_priority[g] = 1
                 if bname in robot.base_friction_bodies:
                     model.geom_friction[g] = 0.0
+                    model.geom_condim[g] = 1
 
     def _resolve_ids(self):
         m = self.sim.model
