@@ -15,6 +15,10 @@ Parts (files written into --out; an existing file is never overwritten):
           Simulator.on_substep after each mj_step: what Bullet's getContactPoints returns after stepSimulation),
           split by robot body and tool, the number of contacts, contacts per geom pair, and the force the end
           effector exerts on the tool (cfrc_int; upstream: the 500 N fixed constraint).
+  replay  replay_<variant>.csv, replay_steps_<variant>.csv, replay_summary_<variant>.txt
+          The forces protocol from upstream's own reset states (card #84 resets.jsonl, seeds 0-19: human draws, robot
+          joint angles, target), so both simulators start from the same state and get the same actions. Compared
+          per seed with upstream_contact.py's up_forces.csv (--upstream).
   touch   touch_<variant>.csv, touch_summary_<variant>.txt
           Card #84's scripted touch, replayed: from upstream's reset state of seeds 0-9 (card #84 resets.jsonl: human
           draws, robot joint angles, target), the port is sent exactly the actions upstream's IK sent
@@ -30,7 +34,10 @@ Parts (files written into --out; an existing file is never overwritten):
           steps with a constant 2 N push along -n at its centre of mass: impact and resting contact.
 
 Variants (--variant) change contact settings of the compiled model before anything is stepped; see apply_variant.
-'chosen' is the setting assistive_mujoco.core.contact applies (the env default after card #81).
+'default' is the env as built; 'stock' puts MuJoCo's default solref, solimp and friction back on the robot, tool and
+human geoms (the env before card #81); 'chosen' applies assistive_mujoco.core.contact's settings again. Diagnostics
+that are not contact settings: 'hkv<f>' / 'rkv<f>' scale the human's / robot's servo kv and kp by f, 'hlock' locks
+the human's right arm (armature 1e6).
 """
 import argparse
 import csv
@@ -95,7 +102,7 @@ def schedule(v, depth, dt):
 def apply_variant(model, name, geoms):
     """Contact settings to try, on a compiled model. ``geoms``: (robot + tool geoms, human geoms).
     Parts joined by '+'; 'default' changes nothing (the env as built); 'stock' undoes core/contact.py."""
-    robot_tool, human = geoms
+    robot_tool, human = geoms[0], geoms[1]
     pair_geoms = list(robot_tool) + list(human)
     if name == 'default':
         return
@@ -127,6 +134,11 @@ def apply_variant(model, name, geoms):
             v = float(part[4:])
             for g in pair_geoms:
                 model.geom_friction[g, 0] = v
+        elif part.startswith(('hkv', 'rkv')):   # servo diagnostics: handled by servo_factors / after_reset
+            pass
+        elif part == 'hlock':            # human right arm locked: armature 1e6 on its joints
+            for a in geoms[2] if len(geoms) > 2 else ():
+                model.dof_armature[a] = 1e6
         elif part == 'multiccd':
             model.opt.enableflags |= mujoco.mjtEnableBit.mjENBL_MULTICCD
         elif part == 'elliptic':
@@ -136,7 +148,37 @@ def apply_variant(model, name, geoms):
 
 
 def _env_geoms(env):
-    return env.robot_geoms + env.tool_geoms, env.human_geoms
+    return env.robot_geoms + env.tool_geoms, env.human_geoms, list(env.human_dofadr)
+
+
+def servo_factors(variant):
+    """Diagnostic, not contact settings: 'hkv<f>' / 'rkv<f>' multiply kv and kp of the human's / robot's servos
+    by f after every refresh_servo_damping (same velocity target, stiffer servo)."""
+    fh = fr = 1.0
+    for part in variant.split('+'):
+        if part.startswith('hkv'):
+            fh = float(part[3:])
+        elif part.startswith('rkv'):
+            fr = float(part[3:])
+    return fh, fr
+
+
+def wrap_servos(env, variant):
+    fh, fr = servo_factors(variant)
+    if (fh, fr) == (1.0, 1.0) or getattr(env, '_card81_servo_wrapped', False):
+        return
+    orig = env.refresh_servo_damping
+
+    def refresh():
+        orig()
+        m = env.sim.model
+        for ids, f in ((env.human_actuators, fh), (env.robot_actuators, fr)):
+            ids = np.asarray(ids, dtype=int)
+            m.actuator_gainprm[ids, 0] *= f
+            m.actuator_biasprm[ids, 1] *= f
+            m.actuator_biasprm[ids, 2] *= f
+    env.refresh_servo_damping = refresh
+    env._card81_servo_wrapped = True
 
 
 def after_reset(env, variant):
@@ -147,6 +189,8 @@ def after_reset(env, variant):
     if getattr(sim, '_card81_variant', None) is None:
         apply_variant(sim.model, variant, _env_geoms(env))
         sim._card81_variant = variant
+    wrap_servos(env, variant)
+    env.refresh_servo_damping()
     sim.forward()
     sim._card81_substeps = []
     sim.on_substep = lambda: sim._card81_substeps.append(human_force_parts(env))
@@ -201,7 +245,7 @@ def open_new(out, name):
     return open(path, 'w', newline='')
 
 
-def check_forces(out, variant, seeds=range(100), steps=200):
+def check_forces(out, variant, seeds=range(100), steps=200, prefix='forces', refs=None):
     env = ScratchItchJacoEnv()
     head = ['seed', 'gender', 'impairment', 'limit_scale', 'strength', 'init_human_clearance', 'peak_env_read_10_steps',
             'peak_env_read', 'peak_last_substep', 'peak_any_substep', 'peak_first_substep_step1', 'peak_env_tool_force',
@@ -210,14 +254,20 @@ def check_forces(out, variant, seeds=range(100), steps=200):
     shead = ['seed', 'step', 'env_force_on_human', 'env_tool_force', 'last_substep_force', 'max_substep_force',
              'substep_forces', 'n_contacts_env', 'max_contacts_per_pair', 'min_dist_env', 'max_weld_force',
              'by_source_max_substep']
-    with open_new(out, 'forces_%s.csv' % variant) as fh, open_new(out, 'forces_steps_%s.csv' % variant) as sh:
+    with open_new(out, '%s_%s.csv' % (prefix, variant)) as fh, open_new(out, '%s_steps_%s.csv' % (prefix, variant)) as sh:
         w = csv.writer(fh)
         w.writerow(head)
         sw = csv.writer(sh)
         sw.writerow(shead)
         for s in seeds:
             t0 = time.time()
-            _, info = env.reset(seed=s)
+            if refs is None:
+                _, info = env.reset(seed=s)
+            else:
+                reset_like_upstream(env, refs[s])
+                info = dict(gender=env.gender, impairment=env.impairment, limit_scale=env.human_draws['limit_scale'],
+                            strength=env.human_draws['strength'],
+                            human_clearance=env.sim.min_distance(env.robot_geoms + env.tool_geoms, env.human_geoms, 1.0))
             after_reset(env, variant)
             actions = np.random.RandomState(s).uniform(-1, 1, size=(steps, 7)).astype(np.float32)
             p10 = pk = ptool = plast = pany = pfirst = pweld = 0.0
@@ -260,7 +310,47 @@ def check_forces(out, variant, seeds=range(100), steps=200):
             fh.flush()
             sh.flush()
     env.close()
-    summarize_forces(out, variant)
+    if refs is None:
+        summarize_forces(out, variant)
+    else:
+        summarize_replay(out, variant)
+
+
+def check_replay(out, variant, seeds=range(20)):
+    check_forces(out, variant, seeds=seeds, prefix='replay', refs=reference_resets())
+
+
+def summarize_replay(out, variant):
+    rows = list(csv.DictReader(open(os.path.join(out, 'replay_%s.csv' % variant))))
+    up = {}
+    if UPSTREAM and os.path.exists(os.path.join(UPSTREAM, 'up_forces.csv')):
+        up = {r['seed']: r for r in csv.DictReader(open(os.path.join(UPSTREAM, 'up_forces.csv')))}
+    lines = ['# random actions (RandomState(s)) from upstream reset states, port variant %s / upstream; per seed:' % variant,
+             '# peak env read, peak any substep, steps with contact (env read), peak tool force (env read); '
+             'start clearance of the port robot from the person']
+    tot = dict(pe=[], ue=[], ps=[], us=[])
+    for r in rows:
+        u = up.get(r['seed'])
+        g = lambda d, k: float(d[k]) if d else float('nan')
+        lines.append('seed %s: %.2f / %.2f N; %.2f / %.2f N; %s / %s steps; tool %.2f / %.2f N; clearance %s m' % (
+            r['seed'], g(r, 'peak_env_read'), g(u, 'peak_env_read'), g(r, 'peak_any_substep'), g(u, 'peak_any_substep'),
+            r['steps_with_contact_on_human'], u['steps_with_contact_on_human'] if u else '-', g(r, 'peak_env_tool_force'),
+            g(u, 'peak_env_tool_force'), r['init_human_clearance']))
+        if u:
+            tot['pe'].append(g(r, 'peak_env_read'))
+            tot['ue'].append(g(u, 'peak_env_read'))
+            tot['ps'].append(g(r, 'peak_any_substep'))
+            tot['us'].append(g(u, 'peak_any_substep'))
+    if tot['pe']:
+        both = [(a, b) for a, b in zip(tot['ps'], tot['us']) if a > 0 and b > 0]
+        lines.append('all: max peak env read %.2f / %.2f N; max peak any substep %.2f / %.2f N; seeds with contact %d / %d; '
+                     'seeds with contact in both %d, median ratio of their substep peaks port/upstream %s' % (
+                         max(tot['pe']), max(tot['ue']), max(tot['ps']), max(tot['us']),
+                         sum(1 for x in tot['ps'] if x > 0), sum(1 for x in tot['us'] if x > 0), len(both),
+                         ('%.2f' % np.median([a / b for a, b in both])) if both else 'n/a'))
+    with open(os.path.join(out, 'replay_summary_%s.txt' % variant), 'w') as f:
+        f.write('\n'.join(lines) + '\n')
+    print('\n'.join(lines))
 
 
 def _stats(vals):
@@ -647,7 +737,7 @@ def summarize_probe(out, variant):
     print('\n'.join(lines))
 
 
-CHECKS = dict(forces=check_forces, touch=check_touch, probe=check_probe)
+CHECKS = dict(forces=check_forces, replay=check_replay, touch=check_touch, probe=check_probe)
 
 
 def main():
