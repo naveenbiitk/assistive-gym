@@ -232,6 +232,8 @@
                               </body>
                               <body name="r_gripper_tool_frame" pos="0.18 0 0">
                                 <inertial pos="0 0 0" quat="0.707107 0.707107 0 0" mass="1" diaginertia="0.0001 0.0001 1e-06"/>
+                                <site name="right_tool_mount"/>
+                                <site name="right_end_effector"/>
                               </body>
                               <body name="r_gripper_motor_slider_link" pos="0.16828 0 0">
                                 <inertial pos="0 0 0" mass="0.01" diaginertia="4e-07 4e-07 4e-07"/>
