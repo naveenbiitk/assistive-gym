@@ -36,7 +36,7 @@ from typing import Optional
 import numpy as np
 import mujoco
 
-from ..core import scene
+from ..core import contact, scene
 from ..core.ik import SiteIK
 from ..core.sim import geoms_of_bodies, subtree_body_ids
 from ..core.transforms import quat_from_euler, to_frame, wxyz_to_xyzw, multiply_transforms
@@ -127,7 +127,9 @@ class ScratchItchEnv(AssistiveMujocoEnv):
         target = spec.worldbody.add_body(name=TARGET_BODY, mocap=True)
         target.add_geom(name='target', type=mujoco.mjtGeom.mjGEOM_SPHERE, size=[0.01, 0, 0], rgba=[0, 1, 1, 1],
                         contype=0, conaffinity=0, group=1)
-        return spec.compile()
+        model = spec.compile()
+        contact.apply(model)   # solref, solimp, friction (card #81)
+        return model
 
     def _resolve_ids(self):
         m = self.sim.model

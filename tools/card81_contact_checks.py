@@ -115,8 +115,8 @@ def apply_variant(model, name, geoms):
     if name == 'default':
         return
     for part in name.split('+'):
-        if part == 'stock':            # MuJoCo defaults on the robot, tool and human geoms
-            for g in pair_geoms:
+        if part == 'stock':            # MuJoCo defaults on every geom core/contact.py sets (the env before card #81)
+            for g in (contact_mod.contact_geoms(model) if contact_mod is not None else pair_geoms):
                 model.geom_solref[g] = (0.02, 1.0)
                 model.geom_solimp[g] = (0.9, 0.95, 0.001, 0.5, 2.0)
                 model.geom_friction[g] = (1.0, 0.005, 0.0001)
@@ -545,7 +545,10 @@ class ProbeEnv(ScratchItchJacoEnv):
         p6.inertia = list(LINK6_INERTIA)
         p6.gravcomp = 1.0
         p6.add_geom(name='probe_link6_collision', type=mujoco.mjtGeom.mjGEOM_MESH, meshname=mesh, density=0)
-        return spec.compile()
+        model = spec.compile()
+        if contact_mod is not None:
+            contact_mod.apply(model)      # as ScratchItchEnv.build_model; the probes get the robot's settings
+        return model
 
 
 def _rot_x_to(xdir, zref):
