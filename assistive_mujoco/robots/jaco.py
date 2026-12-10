@@ -71,6 +71,39 @@ class Jaco:
     # Reflected rotor inertia (kg m^2) per arm joint. Not in the URDF and not in upstream; the
     # real value is not known from a source (card #85 doc), so it stays 0 as upstream.
     joint_armature: float = 0.0
+    # the interface of robots/base.py URDFRobot that the tasks read (card #68); the Jaco keeps its
+    # own scene code (card #85) and these defaults reproduce it
+    placement: str = 'wheelchair'
+    mobile: bool = False
+    gravcomp: bool = True
+    wheel_joints: List[str] = field(default_factory=list)
+    action_duplication = None
+    base_frame_site = None             # the root body's frame is PyBullet's base frame (no offset)
+    tool_body: str = 'j2s7s300_end_effector'
+    tool_mount_site = None             # link 8's frame is its centre-of-mass frame
+
+    @property
+    def servo_joints(self) -> List[str]:
+        return list(self.arm_joints)
+
+    @property
+    def obs_joints(self) -> List[str]:
+        return list(self.arm_joints)
+
+    @property
+    def servo_force_limit(self) -> np.ndarray:
+        return np.full(len(self.arm_joints), self.motor_force_limit)
+
+    @property
+    def action_scale(self) -> np.ndarray:
+        return np.full(len(self.arm_joints), float(self.action_multiplier))
+
+    @property
+    def duplication(self) -> np.ndarray:
+        return np.ones(len(self.arm_joints), dtype=int)
+
+    def finalize(self, model: mujoco.MjModel):
+        """No model changes after compiling (see URDFRobot.finalize)."""
 
     @property
     def servo_rate(self) -> float:

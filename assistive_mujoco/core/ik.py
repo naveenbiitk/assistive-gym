@@ -32,8 +32,10 @@ class SiteIK:
         self.model, self.data, self.site_id = model, data, site_id
         self.qadr = np.array([model.jnt_qposadr[j] for j in joint_ids])
         self.dadr = np.array([model.jnt_dofadr[j] for j in joint_ids])
-        self.lower = np.array([model.jnt_range[j][0] for j in joint_ids])
-        self.upper = np.array([model.jnt_range[j][1] for j in joint_ids])
+        # continuous joints (no limits: the PR2's rolls) get PyBullet IK's +-2 pi (Agent.update_joint_limits)
+        limited = np.array([bool(model.jnt_limited[j]) for j in joint_ids])
+        self.lower = np.where(limited, [model.jnt_range[j][0] for j in joint_ids], -2 * np.pi)
+        self.upper = np.where(limited, [model.jnt_range[j][1] for j in joint_ids], 2 * np.pi)
         # random starts cover each joint's range; joints with more than one turn of range
         # (the Jaco's continuous joints are limited to +-2 pi) start in [-pi, pi]
         wide = self.upper - self.lower > 2 * np.pi + 1e-9

@@ -129,7 +129,8 @@ class AssistiveMujocoEnv(gym.Env):
         a = np.asarray(action, dtype=np.float64).ravel()
         if a.shape[0] != self.action_robot_len:
             raise ValueError('Action length mismatch: got %d, expected %d' % (a.shape[0], self.action_robot_len))
-        a = np.clip(a, self.action_space.low, self.action_space.high) * self.ACTION_SCALE * self.robot.action_multiplier
+        # upstream: actions *= 0.05, then each robot's action_multiplier (a list for the Stretch)
+        a = np.clip(a, self.action_space.low, self.action_space.high) * self.ACTION_SCALE * self.robot.action_scale
         q = self.robot_joint_angles()
         lo, hi = self.robot_lower, self.robot_upper
         for _ in range(self.ACTION_REPEAT):
@@ -140,7 +141,9 @@ class AssistiveMujocoEnv(gym.Env):
             q[below] = lo[below]
             q[above] = hi[above]
             q += a
-        self.sim.data.ctrl[self.robot_actuators] = q
+        # one target per servo: upstream repeats an action's target over its joints
+        # (Robot.action_duplication: the Stretch's arm drives 4 telescoping joints)
+        self.sim.data.ctrl[self.robot_actuators] = np.repeat(q, self.robot.duplication)
         self.update_human_targets()
         self.refresh_servo_damping()
         self.sim.step()
@@ -275,8 +278,8 @@ class AssistiveMujocoEnv(gym.Env):
         self._closed = True
 
     # ------------------------------------------------------------------ robot state (set by subclasses)
-    robot_qadr: np.ndarray
-    robot_actuators: np.ndarray
+    robot_qadr: np.ndarray          # the joint each action moves
+    robot_actuators: np.ndarray     # the robot's servos, one per driven joint (more than actions on the Stretch)
     servo_ids: np.ndarray       # every position servo of the scene (set by the task)
     servo_dofs: np.ndarray      # the dof each one drives
     servo_rate: np.ndarray      # per actuator id: Bullet's positionGain / timestep
