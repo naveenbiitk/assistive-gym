@@ -415,21 +415,33 @@ def check_replay(out, variant, seeds=range(20)):
 def summarize_replay(out, variant):
     with open_text(os.path.join(out, 'replay_%s.csv' % variant)) as f:
         rows = list(csv.DictReader(f))
-    up = {}
+    with open_text(os.path.join(out, 'replay_steps_%s.csv' % variant)) as f:
+        psteps = list(csv.DictReader(f))
+    up, usteps = {}, None
     if upstream_file('up_forces.csv'):
         with open_text(upstream_file('up_forces.csv')) as f:
             up = {r['seed']: r for r in csv.DictReader(f)}
+    if upstream_file('up_forces_steps.csv'):
+        with open_text(upstream_file('up_forces_steps.csv')) as f:
+            usteps = list(csv.DictReader(f))
     lines = ['# random actions (RandomState(s)) from upstream reset states, port variant %s / upstream; per seed:' % variant,
-             '# peak env read, peak any substep, steps with contact (env read), peak tool force (env read); '
-             'start clearance of the port robot from the person']
-    tot = dict(pe=[], ue=[], ps=[], us=[])
+             '# peak env read, peak any substep, steps with force in any substep / substeps with force (matched rule, '
+             'from the step CSVs; run 3 printed the env-read counts here, which differ between the simulators), peak tool '
+             'force (env read); start clearance of the port robot from the person']
+    tot = dict(pe=[], ue=[], ps=[], us=[], pc=[0, 0], uc=[0, 0])
     for r in rows:
         u = up.get(r['seed'])
         g = lambda d, k: float(d[k]) if d else float('nan')
-        lines.append('seed %s: %.2f / %.2f N; %.2f / %.2f N; %s / %s steps; tool %.2f / %.2f N; clearance %s m' % (
-            r['seed'], g(r, 'peak_env_read'), g(u, 'peak_env_read'), g(r, 'peak_any_substep'), g(u, 'peak_any_substep'),
-            r['steps_with_contact_on_human'], u['steps_with_contact_on_human'] if u else '-', g(r, 'peak_env_tool_force'),
-            g(u, 'peak_env_tool_force'), r['init_human_clearance']))
+        pm = matched_counts([x for x in psteps if x['seed'] == r['seed']])
+        um = matched_counts([x for x in usteps if x['seed'] == r['seed']]) if usteps is not None and u else None
+        lines.append('seed %s: %.2f / %.2f N; %.2f / %.2f N; %d / %s steps, %d / %s substeps; tool %.2f / %.2f N; '
+                     'clearance %s m' % (
+                         r['seed'], g(r, 'peak_env_read'), g(u, 'peak_env_read'), g(r, 'peak_any_substep'),
+                         g(u, 'peak_any_substep'), pm[0], um[0] if um else '-', pm[2], um[2] if um else '-',
+                         g(r, 'peak_env_tool_force'), g(u, 'peak_env_tool_force'), r['init_human_clearance']))
+        if um:
+            tot['pc'] = [tot['pc'][0] + pm[0], tot['pc'][1] + pm[2]]
+            tot['uc'] = [tot['uc'][0] + um[0], tot['uc'][1] + um[2]]
         if u:
             tot['pe'].append(g(r, 'peak_env_read'))
             tot['ue'].append(g(u, 'peak_env_read'))
@@ -442,9 +454,23 @@ def summarize_replay(out, variant):
                          max(tot['pe']), max(tot['ue']), max(tot['ps']), max(tot['us']),
                          sum(1 for x in tot['ps'] if x > 0), sum(1 for x in tot['us'] if x > 0), len(both),
                          ('%.2f' % np.median([a / b for a, b in both])) if both else 'n/a'))
+        if usteps is not None:
+            lines.append('all, matched rule: steps with force in any substep %d / %d; substeps with force %d / %d' % (
+                tot['pc'][0], tot['uc'][0], tot['pc'][1], tot['uc'][1]))
     with open(os.path.join(out, 'replay_summary_%s.txt' % variant), 'w') as f:
         f.write('\n'.join(lines) + '\n')
     print('\n'.join(lines))
+
+
+def matched_counts(steps, th=0.0):
+    """Contact counts with one rule in both simulators (card #81 run 4, Codex review round 2, finding 1), from a step CSV
+    of this tool or of upstream_contact.py: both record the force of each of the 5 physics substeps, read after the
+    substep's solve, to 4 decimals. Returns (steps with force > th in any substep, steps with force > th in the last
+    substep, substeps with force > th, seeds with force > th in any substep). The per-seed steps_with_contact_on_human
+    column counts the env's own read instead, which is mj_forward after the step here and the last substep upstream."""
+    subs = [(r['seed'], [float(x) for x in r['substep_forces'].split()]) for r in steps]
+    return (sum(1 for _, x in subs if max(x) > th), sum(1 for _, x in subs if x[-1] > th),
+            sum(sum(1 for v in x if v > th) for _, x in subs), len(set(sd for sd, x in subs if max(x) > th)))
 
 
 def _stats(vals):
@@ -464,8 +490,13 @@ def summarize_forces(out, variant):
              '  first 10 steps: max %.2f N' % max(col('peak_env_read_10_steps')),
              'last substep (as upstream reads), peak per seed: ' + _stats(col('peak_last_substep')),
              'any substep, peak per seed: ' + _stats(col('peak_any_substep')),
-             'first substep of step 1 (the reset state), max over seeds: %.2f N' % max(col('peak_first_substep_step1')),
-             'seeds with contact on the human (env read > 0) %d; contact steps %d; seeds over 1000 N %d; unstable %d' % (
+             'first physics substep of step 1 (after the first action, not the reset state), max over seeds: %.2f N'
+             % max(col('peak_first_substep_step1')),
+             'contact counts matched with upstream (substep forces, > 0 / > 0.1 N): steps with force in any substep '
+             '%d / %d; in the last substep %d / %d; substeps with force %d / %d; seeds with force in any substep %d / %d'
+             % tuple(v for pair in zip(matched_counts(steps), matched_counts(steps, 0.1)) for v in pair),
+             'env read > 0 (mj_forward after the step; upstream counts its last substep, so not comparable): seeds %d, '
+             'steps %d; seeds over 1000 N %d; unstable %d' % (
                  sum(1 for r in rows if int(r['steps_with_contact_on_human']) > 0),
                  sum(int(r['steps_with_contact_on_human']) for r in rows),
                  sum(1 for r in rows if float(r['peak_any_substep']) > 1000), sum(int(r['unstable']) for r in rows)),
