@@ -240,7 +240,9 @@ rest are choices.
    0.5 × 0.5 = 0.25. MuJoCo gives a pair the larger of its two values, so 0.25 on every
    geom gives the same pairs 0.25 (`condim` 3, sliding friction only). Until card #81 the
    port kept MuJoCo's default 1.0, four times upstream's (card #85 review, finding 3;
-   `checks/friction.txt`); the card #85 force numbers in section 5 come from runs with 1.0.
+   `2026-12-09-card85-run4-checks/friction.txt`). The current card #85 force numbers in section
+   5 are run 5's, with 0.25 (`checks/friction.txt`); the values there that are labelled run 2,
+   run 3 or run 4 at `a2b4ad9` come from runs with 1.0.
    The floor keeps MuJoCo's defaults and its randomised friction, which pairs with the
    wheelchair as max(draw, 0.25) in the port and draw × 0.5 upstream; the wheelchair is
    fixed, so that has no effect here. The contact position is MuJoCo's `contact.pos`
@@ -431,7 +433,7 @@ rest are choices.
    2–5 of step 1 reach 32.5 N, and the state after step 1 holds at most 0.42 N (0 N on 49 of
    the 53). No later substep in 200 random steps exceeds 14.8 N, and no step end 16.1 N
    (run 5 at fork `8781322`, hub probe `2026-12-09-card85-run3-probes/reset_transient.py`,
-   output `2026-12-09-card85-run5-checks/probes/reset_transient.csv`). These resets are all
+   output `2026-12-09-card85-run5-probes/reset_transient.csv`). These resets are all
    `limits`, so since run 5 they have the soft limits alone, as upstream. Earlier values
    (reset state / first substep / after step 1): run 3, friction 1.0, soft limits:
    299.5 / 300.3 / 0.58 N; run 4, friction 1.0, clamp: 310.1 / 310.9 / 0.61 N; run 4 on the
@@ -453,12 +455,15 @@ rest are choices.
 14. **Rendering (card #82):** `render_mode` `None` (default), `'rgb_array'` or `'human'`,
     from the reference's GUI camera; the scene looks different. See `docs/mujoco-rendering.md`.
 
-### The real Jaco's limits beside the simulated ones
+### The Kinova ROS model's configured limits beside the simulated ones
 
-Upstream's arm (and so the port's) is 20–80 times weaker than the real Jaco and about as
-fast. Real limits from Kinova's ROS description (`Kinovarobotics/kinova-ros` `924781d`,
-`kinova_description/urdf/j2s7s300.xacro` lines 62–123; no Kinova datasheet was found on
-this card), kept in `robots/jaco.py` `KINOVA_ROS_LIMITS`, not simulated:
+Upstream's force limit (and so the port's) is 20–80 times below the effort limits configured
+in Kinova's ROS description of the Jaco, and its commanded speed (at most 0.625 rad/s) is just
+under that description's velocity limits on joints 1–4 and further under on joints 5–7. These
+are the limits configured in the ROS model (`Kinovarobotics/kinova-ros` `924781d`,
+`kinova_description/urdf/j2s7s300.xacro` lines 62–123), not a verified hardware
+specification: no Kinova datasheet was found on card #85, and none was opened. They are kept
+in `robots/jaco.py` `KINOVA_ROS_LIMITS`, not simulated:
 
 | Joint | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -520,9 +525,9 @@ response's joint angles are byte-identical to that run's files.
 | Tests against card #84's files (`test_upstream_reference.py`): 8 parity tests, 1 regression bound (arm response), 1 checksum test of the bundled copies | 10 passed | | `checks/pytest-all.txt` |
 
 The force numbers are not a calibration: both simulators use their own contact models
-and friction (difference 1: MuJoCo's soft contacts, and pair friction 1.0 against upstream's
-0.25) and the random streams differ. They show that on upstream physics the port's forces
-are of upstream's order (card #67's fork physics reached 4326 N).
+(difference 1: MuJoCo's soft contacts against Bullet's constraints; both have pair friction
+0.25 since card #81) and the random streams differ. They show that on upstream physics the
+port's forces are of upstream's order (card #67's fork physics reached 4326 N).
 
 **How forces are sampled.** The port's `total_force_on_human` (reward, `info`, the "step end"
 rows) is read in the state after each control step's 5 substeps: the force the next substep
@@ -536,10 +541,11 @@ rows read the forces that acted during each physics substep (`Simulator.on_subst
 starting with the first substep of step 1. The reset state's force (what `reset()` computes
 for the initial pose, before any action) is a third, separate sample: the first substep
 starts from the reset state's positions, but MuJoCo recomputes its forces with the first
-action's servo targets, so the two differ (seed 0: 38.46 N in the reset state, 38.36 N in
-the first substep of the force bound's first random action; with a zero action the first
-substep's force equals the reset state's, which a test checks; run 3, before the joint
-clamp: 35.72 and 35.61 N). Codex review 2, finding 2:
+action's servo targets, so the two differ (seed 0 in run 5: 31.13 N in the reset state, 31.04 N
+in the first substep, with the force bound's first random action; with a zero action the first
+substep's force equals the reset state's, which a test checks; earlier, with friction 1.0:
+35.72 and 35.61 N in run 3, before the joint clamp, and 38.46 and 38.36 N in run 4 at
+`a2b4ad9`). Codex review 2, finding 2:
 run 3 called the reset state's force "the force the first substep applies"; the rows above
 now keep the reset state, the first substep and the later substeps apart. Card #84 recorded
 upstream at control-step ends only, but card #81 recorded it in every physics substep on 100
@@ -671,7 +677,7 @@ New, filed from card #67 into the inbox:
 
 * Contact-force calibration MuJoCo vs PyBullet: compare force distributions under the
   same random-action protocol over full episodes, choose `solref`/`solimp` and friction
-  (upstream's pairs have 0.25, the port's 1.0; difference 1), and decide whether the
+  (upstream's pairs have 0.25, the port's then had 1.0; difference 1), and decide whether the
   1000 N limit is the right test when contact happens. Done as card #81
   (`docs/mujoco-contact.md`): settings in `core/contact.py`; the 1000 N bound only catches
   blow-ups. Its finding for #102: the port's servos give way under contact (the person's arm
