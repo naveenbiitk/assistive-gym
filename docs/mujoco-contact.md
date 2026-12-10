@@ -14,6 +14,13 @@ card #85 run 4's joint clamp merged. Its files are in `port-r3/` and `upstream-r
 numbers below are run 3's unless a line says otherwise. Run 2's files stay in `port/` and
 `upstream/`.
 
+Run 4 (after the second Codex review) ran no new simulation. It recounts contacts with one rule
+in both simulators: runs 2–3 had counted a different moment in each (section 2, "Counting
+contacts"). It also rewords what the evidence supports. The recounts are in
+`forces_comparison_r4*.txt` and `port-r4/`. All port numbers are from fork `e0a6199`
+(forces) and `0ed3eb5` (replay). That is fork `main` `56f43c5` with card #85 run 4's joint
+clamp, which clamps every impairment. Card #85's later tremor-only clamp is not in them.
+
 ## 1. Settings chosen
 
 `assistive_mujoco/core/contact.py`, applied by `ScratchItchEnv.build_model` to every colliding
@@ -72,6 +79,22 @@ Every run reads the force on the human after each physics substep, and again in 
 after the control step (the env's `total_force_on_human`). It also reads where the force comes
 from, the contacts per pair, and the force holding the tool.
 
+**Counting contacts (run 4).** Contact counts come from the force each physics substep
+applied. Both simulators record it at the same moment, after the substep's solve, and both
+save it to 4 decimals, so "> 0" means at least 0.00005 N in both.
+
+There are three counts:
+* steps with force in any of the 5 substeps;
+* steps with force in the last substep;
+* substeps with force, a direct measure of how long contacts last.
+
+Each count is also given above 0.1 N.
+
+The env's own read is not used for counting. In the port it is `mj_forward` after the step,
+at the new positions; upstream it is the last substep. Runs 2–3 counted that read ("contact
+steps 402 against 973"), so the two numbers were different measures (review round 2,
+finding 1). The fork tool's summaries count the same way since run 4 (`matched_counts`).
+
 ## 3. Results
 
 **The contact law is close.** Tool on the locked arm, free mode (`port-r3/probe_summary_default.txt`):
@@ -112,31 +135,53 @@ With run 2's protocol (the port tool's own mass properties, pushed at its centre
 0.03 s tool came to rest near the surface. With upstream's mass properties and push point, so
 that the push has a torque about the centre of mass, it tips off.
 
-In the random-action runs, 0.02 s made the reset transient 165.1 N (chosen 41.3 N, upstream
-73.4 N), and the contact steps fell from 402 to 85, because contacts bounced off.
+In the random-action runs, 0.02 s made the force in the first physics substep 165.1 N (chosen
+41.3 N, upstream 73.4 N). Its contacts were much shorter: force on 389 substeps, against 1793
+(chosen) and 4766 (upstream). The variant also turns `refsafe` off for the whole model. The
+model's 17 joint limits (Jaco joints 1–7 and the person's 10 right-arm joints) keep MuJoCo's
+default 0.02 s, so they also act at 0.02 s instead of 0.04 s (`port-r4/refsafe_scope.txt`).
+Its random-action numbers are therefore those of a combined change, not of the contact setting
+alone (review round 2, finding 2).
 
-**At env level the port's forces on the person are lower than upstream's.** The 90th percentile
-and the contact steps are 41 % of upstream's; the step-end peak is 79 %. Random actions, 100
-seeds × 200 steps, fork `main` with card #85 run 4's joint clamp (`contact/forces_comparison_r3.txt`):
+**At env level the port's forces on the person are lower than upstream's, and its contacts
+are shorter and lighter.** Random actions, 100 seeds × 200 steps, fork `e0a6199` with card
+#85 run 4's joint clamp (`contact/forces_comparison_r4.txt`: run 3's runs, contacts counted
+as in section 2):
 
 | | Upstream | Port, chosen | Port, before (`stock`) |
 | --- | --- | --- | --- |
 | Peak force on the person at step ends: max over seeds; 90th percentile of the per-seed peak | 19.27; 8.17 N | 15.14; 3.37 N | 7.23; 3.66 N |
+| Same, read in the last physics substep (the same moment in both) | 19.27; 8.17 N | 11.11; 3.54 N | 11.84; 3.48 N |
 | Peak in any substep of steps 2–200: max; 90th percentile | 19.27; 13.81 N | 12.18; 7.39 N | 11.98; 7.36 N |
-| First substep of step 1 (the reset state), max | 73.41 N | 41.26 N | 40.48 N |
-| Seeds with contact; contact steps | 26; 973 | 27; 402 | 26; 579 |
+| First physics substep of step 1 (after the first action), max | 73.41 N | 41.26 N | 40.48 N |
+| Steps with force on the person: in any substep; in the last substep | 1019; 971 | 808; 371 | 844; 540 |
+| Physics substeps with force on the person: > 0; > 0.1 N | 4766; 4717 | 1793; 901 | 2623; 1218 |
+| Seeds with force in any substep | 27 | 29 | 27 |
 | Peak tool force (all tool contacts) | 21.27 N | 25.49 N | 11.02 N |
 | Force holding the tool: upstream's 500 N constraint, port's weld | 21.24 N | 18.67 N | 19.39 N |
 
-Without the clamp (run 2, `contact/forces_comparison.txt`) the chosen port's step-end peak was
-8.55 N, with the same 90th percentile, 376 contact steps and a 31.16 N reset state. The clamp
-raises the peaks of a few seeds with scaled joint limits (section 4).
+* **Steps touched.** The port touches the person on 79 % as many control steps as upstream
+  (any substep).
+* **Duration.** Its contacts are shorter: force on 38 % as many substeps, and 19 % as many
+  above 0.1 N. On average upstream's contacts fill 4.7 of a touched step's 5 substeps, the
+  port's 2.2.
+* **Last substep only.** The port has force there on 371 steps against 971 (38 %).
+* **What runs 2–3 said.** They reported "contact steps 402 against 973" (41 %), but that
+  compared the port's after-step read with upstream's last substep.
+
+Without the clamp (run 2, `contact/forces_comparison_r4_on_run2.txt`) the chosen port's step-end
+peak was 8.55 N, with the same 90th percentile. It had force in any substep on 810 steps and
+on 1671 substeps, and 31.16 N in the first physics substep. The clamp raises the peaks of a
+few seeds with scaled joint limits (section 4). Steps with force in any substep stay the same
+(810 → 808); substeps with force rise 7 % (1671 → 1793).
 
 The sources are the same in both: Jaco link 1 at the mount, then link 2, then the tool. Each
 simulator makes its own reset states here, so the two columns do not start alike. With the
 same start and the same actions (replay, `port-r3/replay_summary_default.txt`), upstream touches
 the person on 6 of 20 seeds and the port on 3. On those 3 the port's substep peak is 0.58 of
-upstream's (median; only 3 seeds, so a weak number). In the touch replay (10 seeds) the port's
+upstream's (median; only 3 seeds, so a weak number). Counted as above, the port has force in
+179 steps and 415 substeps against upstream's 269 and 1275 (`port-r4/replay_summary_default.txt`).
+In the touch replay (10 seeds) the port's
 per-seed peak is 0.81 of upstream's (median), and while the tool is held against the arm the
 port pushes with 0–1.84 N where upstream pushes with 1.81–5.05 N
 (`port-r3/touch_summary_default.txt`). Both replays are open-loop: the joint angles part by up
@@ -147,13 +192,27 @@ to 2.4 rad in the touch, so later steps compare different motions.
 | Candidate | Test | Result |
 | --- | --- | --- |
 | The 500 N limit of upstream's tool constraint | each of the constraint's six rows in every substep (Bullet clamps each row at ±500 N or N m) | Never reached. The largest linear row was 19.60 N and the largest angular row 0.72 N m in 100 random-action episodes (the norm of the linear rows: 21.24 N); 14.18 N and 0.30 N m in the touch (`upstream-r3/constraint_check.txt`). Not a cause. |
-| Rigid weld vs upstream's solved constraint (its compliance) | the tool's drift from the pose a rigid attachment would hold, in every substep | The attachment is not rigid upstream. The tool tip sits up to 2.91 mm from the rigid pose (pivot up to 2.80 mm, frame up to 0.092 rad). While the tool pushes on the person (111 steps) the drift is 0.21 mm median and 1.07 mm at most; in the touch's press and hold, up to 2.18 mm. That is the scale of the contact penetrations here (0.4–9 mm), so it could change the tool's forces. It cannot explain the contact-step gap: the tool pushes on the person on as many contact steps in the port as upstream (112 against 111, counted in each step's substep with the largest force; `forces_comparison_r3.txt`). Most of the gap is Jaco links 1 and 2, which no attachment touches. **Not tested as a cause, so unresolved** as a cause, so unresolved**, bounded by that drift: Bullet's multibody fixed constraint ignores `erp` (`btMultiBodyConstraint::setErp` is empty), so upstream's attachment cannot be stiffened on its own, and the port's tool is a child body. |
-| Contact points per pair | count per substep, by geom type (`port-r3/pairs_*.txt`); variant `nomulticcd` (MuJoCo 3.17's multi-contact CCD off) | Upstream makes at most 3 contacts per link pair and 4 on the person; the port 2 and 5. The port's pairs with 2 are mesh–capsule (Jaco finger links on the upper arm), cylinder–capsule (the tool's shaft) and box–capsule (its handle). `nomulticcd` makes the mesh and cylinder pairs single-contact, but box–capsule has its own collider and still gives 2. It is not "one contact per pair". With it: contact steps 402 → 390, step-end 90th percentile 3.37 → 3.37 N, peak 15.14 → 8.55 N (one seed's path), replay 0.58 → 0.58, touch 0.81 → 0.73. Fewer contacts in the port change little. Whether upstream's third contact per pair raises its forces is not tested: MuJoCo has no setting that adds contacts. |
+| Rigid weld vs upstream's solved constraint (its compliance) | the tool's drift from the pose a rigid attachment would hold, in every substep | The attachment is not rigid upstream. The tool tip sits up to 2.91 mm from the rigid pose (pivot up to 2.80 mm, frame up to 0.092 rad). On the 111 control steps where the tool pushes on the person (counted in the step's substep with the largest force), the largest drift anywhere in each step has a median of 0.21 mm and a maximum of 1.07 mm. The drift was not matched to the substep of the contact, so 1.07 mm is a maximum over those steps, not the drift during contact. In the touch's press and hold the drift reaches 2.18 mm. That is the scale of the contact penetrations here (0.4–9 mm), so it could change the tool's forces. The tool is the main source on a similar number of steps in both (112 port, 111 upstream) and Jaco links 1 and 2 are the main sources in both (`forces_comparison_r4.txt`). These counts say where the force comes from, not what a compliant attachment would change, so they do not rule the attachment out as a cause of any gap. **Not tested, so its effect is open.** Bullet's multibody fixed constraint ignores `erp` (`btMultiBodyConstraint::setErp` is empty), so upstream's attachment cannot be stiffened on its own, and the port's tool is a child body. |
+| Contact points per pair | count per substep, by geom type (`port-r3/pairs_*.txt`); variant `nomulticcd` (MuJoCo 3.17's multi-contact CCD off) | Upstream makes at most 3 contacts per link pair and 4 on the person; the port 2 and 5. The port's pairs with 2 are mesh–capsule (Jaco finger links on the upper arm), cylinder–capsule (the tool's shaft) and box–capsule (its handle). `nomulticcd` makes the mesh and cylinder pairs single-contact, but box–capsule has its own collider and still gives 2. It is not "one contact per pair". With it: steps with force in any substep 808 → 805, substeps with force 1793 → 1779 (the after-step read runs 2–3 counted: 402 → 390), step-end 90th percentile 3.37 → 3.37 N, peak 15.14 → 8.55 N (one seed's path), replay 0.58 → 0.58, touch 0.81 → 0.73. Removing most of the port's second contacts changes little. Whether upstream's third contact per pair raises its forces is not tested: MuJoCo has no setting that adds contacts. |
 | Force read timing | port: last substep vs the state after the step; upstream reads the last substep (equal on all 20,000 steps) | port's last-substep read: 90th percentile 3.54 N against 3.37 N at step ends (upstream 8.17 N), max 11.11 against 15.14 N. A few percent of the gap. The env keeps its read (card #85's choice). |
-| `solref` / `solimp` | probe and env variants above; `solimp` 0.99 (variant `imp0.99`) | Impulses and resting load already agree. `imp0.99`: replay 0.56, touch 0.80, random-action peak 15.05 N, 90th percentile 3.31 N. `tc0.02` raises the step-end 90th percentile to 5.45 N, but the reset transient becomes 165.1 N and contact steps fall to 85 (section 3). Not a usable fix. |
-| Friction (1.0 vs 0.25) | `stock` vs chosen | 90th percentile 3.66 → 3.37 N, contact steps 579 → 402, replay 0.54 → 0.58, touch 0.71 → 0.81 (peak 7.23 → 15.14 N, one seed). Changes how long contacts last, not the gap. Chosen for parity anyway. |
-| Hard joint limits on the person (upstream's `enforce_joint_limits`; card #85 run 4, merged in fork `main` `56f43c5`) | run 2 at `2e7f18d` (no clamp) vs run 3 at fork `e0a6199` (with it), chosen settings | Probe: no change (the probe does not clamp, like upstream's; run 2's check with the clamp added left it unchanged). Random actions: step-end peak 8.55 → 15.14 N (seed 20), 90th percentile 3.37 → 3.37 N, contact steps 376 → 402, reset state 31.16 → 41.26 N. Replay median 0.58 and touch 0.81 unchanged. Raises the largest peaks on a few seeds with limited arms, not the distribution. |
-| **Servo emulation** (difference 2 of the migration doc) | probe with the live arm; diagnostic variants with the robot's (`rkv20`), the person's (`hkv20`) or both servos' `kv` and `kp` × 20 (same velocity target) | Live arm under the tool's 2 N push: the touched point of the port's arm moves 28–30 mm in 1 s, upstream's at most 0.29 mm. Stiffer servos, `rkv20` / `hkv20` / `rkv20+hkv20` (chosen; upstream): contact steps 213 / 694 / 712 (402; 973); last-substep 90th percentile 3.38 / 4.12 / 7.68 N (3.54; 8.17 N); step-end 90th percentile 2.96 / 5.67 / 6.24 N (3.37; 8.17 N); replay 0.96 / 0.62 / 0.98 (2–3 seeds); touch 1.03 / 1.29 / 1.39. **What each metric supports:** stiffer person servos are the only change that moves contact steps and the last-substep read most of the way to upstream's. On the step-end 90th percentile `tc0.02` moves about as far (5.45 N), at the price of a 165 N reset transient and bouncing contacts. Both servos × 20 overshoot upstream in the touch (1.39) and the random-action peak (34.61 N against 19.27 N). The largest effect on contact duration; no variant reproduces upstream's distribution. |
+| `solref` / `solimp` | probe and env variants above; `solimp` 0.99 (variant `imp0.99`) | Impulses and resting load already agree. `imp0.99`: replay 0.56, touch 0.80, random-action peak 15.05 N, 90th percentile 3.31 N. `tc0.02` raises the step-end 90th percentile to 5.45 N. But the first physics substep's force becomes 165.1 N, and the contacts get shorter: 389 substeps with force against 1793. It also turns `refsafe` off for the whole model, so the 17 joint limits stiffen with the contacts. That makes it a combined change, not the contact setting alone (section 3, `port-r4/refsafe_scope.txt`). Not a usable fix. |
+| Friction (1.0 vs 0.25) | `stock` vs chosen | **Friction changes how long contacts last.** With 1.0 the port has force on 2623 substeps against 1793 at 0.25 (upstream 4766). In the last substep: 540 against 371 steps (971). In any substep: 844 against 808 steps (1019). **It does not move the force percentiles toward upstream's.** Step-end 90th percentile 3.66 → 3.37 N; last substep 3.48 → 3.54 N (upstream 8.17 N); replay 0.54 → 0.58; touch 0.71 → 0.81; peak 7.23 → 15.14 N (one seed). So friction is one of the things that shorten the port's contacts at these settings. 0.25 stays because it is upstream's pair value. Why the port's contacts are shorter than upstream's at equal friction is not settled. |
+| Hard joint limits on the person (upstream's `enforce_joint_limits`; card #85 run 4, merged in fork `main` `56f43c5`) | run 2 at `2e7f18d` (no clamp) vs run 3 at fork `e0a6199` (with it), chosen settings | Probe: no change (the probe does not clamp, like upstream's; run 2's check with the clamp added left it unchanged). Random actions: step-end peak 8.55 → 15.14 N (seed 20), 90th percentile 3.37 → 3.37 N. Steps with force in any substep 810 → 808; substeps with force 1671 → 1793 (after-step read 376 → 402). First physics substep 31.16 → 41.26 N. Replay median 0.58 and touch 0.81 unchanged. Raises the largest peaks on a few seeds with limited arms, not the distribution. |
+| **Servo emulation** (difference 2 of the migration doc) | probe with the live arm; diagnostic variants with the robot's (`rkv20`), the person's (`hkv20`) or both servos' `kv` and `kp` × 20 (same velocity target) | Live arm under the tool's 2 N push: the touched point of the port's arm moves 28–30 mm in 1 s, upstream's at most 0.29 mm. Stiffer servos, `rkv20` / `hkv20` / `rkv20+hkv20` (chosen; upstream): substeps with force on the person 1127 / 3513 / 3536 (1793; 4766), above 0.1 N 695 / 3507 / 3534 (901; 4717); steps with force in the last substep 218 / 692 / 699 (371; 971), in any substep 577 / 873 / 917 (808; 1019); last-substep 90th percentile 3.38 / 4.12 / 7.68 N (3.54; 8.17 N); step-end 90th percentile 2.96 / 5.67 / 6.24 N (3.37; 8.17 N); replay 0.96 / 0.62 / 0.98 (2–3 seeds); touch 1.03 / 1.29 / 1.39. **What each metric supports:** see below the table. |
+
+**What the servo variants support, metric by metric:**
+* **Contact duration** (substeps with force; steps with force in the last substep). Stiffer
+  person servos move it most of the way: substeps go from 38 % to 74 % of upstream's (19 % to
+  74 % above 0.1 N). The robot's alone shorten contacts (24 %). Both together are the same as
+  the person's alone.
+* **Last-substep 90th percentile.** The person's servos alone move it only from 3.54 to
+  4.12 N. Both servo sets together reach 7.68 N, against 8.17 N upstream.
+* **Step-end 90th percentile.** `tc0.02` (a combined change, above) moves it about as far
+  (5.45 N) as the person's servos (5.67 N).
+* **Peaks.** Both servos × 20 overshoot upstream in the touch (1.39) and in the random-action
+  peak (34.61 against 19.27 N).
+
+No variant reproduces upstream's distribution.
 
 How the servo emulation lowers the forces:
 
@@ -178,16 +237,20 @@ How the servo emulation lowers the forces:
 What the ×20 variants do not settle:
 * The replay ratio rests on 2–3 seeds.
 * With both servos × 20 (`rkv20+hkv20`) the touch peaks overshoot (ratio 1.39). Yet the port
-  has force on the person on only 0–27 of the steps where upstream has 42–83
-  (`port-r3/touch_summary_rkv20+hkv20.txt`).
+  has force in any substep on only 0–30 of the steps where upstream has 42–83, 86 against
+  507 over the 10 seeds (`port-r4/touch_summary_rkv20+hkv20.txt`; run 3's 0–27 counted the
+  env reads). With the chosen settings it is 356 against 507.
 * With random actions the step-end 90th percentile reaches at best 76 % of upstream's (6.24
   against 8.17 N, same variant).
 
-So the servos are the largest cause found of the shorter contacts, but not of every metric. Part
-of the gap has no tested cause yet: the remaining servo difference, the different paths, in the
-random-action runs the different reset states, and the tool attachment's compliance (above). Exact emulation of Bullet's motors is card #102; the person's servos need the same
-treatment as the robot's. The ×20 variants are diagnostics, not settings: they were not checked
-for chatter or free-space response.
+So the person's servos are the largest cause found of the port's shorter contacts. Alone they
+raise the step-end 90th percentile (3.37 → 5.67 N) but barely the last-substep one (3.54 →
+4.12 N), which comes close to upstream's only with both servo sets (7.68 against 8.17 N). The
+friction also changes contact duration (above). Part of the gap has no tested cause yet: the remaining servo difference, the
+different paths, in the random-action runs the different reset states, and the tool
+attachment's compliance (above). Exact emulation of Bullet's motors is card #102; the person's
+servos need the same treatment as the robot's. The ×20 variants are diagnostics, not settings:
+they were not checked for chatter or free-space response.
 
 ## 5. What the settings cannot match
 
@@ -197,8 +260,8 @@ for chatter or free-space response.
 * **A stiffer contact.** One below 2 × dt is not usable at upstream's step (section 3).
 * **A calibration test from the 1000 N bound.** With the chosen settings the largest force on
   the person in any substep of the 100 random-action episodes is 41.3 N (31.2 N before card #85's
-  joint clamp; upstream 73.4 N; all
-  at a reset state), and card #85 saw at most 300.3 N on the 53 touching resets of seeds
+  joint clamp; upstream 73.4 N; all in the first physics substep of step 1, which starts from
+  the reset state with the first action applied), and card #85 saw at most 300.3 N on the 53 touching resets of seeds
   0–999. The bound in `tests/mujoco/test_upstream_physics.py` catches blow-ups, not
   calibration errors; this card's probe and comparisons are the calibration check. They need
   upstream's pybullet build and its output files, and take about a minute per variant (the
