@@ -73,7 +73,7 @@ tools/card81_contact_checks.py contact probe and force comparisons for card #81 
 | Loading bodies | `loadURDF`, `createMultiBody` at reset | `MjSpec` composition once per model (`core/scene.py`), generated MJCF only |
 | Stepping | `stepSimulation` × `frame_skip` (5 × 0.02 s) | `mj_step` × 5 (0.02 s, `implicitfast`), then `mj_forward` so poses, velocities, contacts and contact forces belong to the new state |
 | Joint control | `setJointMotorControlArray(POSITION_CONTROL, positionGains=0.05, forces=1)` (robot); human right arm 0.01 / 1 × strength, tremor 0.05 / 1 | position actuator per joint with `kp = rate kv`, `rate = gain / 0.02 s`, `kv = I_j / 0.02 s` recomputed every control step, force limit ± the reference force (section 4, difference 2) |
-| Human joint limits | `human.enforce_joint_limits()` after every `stepSimulation` (`env.py:225`): a joint past its limit is reset to it with velocity 0 (`agents/agent.py:240`); Bullet's own limit constraint as well | `Simulator.clamp_joints` after every `mj_step` on the live joints (`set_joint_clamp`, the `limit_scale`-scaled `jnt_range`): angle set to the limit, velocity 0; MuJoCo's soft limit constraint as well, kept active at the limit by a 1e-6 rad limit margin (card #85 run 4; section 4, difference 3) |
+| Human joint limits | Bullet's own limit constraint; for a human in `env.agents` also `enforce_joint_limits()` after every `stepSimulation` (`env.py:224-228`): a joint past its limit is reset to it with velocity 0 (`agents/agent.py:240`). A non-controllable human is in `env.agents` only with a tremor (`env.py:130`), so only a tremor human is clamped | MuJoCo's soft limit constraint; for a tremor human only also `Simulator.clamp_joints` after every `mj_step` on the live joints (`set_joint_clamp`, the `jnt_range`): angle set to the limit, velocity 0, with the limit kept active at the limit by a 1e-6 rad limit margin (card #85 runs 4–5; section 4, difference 3) |
 | Reading joints | `getJointStates` | `data.qpos[qposadr]` |
 | Setting joints | `resetJointState` | write `data.qpos`, then `mj_kinematics`/`mj_forward` |
 | Link pose | `getLinkState(...)[4:6]` (link frame), `[0:2]` (COM frame) | `data.xpos`, `data.xquat` (body frame = URDF link frame); `data.xipos` for the COM; sites for named points |
@@ -222,11 +222,12 @@ rest are choices.
    half the gap to the velocity target per step and cannot overshoot it within one step
    once the force is clipped. Two other rules chattered (double velocity reversals within a
    control step, 30 seeds × 200 random steps, `checks/chatter.txt`): `kv` from the
-   mass-matrix diagonal `M_jj` at reset (30,840 robot reversals, up to 14 rad/s) and from
-   `1/(M⁻¹)_jj` fixed at reset (185, up to 5 rad/s; run 2, with other initial poses, saw
+   mass-matrix diagonal `M_jj` at reset (30,189 robot reversals, up to 16 rad/s) and from
+   `1/(M⁻¹)_jj` fixed at reset (225, up to 4.2 rad/s; run 2, with other initial poses, saw
    385 and 12.3 rad/s near singular poses, Jaco joints 1 and 3 aligned); the per-step rule
-   gives 6 robot and 4 human reversals, robot joints at most 2.26 rad/s (run 4 numbers, after
-   the human joint clamp of difference 3; run 3: 4 and 3; the cause of the change was not
+   gives 0 robot and 2 human reversals, robot joints at most 1.83 rad/s (run 5 numbers, with
+   card #81's contact settings and the tremor-only clamp of difference 3; run 4 on the merged
+   code: 0 and 0; run 4 at `a2b4ad9`: 6 and 4; run 3: 4 and 3; the cause of the changes was not
    measured).
    **What remains** (section 5, `checks/response.txt`): from upstream's seed-0 pose, with
    card #84's action sequences, the port reaches upstream's free-space joint speeds (peak
@@ -246,38 +247,57 @@ rest are choices.
    `implicitfast`. Joint limits are MuJoCo soft constraints, so a joint pushed against its
    limit can pass it within a step; Bullet's limit constraints are part of its solver. (Zackory's bullet3 keeps the limits of
    `createMultiBody` joints, which card #84 recorded; stock pybullet reports (0, −1) for
-   them.) **Human:** upstream also resets every human joint past a limit to the limit with
-   velocity 0 after every physics step (`enforce_joint_limits`, see the table in section 2).
-   The port does the same for the 10 live joints (`Simulator.clamp_joints`, card #85 run 4;
-   the welded joints cannot move). MuJoCo activates a joint limit only while the joint is
-   closer to it than its margin (default 0), so a joint the clamp had put exactly on its
-   limit moved past it freely in the next substep, and its child joints got no reaction
-   force from the limit. That clamp added energy: with the arm under gravity (`gravcomp`
-   off on the arm) the hand rose up to 0.73 m above its start. The clamped joints therefore
-   get a limit margin of 1e-6 rad (`Simulator.CLAMP_LIMIT_MARGIN`), which keeps the limit
+   them.) **Human:** upstream also resets a human joint past a limit to the limit with
+   velocity 0 after every physics step (`enforce_joint_limits`, see the table in section 2),
+   but only for a human in `env.agents`, and a non-controllable human is added there only
+   with a tremor (`env.py:130`). So upstream clamps a tremor human, and the other impairments
+   (none, `limits`, weakness) have Bullet's limit constraint alone. The port does the same:
+   with a tremor, `Simulator.clamp_joints` clamps the 10 live joints (the welded joints cannot
+   move); with any other impairment the port has MuJoCo's soft limits alone (card #85 run 5;
+   run 4 clamped every impairment, Codex review 3, finding 1). `Simulator.reset` clears the
+   clamp and restores the model's limit margins, because the simulator is reused for the
+   next episode of the same gender.
+
+   *The clamp's limit margin.* MuJoCo activates a joint limit only while the joint is closer
+   to it than its margin (default 0). A joint the clamp had put exactly on its limit
+   therefore moved past it freely in the next substep, and its child joints got no reaction
+   force from the limit. That clamp added energy: with the arm under gravity (`gravcomp` off
+   on the arm) the hand rose up to 0.73 m above its start. The clamped joints therefore get a
+   limit margin of 1e-6 rad (`Simulator.CLAMP_LIMIT_MARGIN`), which keeps the limit
    constraint active while a joint rests on its limit (meant to act like Bullet's limit
    constraint, which is part of its solver; Bullet's behaviour was not measured). The solver
    then holds the joint and its children together, and the clamp removes only what the soft
-   constraint lets through. In that gravity test, with contacts switched off, the arm then
-   sinks and never rises (`test_clamped_arm_under_gravity_sinks_and_never_rises`, which fails
-   with margin 0; energy was checked in this setup only). With contacts on, the falling hand
-   touches the robot's links 1 and 2 at `limit_scale` 0.6 and bounces up: 3 mm at `a2b4ad9`,
-   1.15 cm with card #81's softer contact settings (fork PR #13); with contacts off it does not
-   rise (measured on the merged code, `fd7b02d`). That rise is the contact, not the clamp. Before run 4 the port had
-   only the soft limits. Under contact the robot pushed the right elbow up to 0.050 rad past
-   its limit: 64 of 1000 seeds went past a limit, and 17 of them were more than 0.02 rad past at
-   a control-step end. Seed 152 ended step 1 0.037 rad past it (Codex review 2). Now,
-   after every substep and at every step end, each live joint is within its limits
-   exactly on all 1000 seeds. Within a substep a joint can still pass its limit before the clamp
-   (up to 0.021 rad, seed 610); whether upstream's joints pass their limits within a Bullet
-   step was not measured. The forces change mainly in the 53 touching resets (difference 8).
-   There the elbow starts exactly on its clipped limit (all 53), and the limit constraint now
-   holds it from the reset on. Their reset-state force rises by 0.3–32.4 N (median 6.2 N),
-   with a largest first-substep force of 310.9 N instead of 300.3 N. This is consistent with
-   the arm yielding less to link 1, which was not measured separately. Their peak force rises
-   on 52 of the 53 and falls on one (seed 227, from 11.0 to 8.4 N). On the other 947 seeds the
-   peak force is unchanged on 941 and at most 0.57 N higher on 6. No seed is unstable or over 1000 N
-   (hub `experiments/files/2026-12-09-card85-run4-probes/`, `README.md`).
+   constraint lets through. The energy test checks one setup: `gravcomp` off on the arm, zero
+   action, contacts off, 5 s, a tremor human at `limit_scale` 1 and the clamp switched on by
+   hand at `limit_scale` 0.6. There the hand sinks and never rises more than 1 cm; with
+   margin 0 it rises 0.63 and 0.59 m (`test_clamped_arm_under_gravity_sinks_and_never_rises`;
+   hub `2026-12-09-card85-run5-probes/energy_test_margin0.txt`). That shows the margin stops
+   that rise in this setup, not that the clamp adds no energy in every state. With contacts on,
+   the falling hand touches the robot's links 1 and 2 at `limit_scale` 0.6 and bounces up:
+   3 mm at `a2b4ad9`, 1.15 cm after card #81's contact settings were merged (fork PR #13). Of
+   those settings only the friction change (1.0 to 0.25) changes the simulation (card #81's
+   record, `experiments/2026-12-10-card81-contact-calibration.md`), so the larger bounce goes
+   with the lower friction; the cause was not measured separately. With contacts off the hand
+   does not rise (measured at `fd7b02d`). That rise is the contact, not the clamp.
+
+   *Measured, seeds 0–999 × 200 random steps at the run 5 code* (hub
+   `2026-12-09-card85-run5-probes/`, `README.md`). The clamp is on for the 246 tremor seeds,
+   and none of them reaches a limit (0 clamps), so in these runs the clamp never acts. With
+   soft limits alone, no `none` or weakness seed passes a limit. 64 of the 260 `limits` seeds
+   do (the elbow on 61, the wrist on 3), pushed by the robot. Within a substep the largest
+   excursion is 0.0495 rad (seed 214), and at control-step ends it is 0.0323 rad; 16 seeds
+   end a step more than 0.02 rad past. Seed 152 is 0.048 rad past within step 1 and 0.031 rad
+   at its end. This is the soft limits' behaviour, as upstream has Bullet's limit alone
+   there; how far upstream's joints pass their limits was not measured. With the clamp on
+   every impairment (run 4, merged code `fd7b02d`) no joint was past a limit after a substep.
+   The forces of the tremor, `none` and weakness seeds are identical to run 4's. On the
+   `limits` seeds the peak substep force is lower on 57, higher on 3 and equal on 200; the
+   largest is 173.8 N (seed 831; 210.0 N with run 4's clamp). No seed is unstable or over
+   1000 N. All 53 touching resets (difference 8) are `limits` resets. There the elbow starts
+   exactly on its clipped limit, and with margin 0 MuJoCo's limit is not active at the limit,
+   as before run 4. Their reset-state force reaches 172.4 N (seed 831; 208.2 N with run 4's
+   clamp and margin on the merged code), which is consistent with the arm giving way more
+   (not measured separately).
    `enforce_realistic_joint_limits` (the learned arm-pose model) applies only to a
    controllable human, so not here (card #69). **Robot:** upstream does not clamp the robot's joints; the
    port's robot joints have the soft limits only, and the measured angles stay within 0.02
@@ -345,17 +365,19 @@ rest are choices.
    `limits` 0.527, touches Jaco links 1 and 2: Codex review's spot check; card #84's seed
    15 has contact on all 200 steps). On the 53 touching resets, three samples of the force
    on the person (section 5, "How forces are sampled") give these maxima. The force computed
-   in the reset state reaches 310.1 N (seed 831). The first physics substep starts from that
-   state, and its force, recomputed with the first random action, reaches 310.9 N. Substeps
-   2–5 of step 1 reach 176.6 N, and the state after step 1 holds at most 0.61 N (0 N on 31 of
-   the 53). No later substep in 200 random steps exceeds 21.4 N (run 4 at fork `a2b4ad9`,
-   hub probe `2026-12-09-card85-run3-probes/reset_transient.py`, output
-   `2026-12-09-card85-run4-probes/reset_transient.csv`). Before run 4's joint clamp
-   (difference 3) the elbow was not held at its limit: 299.5 N in the reset state, 300.3 N
-   in the first substep, 0.58 N after step 1 (run 3).
-   The moving links and tool keep at least 8.4 cm. Reset time: mean 0.439 s, and 0.965 s on the
-   resets within 5 cm, which use all 100 restarts (run 4, machine shared with card #81's runs;
-   run 3: 0.434 and 0.956 s).
+   in the reset state reaches 172.4 N (seed 831). The first physics substep starts from that
+   state, and its force, recomputed with the first random action, reaches 173.8 N. Substeps
+   2–5 of step 1 reach 32.5 N, and the state after step 1 holds at most 0.42 N (0 N on 49 of
+   the 53). No later substep in 200 random steps exceeds 14.8 N, and no step end 16.1 N
+   (run 5 at fork `8781322`, hub probe `2026-12-09-card85-run3-probes/reset_transient.py`,
+   output `2026-12-09-card85-run5-checks/probes/reset_transient.csv`). These resets are all
+   `limits`, so since run 5 they have the soft limits alone, as upstream. Earlier values
+   (reset state / first substep / after step 1): run 3, friction 1.0, soft limits:
+   299.5 / 300.3 / 0.58 N; run 4, friction 1.0, clamp: 310.1 / 310.9 / 0.61 N; run 4 on the
+   merged code (card #81's friction 0.25, clamp): 208.2 / 210.0 / 0.09 N.
+   The moving links and tool keep at least 8.4 cm. Reset time: mean 0.436 s, and 0.959 s on the
+   resets within 5 cm, which use all 100 restarts (run 5, machine shared with card #81's
+   unattended session; run 4: 0.439 and 0.965 s; run 3: 0.434 and 0.956 s).
 9. **Random draws after the IK** differ (the IK consumes different numbers), so for the
    same seed the target point on the arm differs. The parity tests replay upstream's human
    draws (`reset(options={'human_draws': ...})`).
@@ -394,12 +416,15 @@ both simulators peak at 0.542 rad/s (card #84 `arm_response.csv`,
 Produced by `tools/card85_checks.py` and the test suite on the jetson (Orin Nano, CPU),
 MuJoCo 3.17.0. The files are in the research hub under
 `projects/hri-assistive-sim/experiments/files/`. In this document `checks/` means
-`2026-12-09-card85-run4-checks/`: every check was rerun on card #85 run 4 at fork `a2b4ad9`,
-with the human joint clamp of difference 3. Run 3's checks, at `c0a4ea9`, are in
-`2026-12-09-card85-run3-checks/` and run 2's, at `0607396`, in `2026-12-09-card85-checks/`.
-`ppo/` means `2026-12-09-card85-run4-ppo/`. Probe files are in `2026-12-09-card85-run4-probes/`
-(joint limits, the clamp's energy, the reset transient) and `2026-12-09-card85-run3-probes/`
-(link 1 sweep, and the reset-transient script). The record is
+`2026-12-09-card85-run5-checks/`: every check was rerun on card #85 run 5 at fork `8781322`,
+with card #81's contact settings and the human joint clamp of difference 3 for a tremor human
+only. `ppo/` means `2026-12-09-card85-run5-ppo/`, and `probes/` means
+`2026-12-09-card85-run5-probes/` (joint limits per impairment, the clamp's energy, the reset
+transient; `README.md`). Earlier runs' files: run 4 on the merged code (`fd7b02d`, the clamp on
+every impairment) in `2026-12-09-card85-run4-merged-checks/`, run 4 before card #81's contact
+settings (`a2b4ad9`) in `2026-12-09-card85-run4-checks/`, `-run4-ppo/` and `-run4-probes/`,
+run 3 (`c0a4ea9`) in `2026-12-09-card85-run3-checks/` and `-run3-probes/` (link 1 sweep, the
+reset-transient script), run 2 (`0607396`) in `2026-12-09-card85-checks/`. The record is
 `experiments/2026-12-09-card85-upstream-physics.md`. Upstream values are card #84's
 recordings (upstream `fb799c3` on Zackory's bullet3 `0e932fd`), its run 2 files in the hub's
 `experiments/files/2026-12-09-card84-upstream-ref/` (SHA-256 in
@@ -409,33 +434,28 @@ which differ only in the arm targets, the action text and wall times). They cove
 sequences from seed 0.
 Card #67's numbers (fork physics) are in its own record.
 
-The table's numbers were taken at `a2b4ad9`, before card #81's contact settings (`solref`
-0.04 s, friction 0.25; fork PR #13) were merged with run 4's clamp. On the merged code (`fd7b02d`:
-both, plus the energy test with contacts off) the same checks were rerun except PPO
-(`2026-12-09-card85-run4-merged-checks/`): 109 tests pass; masses, inertias and the arm response
-are unchanged; force on the person at step ends, 100 seeds × 200 random steps, 8.74 N
-(upstream 19.27 N), every substep after step 1 24.11 N, reset state 41.26 N (seed 30); on the
-53 touching resets the reset state reaches 208.2 N and the first substep 210.0 N (310.1 / 310.9 N
-in the table), 0.09 N left after step 1; on seeds 0–999 no live joint is past a limit after
-any substep or at any step end (`probes/joint_limits_summary_merged.txt`).
+Run 5 changes only the `limits` seeds (the only ones whose live joints reach a limit): on
+seeds 0–999 the tremor, `none` and weakness seeds have the same peak and reset-state forces as
+run 4 on the merged code, and masses, inertias, servo settings, friction and the arm
+response's joint angles are byte-identical to that run's files.
 
 | Check | MuJoCo port | Upstream (card #84) | File |
 | --- | --- | --- | --- |
 | Masses: Jaco links, human bodies, tool | equal to the URDF, `m × fraction` and 3 × 0.1 kg; human 78.4 / 62.5 kg | same (human base 0 kg when static, difference 5) | `checks/masses.txt`, `bodies.csv` |
-| Gravity: 2 s of zero action | compensated: hand and end effector move 0 m; without `gravcomp` the end effector falls 0.745 m and the hand 0.268 m (run 3, without the human joint clamp: 0.745 and 0.059 m) | held bodies 0 m, a free body falls 4.65 m in 1 s (card #84 probe) | `checks/gravity.txt` |
-| Servo chatter, 30 seeds × 200 random steps | 6 robot, 4 human double reversals; robot ≤ 2.26 rad/s (run 3: 4, 3) | n/a | `checks/chatter.txt` |
+| Gravity: 2 s of zero action (impairment `none`) | compensated: hand and end effector move 0 m; without `gravcomp` the end effector falls 0.7435 m and the hand 0.0806 m (run 4 merged, clamp on every impairment: 0.744 and 0.267 m; run 3, friction 1.0, no clamp: 0.745 and 0.059 m) | held bodies 0 m, a free body falls 4.65 m in 1 s (card #84 probe) | `checks/gravity.txt` |
+| Servo chatter, 30 seeds × 200 random steps | 0 robot, 2 human double reversals; robot ≤ 1.83 rad/s (run 4 merged: 0, 0; run 4 at `a2b4ad9`: 6, 4; run 3: 4, 3; the cause of the changes was not measured) | n/a | `checks/chatter.txt` |
 | Free-space arm response, card #84's sequences | zero action: 0 rad; joint steps: worst 0.095 rad (70 steps); sine: 0.14 rad (24 steps, until upstream's first contact) | (the reference) | `checks/response.txt`, `response_steps.csv` |
-| Peak force on the human at control-step ends, 100 seeds × 10 / 200 random steps | max 0.02 / 8.47 N, 90th percentile 4.33 N, 0 seeds over 1000 N, 25 seeds with contact (run 3: 0.20 / 8.05 N) | max 15.79 / 19.27 N, 90th percentile 8.17 N, 0 seeds over 1000 N, 26 seeds with contact | `checks/forces_summary.txt`, `forces_vs_upstream.txt` |
-| Peak tool force, same runs | 20.16 N | 21.27 N | same |
-| Force on the human in the reset state, same seeds | max 40.48 N (seed 30; run 3: 35.72 N, seed 0) | not recorded | `checks/forces_summary.txt`, `forces.csv` |
-| Peak force on the human in every physics substep, same runs: first substep of step 1 / substeps 2–5 of step 1 / steps 2–200 | 40.48 N (seed 30) / 8.27 N / 22.95 N (seed 15); 0 seeds over 1000 N; peak tool force 31.60 N (run 3, which did not split step 1: 35.61 N in step 1, 22.95 N in steps 2–200) | not recorded | same |
-| Live human joints past their limits, same runs: clamps; largest excursion before the clamp / after it / at step ends | 980 clamps on 5 seeds; 0.0096 / 0 / 0 rad | (upstream clamps the same way) | same |
-| Reset transient on the 53 resets of seeds 0–999 that start touching, 200 random steps each | reset state up to 310.1 N (seed 831); first substep up to 310.9 N; substeps 2–5 of step 1 up to 176.6 N; state after step 1 at most 0.61 N; substeps of steps 2–200 at most 21.36 N; step ends at most 9.51 N; 0 over 1000 N (run 3: 299.5 / 300.3 / 180.8 / 0.58 / 12.51 / 14.67 N) | not recorded | probe `reset_transient.csv` |
-| Live human joints, seeds 0–999, 200 random steps each: seeds past a limit after a substep; before the clamp, largest excursion | 0 (before run 4, with soft limits only: 64, 17 of them more than 0.02 rad at a step end); 0.021 rad (seed 610) | (upstream clamps the same way) | probe `joint_limits_summary.txt` |
-| Unstable episodes, same runs; fastest joint | 0; 2.26 rad/s (any joint; run 2: 5.77) | n/a | `checks/forces_summary.txt` |
-| Initial pose, seeds 0–999 | IK reached 875; moving links and tool ≥ 0.084 m from the person; whole robot ≥ 5 cm on 900, closer without contact on 47, touching on 53 (difference 8); mean reset 0.439 s (0.965 s on the 100 within 5 cm) | not run | `checks/resets_summary.txt`, `resets.csv` |
-| Steps/s, one process, random actions incl. resets | 360.0 (run 3: 382.0; run 2: 430.7, with shorter resets, 0.336 s mean). Run 4 shared the machine with card #81's runs (`checks/load.txt`); the cause of the gaps was not measured separately | n/a | `checks/speed.txt` |
-| PPO 50k steps, 4 workers (`configs/ppo_scratchitch_jaco_mujoco.yaml`, as card #67) | 53,248 steps in 259.2 s (205.4 /s); eval 5 episodes mean −50.23 (run 3: 253.7 s, 209.9 /s, −46.05; run 2: 238.4 s, 223.4 /s, −39.46); uncontrolled load (card #81's runs on the same machine in run 4) | n/a | `ppo/episode_summary.txt` |
+| Peak force on the human at control-step ends, 100 seeds × 10 / 200 random steps | max 0.00 / 8.74 N (seed 45), 90th percentile 4.20 N, 0 seeds over 1000 N, 26 seeds with contact (run 4 merged: the same; run 4 at `a2b4ad9`: 0.02 / 8.47 N; run 3: 0.20 / 8.05 N) | max 15.79 / 19.27 N, 90th percentile 8.17 N, 0 seeds over 1000 N, 26 seeds with contact | `checks/forces_summary.txt`, `forces_vs_upstream.txt` |
+| Peak tool force, same runs | 18.18 N (with friction 1.0, runs 2 to 4 at `a2b4ad9`: 20.16 N) | 21.27 N | same |
+| Force on the human in the reset state, same seeds | max 31.13 N (seed 0; run 4 merged: 41.26 N, seed 30; run 3: 35.72 N, seed 0) | not recorded | `checks/forces_summary.txt`, `forces.csv` |
+| Peak force on the human in every physics substep, same runs: first substep of step 1 / substeps 2–5 of step 1 / steps 2–200 | 31.04 N (seed 0) / 10.72 N (seed 16) / 24.11 N (seed 15); 0 seeds over 1000 N; peak tool force 24.11 N (run 4 merged: 41.26 / 3.57 / 24.11 N; run 3, which did not split step 1: 35.61 N in step 1, 22.95 N in steps 2–200) | card #84: not recorded. Card #81, its own random actions: first substep of step 1 73.41 N (seed 34), steps 2–200 19.27 N (section 5, "How forces are sampled") | same; card #81 `upstream/up_forces.csv` |
+| Live human joints past their limits, same runs: tremor seeds (clamped) / other seeds (soft limits alone) | 29 seeds, 0 clamps, never past a limit / 71 seeds, 5 past a limit, up to 0.0301 rad in a substep (seed 30) and 0.0218 rad at step ends | upstream clamps the tremor human only; its excursions were not measured | same |
+| Reset transient on the 53 resets of seeds 0–999 that start touching (all `limits`), 200 random steps each | reset state up to 172.4 N (seed 831); first substep up to 173.8 N; substeps 2–5 of step 1 up to 32.5 N; state after step 1 at most 0.42 N; substeps of steps 2–200 at most 14.82 N; step ends at most 16.12 N; 0 over 1000 N (run 4 merged: 208.2 / 210.0 / 20.5 / 0.09 / 13.13 / 19.66 N; run 3: 299.5 / 300.3 / 180.8 / 0.58 / 12.51 / 14.67 N) | not recorded | probe `reset_transient.csv` |
+| Live human joints, seeds 0–999, 200 random steps each, past a limit after a substep | tremor (246 seeds, clamped): 0, no clamp needed; `none` (228) and weakness (266): 0; `limits` (260): 64 seeds (elbow 61, wrist 3), up to 0.0495 rad in a substep (seed 214), up to 0.0323 rad at step ends, 16 seeds more than 0.02 rad at a step end (run 4 merged, every impairment clamped: 0 seeds) | upstream clamps the tremor human only; its excursions were not measured | probe `joint_limits_summary_run5.txt`, `joint_limits_run5.csv` |
+| Unstable episodes, same runs; fastest joint | 0; 1.83 rad/s (any joint; run 4 at `a2b4ad9`: 2.26; run 2: 5.77) | n/a | `checks/forces_summary.txt` |
+| Initial pose, seeds 0–999 | IK reached 875; moving links and tool ≥ 0.084 m from the person; whole robot ≥ 5 cm on 900, closer without contact on 47, touching on 53 (difference 8); mean reset 0.436 s (0.959 s on the 100 within 5 cm) | not run | `checks/resets_summary.txt`, `resets.csv` |
+| Steps/s, one process, random actions incl. resets | 369.9 (run 4: 360.0; run 3: 382.0; run 2: 430.7, with shorter resets, 0.336 s mean). Runs 4 and 5 shared the machine with card #81's sessions (`checks/load.txt`); the cause of the gaps was not measured separately | n/a | `checks/speed.txt` |
+| PPO 50k steps, 4 workers (`configs/ppo_scratchitch_jaco_mujoco.yaml`, as card #67) | 53,248 steps in 253.5 s (210.1 /s); eval 5 episodes mean −58.81, population std 7.84, 0/5 successes (run 4 at `a2b4ad9`: 259.2 s, 205.4 /s, −50.23; run 3: 253.7 s, 209.9 /s, −46.05; run 2: 238.4 s, 223.4 /s, −39.46); uncontrolled load (card #81's session on the same machine in runs 4 and 5); one seed says nothing about learning | n/a | `ppo/episode_summary.txt` |
 | Tests against card #84's files (`test_upstream_reference.py`): 8 parity tests, 1 regression bound (arm response), 1 checksum test of the bundled copies | 10 passed | | `checks/pytest-all.txt` |
 
 The force numbers are not a calibration: both simulators use their own contact models
@@ -460,8 +480,16 @@ the first substep of the force bound's first random action; with a zero action t
 substep's force equals the reset state's, which a test checks; run 3, before the joint
 clamp: 35.72 and 35.61 N). Codex review 2, finding 2:
 run 3 called the reset state's force "the force the first substep applies"; the rows above
-now keep the reset state, the first substep and the later substeps apart. Upstream has no
-per-substep numbers.
+now keep the reset state, the first substep and the later substeps apart. Card #84 recorded
+upstream at control-step ends only, but card #81 recorded it in every physics substep on 100
+seeds × 200 steps with its own random actions (`RandomState(s)`, not the port's
+`action_space.sample` stream; hub `experiments/files/2026-12-10-card81-contact/upstream/up_forces.csv`).
+There the largest force in any substep is 73.41 N, on seed 34 in the first substep of step 1
+(column `peak_first_substep_step1`); substeps of steps 2–200 peak at 19.27 N. That is a
+first-substep force, not upstream's reset state: Bullet computes it during the first
+`stepSimulation`, with the first action's motor targets. Neither card #84's nor card #81's
+recordings give upstream's force on the person in its reset state (card #81's summary labels
+the first-substep row "the reset state"; Codex review 3, finding 2).
 
 ### Reference files for the parity tests
 
@@ -506,9 +534,10 @@ regression bound, not a parity claim (difference 2).
   alternating targets); `kv` follows the configuration.
 * **Force bound**: 100 seeds × 200 random steps, total force on the person under 1000 N in
   each of three samples, reported apart (`test_force_bound_100_seeds_200_random_steps`). The
-  reset state's force: 40.48 N (seed 30). Every physics substep, read through
-  `Simulator.on_substep`, which includes the first substep of step 1: 40.48 N. Every
-  control-step end: 8.47 N. Steps 2–200 alone peak at 22.95 N. All are run 4 numbers.
+  reset state's force: 31.13 N (seed 0). Every physics substep, read through
+  `Simulator.on_substep`, which includes the first substep of step 1: 31.04 N (seed 0). Every
+  control-step end: 8.74 N. Steps 2–200 alone peak at 24.11 N. All are run 5 numbers
+  (`checks/pytest-all.txt`, `forces_summary.txt`).
 * **Initial-pose IK** (card #67's criteria, with difference 8): every reset keeps the moving
   links and tool 5 cm from the person and off the wheelchair; resets with the whole robot
   within 5 cm are exactly the `limits` resets listed in the test (seeds 0, 16, 20, 27, 30 of
@@ -516,15 +545,25 @@ regression bound, not a parity claim (difference 2).
   force. The ranking itself is tested on made-up solutions, and seed 874 (run 2's
   0.4 mm contact) starts contact-free.
 * **Joint limits under random actions**: robot: commanded targets within the limits
-  exactly, measured angles within 0.02 rad (soft limits). Human (card #85 run 4): the clamp
-  holds exactly the 10 live joints at their scaled ranges, sets a joint past a limit back to
-  it with velocity 0 and leaves the others alone (`test_clamp_sets_joints_past_a_limit_back_with_zero_velocity`);
-  on seeds 152, 0 and 16 under 200 random steps each live joint is within its limits exactly
-  after every substep and at every step end, and seed 152 clamps while the robot touches the
-  person (`test_live_arm_stays_within_its_limits_under_contact`). With `gravcomp` off on the arm
-  and contacts switched off (`limit_scale` 1 and 0.6, 5 s), the hand sinks more than 0.1 m and
-  never rises more than 1 cm above its start (`test_clamped_arm_under_gravity_sinks_and_never_rises`;
-  with the limit margin set to 0 it fails, +0.73 and +0.59 m).
+  exactly, measured angles within 0.02 rad (soft limits). Human (card #85 runs 4–5): the
+  clamp and its limit margin are on for a tremor human only, and a following episode of
+  another impairment on the same cached simulator has neither
+  (`test_clamp_only_with_a_tremor_as_upstream`). The clamp holds exactly the 10 live joints at
+  their ranges, sets a joint past a limit back to it with velocity 0 and leaves the others
+  alone (`test_clamp_sets_joints_past_a_limit_back_with_zero_velocity`). Seed 152 (`limits`)
+  has no clamp; under 200 random steps the robot pushes its elbow past the soft limit by more
+  than 0.03 rad and less than 0.06 rad within a substep, and less than 0.04 rad at step ends
+  (`test_limits_seed_has_soft_limits_alone_as_upstream`; measured 0.0476 and 0.0314 rad; the
+  bounds are regression bounds, not parity). On tremor seeds 126 and 5, which have contact,
+  each live joint is within its limits exactly after every substep and at every step end
+  (`test_tremor_arm_stays_within_its_limits_under_contact`). Because no tremor seed reaches a
+  limit, the clamp under contact is tested on seed 152 with the clamp switched on by hand:
+  every joint within its limits exactly, and clamps while the robot touches the person
+  (`test_clamp_holds_the_arm_under_contact`). With `gravcomp` off on the arm and contacts
+  switched off (a tremor human at `limit_scale` 1, and the clamp by hand at 0.6; 5 s), the hand
+  sinks more than 0.1 m and never rises more than 1 cm above its start
+  (`test_clamped_arm_under_gravity_sinks_and_never_rises`; with the limit margin set to 0 it
+  fails, +0.63 and +0.59 m).
 * **`close()`** and **vec-env seeds**: as card #67.
 
 ## 6. Human model plan
