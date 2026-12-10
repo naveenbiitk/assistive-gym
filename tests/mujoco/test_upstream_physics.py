@@ -275,16 +275,44 @@ def test_right_arm_limits_scale_and_pose(env, limit_scale):
     assert len(env.human_qadr) == 10
 
 
-# Upstream AssistiveEnv.take_step calls human.enforce_joint_limits() after every stepSimulation
-# (env.py:225): a joint past its limit is reset to the limit with velocity 0 (agents/agent.py:240).
-# The port does the same with Simulator.clamp_joints (card #85 review 2, finding 1).
-# Seed 152 (limits, limit_scale 0.52): the robot pushes the right elbow past its limit in the
-# first control step; without the clamp it ended that step 0.037 rad past it (Codex review 2).
-CLAMP_SEEDS = (152, 0, 16)
+# Upstream AssistiveEnv.take_step calls enforce_joint_limits() after every stepSimulation for
+# each human among env.agents (env.py:224-228): a joint past its limit is reset to the limit with
+# velocity 0 (agents/agent.py:240). A non-controllable human is added to env.agents only with a
+# tremor (env.py:130), so upstream clamps a tremor human and no other. The port does the same with
+# Simulator.clamp_joints (card #85 review 2, finding 1; review 3, finding 1: run 4 clamped every
+# impairment). Every other impairment has the soft limits alone (MuJoCo's here, Bullet's upstream).
+IMPAIRMENTS = ('none', 'limits', 'weakness', 'tremor')
+
+
+def test_clamp_only_with_a_tremor_as_upstream(env):
+    """The clamp and its limit margin are on for a tremor human only. The simulator is reused
+    for the same gender, so a following episode with another impairment must get the model's
+    own margins back (Simulator.reset restores them)."""
+    margin0 = ScratchItchJacoEnv.compiled_model('male').jnt_margin.copy()
+    sims = set()
+    for impairment in ('tremor', 'limits', 'tremor', 'none', 'tremor', 'weakness'):
+        _reset_with(env, impairment, limit_scale=0.6 if impairment == 'limits' else 1.0)
+        sim, m = env.sim, env.sim.model
+        sims.add(id(sim))
+        jids = np.array(env.human_joint_ids)
+        if impairment == 'tremor':
+            assert sim._clamp is not None
+            np.testing.assert_array_equal(np.sort(sim._clamp[0]), np.sort(env.human_qadr))
+            assert np.all(m.jnt_margin[jids] == sim.CLAMP_LIMIT_MARGIN)
+        else:
+            assert sim._clamp is None, impairment
+            d = sim.data
+            qadr = env.human_qadr
+            d.qpos[qadr[0]] = m.jnt_range[jids[0], 1] + 0.1
+            assert sim.clamp_joints() == 0
+        np.testing.assert_array_equal(np.delete(m.jnt_margin, jids), np.delete(margin0, jids))
+        if impairment != 'tremor':
+            np.testing.assert_array_equal(m.jnt_margin, margin0)
+    assert len(sims) == 1                       # one cached simulator: the restore path was taken
 
 
 def test_clamp_sets_joints_past_a_limit_back_with_zero_velocity(env):
-    _reset_with(env, 'limits', limit_scale=0.6)
+    _reset_with(env, 'tremor')
     sim = env.sim
     m, d = sim.model, sim.data
     jids = np.array(env.human_joint_ids)
@@ -313,69 +341,136 @@ def test_clamp_sets_joints_past_a_limit_back_with_zero_velocity(env):
     assert sim.clamp_joints() == 0                                         # reset() clears the clamp
 
 
-def test_live_arm_stays_within_its_limits_under_contact(shared_env):
-    """The force bound's protocol (seeded random actions, 200 steps) on seeds where the robot
-    pushes the live arm: after every physics substep and at every control-step end each live
-    joint is within its limits exactly, and a clamped joint has velocity 0. Seed 152 must
-    clamp while the robot touches the person, so the test exercises contact."""
-    env = shared_env
-    clamped_in_contact = {}
-    for seed in CLAMP_SEEDS:
-        env.reset(seed=seed)
-        env.action_space.seed(seed)
-        sim = env.sim
-        m, d = sim.model, sim.data
-        jids = np.array(env.human_joint_ids)
-        lo, hi = m.jnt_range[jids, 0].copy(), m.jnt_range[jids, 1].copy()
-        within = lambda: bool(np.all(d.qpos[env.human_qadr] >= lo) and np.all(d.qpos[env.human_qadr] <= hi))
-        last = [0]
-        clamp = sim.clamp_joints
+# Seeds for the live arm under contact (hub experiments/files/2026-12-09-card85-run5-probes/,
+# 1000 seeds x 200 random steps at the run 5 code). Seed 152 (limits, limit_scale 0.52): the robot
+# pushes the right elbow past its limit in step 1, 0.048 rad within a substep and 0.031 rad at the
+# end of step 1 with the soft limits alone (Codex review 2). Tremor seeds 126 and 5 have the most
+# contact substeps of the tremor seeds (130 and 60); no tremor seed of 0-999 reaches a limit.
+SOFT_LIMIT_SEED = 152
+TREMOR_CONTACT_SEEDS = (126, 5)
+# Soft limits under random actions, all 1000 seeds (only 'limits' seeds pass a limit): at most
+# 0.0495 rad past a limit after a substep and 0.0323 rad at a step end (seed 214). Regression
+# bounds with some headroom, not a parity claim: upstream's excursions under Bullet's limits
+# were not measured.
+SOFT_LIMIT_SUBSTEP_BOUND = 0.06   # rad
+SOFT_LIMIT_STEP_END_BOUND = 0.04  # rad
 
-        def checked_clamp():
-            out = (d.qpos[env.human_qadr] < lo) | (d.qpos[env.human_qadr] > hi)
-            n = clamp()
+
+def _run_live_arm(env, seed, check_clamp):
+    """The force bound's protocol (seeded random actions, 200 steps) from the current reset.
+    Returns (largest excursion past a limit after any substep, at any step end, substeps where
+    the clamp set a joint back while the robot touched the person, substeps with contact on
+    the person). With check_clamp each clamp
+    call is checked: it sets back exactly the joints past a limit and zeroes their velocity."""
+    env.action_space.seed(seed)
+    sim = env.sim
+    m, d = sim.model, sim.data
+    jids = np.array(env.human_joint_ids)
+    lo, hi = m.jnt_range[jids, 0].copy(), m.jnt_range[jids, 1].copy()
+    excursion = lambda: float(np.max(np.maximum(lo - d.qpos[env.human_qadr], d.qpos[env.human_qadr] - hi)))
+    last, st = [0], dict(sub=0.0, end=0.0, clamped_in_contact=0, contact=0)
+    clamp = sim.clamp_joints
+
+    def checked_clamp():
+        out = (d.qpos[env.human_qadr] < lo) | (d.qpos[env.human_qadr] > hi)
+        n = clamp()
+        if check_clamp:
             assert n == out.sum()
             assert np.all(d.qvel[env.human_dofadr[out]] == 0.0)
-            last[0] = n
-            return n
-        sim.clamp_joints = checked_clamp
-        count = [0]
+        last[0] = n
+        return n
+    sim.clamp_joints = checked_clamp
 
-        def substep():
-            assert within(), (seed, env.iteration, d.qpos[env.human_qadr] - np.clip(d.qpos[env.human_qadr], lo, hi))
-            if last[0] and env.get_total_force()[0] > 0:
-                count[0] += 1
-        sim.on_substep = substep
-        try:
-            for _ in range(200):
-                env.step(env.action_space.sample())
-                assert within(), (seed, env.iteration)
-        finally:
-            sim.on_substep = None
-            del sim.clamp_joints
-        clamped_in_contact[seed] = count[0]
-    print('substeps with a clamp while the robot touches the person:', clamped_in_contact)
-    assert clamped_in_contact[152] > 0
+    def substep():
+        st['sub'] = max(st['sub'], excursion())
+        touching = env.get_total_force()[0] > 0
+        st['contact'] += touching
+        if last[0] and touching:
+            st['clamped_in_contact'] += 1
+    sim.on_substep = substep
+    try:
+        for _ in range(200):
+            env.step(env.action_space.sample())
+            st['end'] = max(st['end'], excursion())
+    finally:
+        sim.on_substep = None
+        del sim.clamp_joints
+    return st['sub'], st['end'], st['clamped_in_contact'], st['contact']
 
 
-@pytest.mark.parametrize('limit_scale', [1.0, 0.6])
-def test_clamped_arm_under_gravity_sinks_and_never_rises(env, limit_scale):
-    """Energy check of the clamp (card #85 run 4). With gravcomp off on the live arm only, the
-    1 N m reactive servos cannot hold it, so it must sink onto its limits and never rise above
-    where it started. MuJoCo activates a joint limit only below the joint's margin; with margin
-    0 a joint the clamp had put on its limit fell past it freely in the next substep, its
-    children got no reaction from the limit, and the hand rose up to 0.73 m (hub probe
-    arm_gravity_probe.py). Simulator.CLAMP_LIMIT_MARGIN keeps the limit active.
+def test_limits_seed_has_soft_limits_alone_as_upstream(shared_env):
+    """Seed 152 ('limits'): no clamp, as upstream (it clamps a tremor human only). The robot
+    pushes the elbow past its soft limit, and the excursion stays within the regression bounds."""
+    env = shared_env
+    env.reset(seed=SOFT_LIMIT_SEED)
+    assert env.impairment == 'limits' and env.sim._clamp is None
+    sub, end, clamped, _ = _run_live_arm(env, SOFT_LIMIT_SEED, check_clamp=False)
+    print('seed %d, soft limits: past a limit by up to %.5f rad after a substep, %.5f rad at a step end'
+          % (SOFT_LIMIT_SEED, sub, end))
+    assert clamped == 0
+    assert 0.03 < sub < SOFT_LIMIT_SUBSTEP_BOUND      # passes the soft limit (run 5: 0.0476 rad)
+    assert 0.0 < end < SOFT_LIMIT_STEP_END_BOUND       # run 5: 0.0314 rad
 
-    Contacts are switched off here so only gravity, the servos, the limits and the clamp act. With
-    card #81's contact settings (solref 0.04 s, merged first in fork PR #13) the falling hand at
-    limit_scale 0.6 hits the robot's links 1 and 2 (about 30 N in substeps 3-4) and bounces up
-    1.15 cm, which is the contact, not the clamp: with contacts off the hand never rises (hub probe
-    run4-probes/merge_with_81/nocontact.txt). This test checks the clamp only."""
-    _reset_with(env, 'limits' if limit_scale < 1 else 'none', limit_scale=limit_scale)
+
+def test_tremor_arm_stays_within_its_limits_under_contact(shared_env):
+    """Tremor seeds with contact, the env's own clamp: each live joint is within its limits
+    exactly after every substep and at every step end."""
+    env = shared_env
+    for seed in TREMOR_CONTACT_SEEDS:
+        env.reset(seed=seed)
+        assert env.impairment == 'tremor' and env.sim._clamp is not None
+        sub, end, _, contact = _run_live_arm(env, seed, check_clamp=True)
+        print('tremor seed %d: %d substeps with contact on the person; largest excursion %.6f rad' % (seed, contact, sub))
+        assert contact > 0
+        assert sub <= 0.0 and end <= 0.0, (seed, sub, end)
+
+
+def test_clamp_holds_the_arm_under_contact(shared_env):
+    """Mechanism test of the clamp under contact. The env switches the clamp on for a tremor
+    human only, and no tremor seed of 0-999 reaches a limit under random actions, so here it
+    is switched on by hand on seed 152, where the robot pushes the elbow past its limit: after
+    every substep and at every step end each live joint is within its limits exactly, every
+    clamp sets back exactly the joints past a limit with velocity 0, and clamps happen while
+    the robot touches the person (card #85 run 4 ran this with the env's clamp)."""
+    env = shared_env
+    env.reset(seed=SOFT_LIMIT_SEED)
+    env.sim.set_joint_clamp(env.human_joint_ids)
+    sub, end, clamped, _ = _run_live_arm(env, SOFT_LIMIT_SEED, check_clamp=True)
+    print('seed %d, clamp by hand: substeps with a clamp while the robot touches the person: %d' % (SOFT_LIMIT_SEED, clamped))
+    assert sub <= 0.0 and end <= 0.0
+    assert clamped > 0
+
+
+@pytest.mark.parametrize('impairment, limit_scale', [('tremor', 1.0), ('limits', 0.6)])
+def test_clamped_arm_under_gravity_sinks_and_never_rises(env, impairment, limit_scale):
+    """Energy check of the clamp (card #85 run 4) in one setup: gravcomp off on the live arm
+    only, zero action, contacts off, 50 control steps (5 s). The 1 N m servos cannot hold the arm,
+    so it must sink onto its limits and never rise more than 1 cm above where it started. MuJoCo
+    activates a joint limit only below the joint's margin; with margin 0 a joint the clamp had put
+    on its limit fell past it freely in the next substep, its children got no reaction from the
+    limit, and the hand rose up to 0.73 m (hub probe arm_gravity_probe.py).
+    Simulator.CLAMP_LIMIT_MARGIN keeps the limit active. This shows that the margin stops that
+    rise here, not that the clamp adds no energy in every state.
+
+    The env clamps a tremor human only (as upstream, card #85 run 5), at limit_scale 1 (zero
+    tremor offsets here). Scaled limits come with the 'limits' impairment, which has no clamp, so
+    at limit_scale 0.6 the clamp is switched on by hand to test it on narrower limits too.
+
+    Contacts are switched off so only gravity, the servos, the limits and the clamp act. With
+    card #81's contact settings (merged first in fork PR #13; of those, only the friction change
+    from 1.0 to 0.25 changes the simulation, card #81's record) the falling hand at limit_scale
+    0.6 hits the robot's links 1 and 2 (about 30 N in substeps 3-4) and bounced up 1.15 cm in
+    run 4, which is the contact, not the clamp: with contacts off the hand never rose (hub probe
+    run4-probes/merge_with_81/). This test checks the clamp only."""
+    _reset_with(env, impairment, limit_scale=limit_scale)
     m, d = env.sim.model, env.sim.data
+    if impairment != 'tremor':
+        assert env.sim._clamp is None
+        env.sim.set_joint_clamp(env.human_joint_ids)             # by hand: see the docstring
     m.opt.disableflags |= mujoco.mjtDisableBit.mjDSBL_CONTACT   # env fixture: this env's own model copy
     jids = np.array(env.human_joint_ids)
+    np.testing.assert_allclose(m.jnt_range[jids[RIGHT_ARM_JOINTS.index('j_right_elbow')]],
+                               np.deg2rad([-128, 0]) * limit_scale, atol=1e-5)
     assert np.all(m.jnt_margin[jids] >= env.sim.CLAMP_LIMIT_MARGIN)
     arm = {int(m.jnt_bodyid[j]) for j in jids}
     for b in range(m.nbody):
@@ -399,7 +494,7 @@ def test_clamped_arm_under_gravity_sinks_and_never_rises(env, limit_scale):
             env.step(np.zeros(env.action_robot_len))
     finally:
         env.sim.on_substep = None
-    print('limit_scale %.1f: hand %+.4f m at the end, highest %+.4f m' % (limit_scale, d.xpos[hand][2] - z0, top[0]))
+    print('%s, limit_scale %.1f: hand %+.4f m at the end, highest %+.4f m' % (impairment, limit_scale, d.xpos[hand][2] - z0, top[0]))
     assert top[0] < 0.01
     assert d.xpos[hand][2] - z0 < -0.1
 
