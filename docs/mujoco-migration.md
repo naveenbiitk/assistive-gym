@@ -263,7 +263,7 @@ rest are choices.
    with margin 0; energy was checked in this setup only). With contacts on, the falling hand
    touches the robot's links 1 and 2 at `limit_scale` 0.6 and bounces up: 3 mm at `a2b4ad9`,
    1.15 cm with card #81's softer contact settings (fork PR #13); with contacts off it does not
-   rise (measured at `56f43c5`). That rise is the contact, not the clamp. Before run 4 the port had
+   rise (measured on the merged code, `fd7b02d`). That rise is the contact, not the clamp. Before run 4 the port had
    only the soft limits. Under contact the robot pushed the right elbow up to 0.050 rad past
    its limit: 64 of 1000 seeds went past a limit, and 17 of them were more than 0.02 rad past at
    a control-step end. Seed 152 ended step 1 0.037 rad past it (Codex review 2). Now,
