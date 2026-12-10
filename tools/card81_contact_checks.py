@@ -186,7 +186,8 @@ def apply_variant(model, name, geoms):
         elif part == 'hlock':            # human right arm locked: armature 1e6 on its joints
             for a in geoms[2] if len(geoms) > 2 else ():
                 model.dof_armature[a] = 1e6
-        elif part == 'nomulticcd':       # one contact per convex pair (MuJoCo 3.17 has multi-contact CCD on)
+        elif part == 'nomulticcd':       # multi-contact CCD off (on in MuJoCo 3.17): mesh and cylinder pairs give one
+            # contact; primitive colliders such as box-capsule still give up to 2 (run 3, pairs part)
             model.opt.disableflags |= mujoco.mjtDisableBit.mjDSBL_MULTICCD
         elif part == 'elliptic':
             model.opt.cone = mujoco.mjtCone.mjCONE_ELLIPTIC
