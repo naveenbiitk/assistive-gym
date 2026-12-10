@@ -41,21 +41,41 @@ REFERENCE_UNREACHED = {11, 28, 34, 35}
 REQUIRED_REACHED = set(IK_SEEDS) - REFERENCE_UNREACHED     # 36 targets
 
 
+# Upstream's seated pose is clipped to the joint limits that limit_scale shrinks (card #85). Below a
+# limit_scale of 90/128 (elbow range -128 s degrees) the right elbow cannot bend to 90 degrees and the
+# hand can sit within 5 cm of, or inside, the robot's mount and first two links, which no arm pose
+# moves away. On seeds 0-39: seeds 0, 16, 20, 27, 30 (limit_scale 0.52-0.56, hand 1.6-4.0 cm inside)
+# and 6 (0.685, 4.9 cm away).
+MOUNT_CONFLICT_SEEDS = {0, 6, 16, 20, 27, 30}
+ELBOW_CLIP_SCALE = 90.0 / 128.0
+
+
 def test_initial_pose_ik_reaches_target_and_keeps_clearance(shared_env):
-    """Every reset, whether the IK reached its target or not, keeps 5 cm between the robot
-    (with its tool) and the person, does not touch the wheelchair and has no contact force.
-    The IK reaches (position and orientation within the 1 cm / 0.01 success threshold) every
-    target in REQUIRED_REACHED."""
+    """Every reset, whether the IK reached its target or not, keeps 5 cm between the moving
+    part of the robot (links 3-7, gripper, tool) and the person, and does not touch the
+    wheelchair. The whole robot keeps the clearance, and nothing touches the person, except
+    on the seeds where the seated pose itself puts the hand at the robot's mount
+    (MOUNT_CONFLICT_SEEDS, all 'limits' with limit_scale < 90/128; reported in info). The IK
+    reaches (position and orientation within the 1 cm / 0.01 success threshold) every target
+    in REQUIRED_REACHED."""
     env = shared_env
     target_quat = quat_from_euler(env.robot.toc_ee_orient_rpy['scratch_itch'])
     reached = set()
+    conflicts = set()
     for seed in IK_SEEDS:
-        env.reset(seed=seed)
+        _, info = env.reset(seed=seed)
         assert np.all(np.abs(env.target_ee_pos - [-0.6, 0, 0.8]) <= 0.05)
-        geoms = env.robot_geoms + env.tool_geoms
-        assert env.sim.min_distance(geoms, env.human_geoms, 1.0) >= env.human_clearance == 0.05, seed
-        assert env.sim.min_distance(geoms, env.furniture_geoms, 1.0) > 0.0, seed
-        assert env.total_force_on_human == 0.0 and env.tool_force == 0.0, seed
+        moving = env.robot_moving_geoms + env.tool_geoms
+        assert env.sim.min_distance(moving, env.human_geoms, 1.0) >= env.human_clearance == 0.05, seed
+        assert env.sim.min_distance(env.robot_geoms + env.tool_geoms, env.furniture_geoms, 1.0) > 0.0, seed
+        whole = env.sim.min_distance(env.robot_geoms + env.tool_geoms, env.human_geoms, 1.0)
+        assert info['human_clearance'] == pytest.approx(whole)
+        if whole < env.human_clearance:
+            conflicts.add(seed)
+            assert info['impairment'] == 'limits' and info['limit_scale'] < ELBOW_CLIP_SCALE, (seed, info)
+            assert env.sim.min_distance(env.robot_mount_geoms, env.human_geoms, 1.0) == pytest.approx(whole)
+        else:
+            assert env.total_force_on_human == 0.0 and env.tool_force == 0.0, seed
         pos, quat = env.sim.site_pose(env.ee_site)
         on_target = (np.linalg.norm(pos - env.target_ee_pos) < env.ik_success_threshold
                      and quat_distance(target_quat, quat) < env.ik_success_threshold)
@@ -63,6 +83,7 @@ def test_initial_pose_ik_reaches_target_and_keeps_clearance(shared_env):
         if on_target:
             reached.add(seed)
     assert REQUIRED_REACHED <= reached, 'required targets not reached: %s' % sorted(REQUIRED_REACHED - reached)
+    assert conflicts == MOUNT_CONFLICT_SEEDS
 
 
 def test_ik_fallback_is_the_closest_accepted_pose(shared_env):

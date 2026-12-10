@@ -1,0 +1,193 @@
+{
+ "env_id": "ScratchItchJaco-v1",
+ "upstream": "Healthcare-Robotics/assistive-gym fb799c3",
+ "time_step_s": 0.02,
+ "frame_skip": 5,
+ "control_period_s": 0.1,
+ "episode_steps": 200,
+ "world_gravity": [
+  0,
+  0,
+  -9.81
+ ],
+ "engine_parameters_after_reset": {
+  "fixedTimeStep": 0.02,
+  "numSubSteps": 0,
+  "numSolverIterations": 50,
+  "useRealTimeSimulation": 0,
+  "gravityAccelerationX": 0.0,
+  "gravityAccelerationY": 0.0,
+  "gravityAccelerationZ": -9.81
+ },
+ "per_body_gravity_calls_in_reset": [
+  "assistive_gym/envs/scratch_itch.py:124: self.robot.set_gravity(0, 0, 0)",
+  "assistive_gym/envs/scratch_itch.py:125: self.human.set_gravity(0, 0, 0)",
+  "assistive_gym/envs/scratch_itch.py:126: self.tool.set_gravity(0, 0, 0)"
+ ],
+ "per_body_gravity_note": "robot (fixed base, not mobile), human and tool get body gravity (0, 0, 0) at the end of reset; Zackory bullet3 API p.setGravity(x, y, z, body=...). Bodies made later (target sphere: mass 0, no collision) keep world gravity.",
+ "per_body_gravity_probe": {
+  "steps": 50,
+  "dt": 0.02,
+  "world_gravity_z": -9.81,
+  "held_body_dz_m": 0.0,
+  "free_body_dz_m": -4.65497001,
+  "free_fall_continuous_no_damping_dz_m": -4.905,
+  "note": "PyBullet bodies have default linear damping 0.04, so the free body falls a little less"
+ },
+ "masses_note": "bodies.csv masses are after reset (upstream sets the static human links to mass 0); its mass_before_setup_joints column has the human model masses before that",
+ "robot": {
+  "controllable_joint_indices": [
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7
+  ],
+  "controllable_joint_names": [
+   "j2s7s300_joint_1",
+   "j2s7s300_joint_2",
+   "j2s7s300_joint_3",
+   "j2s7s300_joint_4",
+   "j2s7s300_joint_5",
+   "j2s7s300_joint_6",
+   "j2s7s300_joint_7"
+  ],
+  "motor_gains (positionGains)": 0.05,
+  "motor_forces (max force per joint)": 1.0,
+  "control_mode": "p.POSITION_CONTROL via setJointMotorControlArray, every step, before frame_skip substeps",
+  "action": "target = q + clip(action, -1, 1) * 0.05 * robot.action_multiplier (1), q = measured angles; a joint whose target leaves its limits gets target = limit and no action (env.py take_step)",
+  "take_step_defaults": {
+   "gains": null,
+   "forces": null,
+   "action_multiplier": 0.05,
+   "step_sim": true
+  },
+  "urdf_max_force_controllable": [
+   2000.0,
+   2000.0,
+   2000.0,
+   2000.0,
+   2000.0,
+   2000.0,
+   2000.0
+  ],
+  "gripper_pos_scratch_itch": [
+   1.0,
+   1.0,
+   1.0
+  ],
+  "mounted": "wheelchair base + toc_base_pos_offset [-0.35, -0.3, 0.3], yaw -pi/2"
+ },
+ "human": {
+  "controllable": false,
+  "reactive_joint_indices": [
+   0,
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7,
+   8,
+   9
+  ],
+  "reactive_joint_names": [
+   "joint1",
+   "joint2",
+   "joint3",
+   "joint11",
+   "joint12",
+   "joint13",
+   "joint14",
+   "joint15",
+   "joint16",
+   "joint17"
+  ],
+  "reactive_control": "POSITION_CONTROL to the reset angles, positionGain 0.01, force 1.0 x strength (set once in reset); other joints: link mass set to 0 (static); all default velocity motors force 0. Tremor impairment only: the human is in env.agents and every step gets target + tremors * (+1 on even, -1 on odd iterations) at human.motor_gains 0.05, human.motor_forces 1",
+  "setup_lines": [
+   "assistive_gym/envs/scratch_itch.py:105: self.human.setup_joints(joints_positions, use_static_joints=True, reactive_force=None if self.human.controllable else 1, reactive_gain=0.01)"
+  ]
+ },
+ "tool": {
+  "urdf": "assets/scratcher/tool_scratch.urdf",
+  "obs_link": 1,
+  "attachment": "p.createConstraint JOINT_FIXED to robot.left_tool_joint, maxForce 500 (tool.py); tool-gripper collisions disabled"
+ },
+ "constraints_after_reset": [
+  {
+   "parent_body": 1,
+   "parent_link": 8,
+   "child_body": 4,
+   "child_link": -1,
+   "type": 4,
+   "parent_frame_pos": [
+    0.0,
+    0.0,
+    0.02
+   ],
+   "child_frame_pos": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "parent_frame_orn": [
+    0.0,
+    -0.707106781,
+    0.0,
+    0.707106781
+   ],
+   "child_frame_orn": [
+    0.0,
+    0.0,
+    0.0,
+    1.0
+   ],
+   "max_force": 500.0
+  }
+ ],
+ "hold_test_zero_action_from_seed0": [
+  {
+   "steps": 1,
+   "robot_joint_max_abs_change_rad": 1.04348974e-10,
+   "tool_link_max_displacement_m": 2.90332831e-08,
+   "human_link_max_displacement_m": 0.0,
+   "human_right_arm_joint_max_abs_change_rad": 0.0,
+   "total_force_on_human_N": 0.0
+  },
+  {
+   "steps": 5,
+   "robot_joint_max_abs_change_rad": 2.84119395e-11,
+   "tool_link_max_displacement_m": 4.3067927e-08,
+   "human_link_max_displacement_m": 0.0,
+   "human_right_arm_joint_max_abs_change_rad": 0.0,
+   "total_force_on_human_N": 0.0
+  },
+  {
+   "steps": 20,
+   "robot_joint_max_abs_change_rad": 2.99498204e-11,
+   "tool_link_max_displacement_m": 4.32317786e-08,
+   "human_link_max_displacement_m": 0.0,
+   "human_right_arm_joint_max_abs_change_rad": 0.0,
+   "total_force_on_human_N": 0.0
+  },
+  {
+   "steps": 50,
+   "robot_joint_max_abs_change_rad": 2.99498204e-11,
+   "tool_link_max_displacement_m": 4.32317786e-08,
+   "human_link_max_displacement_m": 0.0,
+   "human_right_arm_joint_max_abs_change_rad": 0.0,
+   "total_force_on_human_N": 0.0
+  },
+  {
+   "steps": 200,
+   "robot_joint_max_abs_change_rad": 2.99498204e-11,
+   "tool_link_max_displacement_m": 4.32317786e-08,
+   "human_link_max_displacement_m": 0.0,
+   "human_right_arm_joint_max_abs_change_rad": 0.0,
+   "total_force_on_human_N": 0.0
+  }
+ ]
+}

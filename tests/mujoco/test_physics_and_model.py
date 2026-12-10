@@ -15,8 +15,9 @@ from assistive_mujoco.tasks.scratch_itch import ScratchItchJacoEnv
 
 from conftest import ENV_ID, REPO
 
-EXPECTED_DT = 0.005
-EXPECTED_SUBSTEPS = 20
+# upstream fb799c3 env.py: AssistiveEnv(time_step=0.02, frame_skip=5, gravity=-9.81) (card #85)
+EXPECTED_DT = 0.02
+EXPECTED_SUBSTEPS = 5
 EXPECTED_GRAVITY = np.array([0.0, 0.0, -9.81])
 
 
@@ -24,6 +25,7 @@ def _assert_settings(env):
     opt = env.sim.model.opt
     assert opt.timestep == EXPECTED_DT
     np.testing.assert_array_equal(opt.gravity, EXPECTED_GRAVITY)
+    assert opt.integrator == mujoco.mjtIntegrator.mjINT_IMPLICITFAST
     assert env.sim.n_substeps == EXPECTED_SUBSTEPS
     assert abs(env.control_dt - 0.1) < 1e-12  # the reference's 0.02 s x 5 frames
 
@@ -45,7 +47,7 @@ def test_changed_settings_are_caught_and_restored(env):
     env.sim.model.opt.gravity[:] = 0.0  # what card #60 found the PyBullet reference doing silently
     with pytest.raises(PhysicsSettingsError):
         env.step(env.action_space.sample())
-    env.sim.model.opt.timestep = 0.02
+    env.sim.model.opt.timestep = 0.005
     env.reset(seed=0)
     _assert_settings(env)
 
@@ -53,7 +55,9 @@ def test_changed_settings_are_caught_and_restored(env):
 @pytest.mark.parametrize('gender', ['male', 'female'])
 def test_model_compiles(gender):
     model = ScratchItchJacoEnv.build_model(gender)
-    assert model.nq == 7 and model.nv == 7 and model.nu == 7  # only the arm moves; human and gripper frozen
+    # the arm (7) and the human's right arm (upstream right_arm_joints, 10) move; the rest of the
+    # human and the gripper are static
+    assert model.nq == 17 and model.nv == 17 and model.nu == 17
     assert model.nmocap == 1
     data = mujoco.MjData(model)
     mujoco.mj_forward(model, data)

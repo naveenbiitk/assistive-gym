@@ -1,17 +1,25 @@
 """ScratchItch on MuJoCo: the robot scratches a random point on the seated person's right arm.
 
-Port of ``assistive_gym/envs/scratch_itch.py`` for a robot-only task (the human is
-static, as in ``ScratchItchJaco-v1``). Kept from the reference:
+Port of upstream Assistive Gym's ``assistive_gym/envs/scratch_itch.py`` (``fb799c3``, card #85)
+for a robot-only task (``ScratchItchJaco-v1``: the human is not controllable). Kept from the
+reference:
 
-* observation (30 values for the Jaco), in the robot base frame: tool position (3),
-  tool orientation quaternion x, y, z, w (4), tool minus target (3), target (3), arm
-  joint angles wrapped to [-pi, pi] (7), right shoulder, elbow and wrist positions
-  (3 x 3), total contact force on the tool (1);
+* observation (30 values for the Jaco), in the robot base frame: tool position and
+  orientation quaternion x, y, z, w of the tool's link 1 (``tool_tip``) (3 + 4), tool minus
+  target (3), target (3), arm joint angles wrapped to [-pi, pi] (7), right shoulder, elbow
+  and wrist positions (3 x 3), total contact force on the tool (1);
 * action: 7 joint-target deltas (see ``AssistiveMujocoEnv.take_step``);
 * reward: ``distance_weight * -|target - tool tip| + action_weight * -|action|
   + scratch_reward_weight * 5 (when the tool moves > 1 cm along the skin near the
   target with < 10 N) + human preferences``; weights from ``config.ini``;
 * episode end after 200 steps through ``truncated``; never ``terminated``;
+* human (upstream ``Human.setup_joints(use_static_joints=True, reactive_force=1,
+  reactive_gain=0.01)``): the right arm's 10 joints are live with real masses and zero
+  gravity (``gravcomp``), held at the seated pose by servos of gain 0.01 and force
+  ``strength``; with a tremor the servos instead get gain 0.05 and force 1 and, every
+  step, the seated pose plus the tremor offsets with alternating sign. Every other joint is
+  static. ``limit_scale`` shrinks the arm, neck and head joint limits and the seated pose is
+  clipped to them;
 * reset: random gender and impairment, seated pose, end effector sent by IK to
   (-0.6, 0, 0.8) +- 5 cm with 5 cm clearance from the human, random target on the
   right upper arm or forearm. When the IK target is out of reach the arm starts at the
@@ -31,7 +39,7 @@ from ..core.ik import SiteIK
 from ..core.sim import geoms_of_bodies, subtree_body_ids
 from ..core.transforms import quat_from_euler, to_frame, wxyz_to_xyzw, multiply_transforms
 from ..human import human as human_mod
-from ..human.params import human_params
+from ..human.params import RIGHT_ARM_JOINTS, human_params
 from ..robots.jaco import Jaco
 from ..tools import scratcher
 from .base import AssistiveMujocoEnv
@@ -42,6 +50,11 @@ SCRATCH_REWARD = 5.0
 TARGET_CONTACT_RADIUS = 0.025          # contact within 2.5 cm of the target counts as "at the target"
 SCRATCH_MIN_MOVE = 0.01                # the contact point must move more than 1 cm to count as a scratch
 MAX_TARGET_FORCE = 10.0                # N
+# Upstream human servos (agents/human.py, scratch_itch.py), as PyBullet position gains at the 0.02 s step
+HUMAN_REACTIVE_GAIN = 0.01             # setup_joints(reactive_gain=0.01), force 1 * strength
+HUMAN_TREMOR_GAIN = 0.05               # Human.motor_gains, used by take_step for a tremor human
+HUMAN_TREMOR_FORCE = 1.0               # Human.motor_forces
+HUMAN_REACTIVE_FORCE = 1.0             # reactive_force=1 for a non-controllable human (times strength)
 
 
 class InitialPoseError(RuntimeError):
@@ -86,6 +99,10 @@ class ScratchItchEnv(AssistiveMujocoEnv):
         self.target_contact_pos = None
         self.gender = None
         self.impairment = None
+        self._posers = {}
+        self.poser = None
+        self.human_target_angles = np.zeros(len(RIGHT_ARM_JOINTS))
+        self.tremors = np.zeros(len(RIGHT_ARM_JOINTS))
 
     # ------------------------------------------------------------------ model
     @classmethod
@@ -101,7 +118,7 @@ class ScratchItchEnv(AssistiveMujocoEnv):
         scene.add_floor(spec)
         spec.worldbody.add_light(pos=[0, -1, 3], dir=[0, 0.3, -1], diffuse=[0.8, 0.8, 0.8])
         scene.attach_asset(spec, 'wheelchair/wheelchair.xml', 'furniture/', WHEELCHAIR_POS)
-        human_mod.add_frozen_human(spec, gender)
+        human_mod.add_human(spec, gender, RIGHT_ARM_JOINTS)
         base_pos, base_quat = cls.robot_base_pose(robot)
         robot.add_to_scene(spec, cls.task_name, base_pos, base_quat)
         scratcher.attach_to_robot(spec, robot, cls.task_name)
@@ -117,6 +134,19 @@ class ScratchItchEnv(AssistiveMujocoEnv):
         B, J, S, G = mujoco.mjtObj.mjOBJ_BODY, mujoco.mjtObj.mjOBJ_JOINT, mujoco.mjtObj.mjOBJ_SITE, mujoco.mjtObj.mjOBJ_GEOM
         joint_ids = [name2id(J, r.n(j)) for j in r.arm_joints]
         self.robot_joint_ids = joint_ids
+        self.robot_actuators = np.array([name2id(mujoco.mjtObj.mjOBJ_ACTUATOR, r.n('servo_' + j)) for j in r.arm_joints])
+        human_joint_ids = [name2id(J, human_mod.PREFIX + j) for j in RIGHT_ARM_JOINTS]
+        self.human_qadr = np.array([m.jnt_qposadr[j] for j in human_joint_ids])
+        self.human_dofadr = np.array([m.jnt_dofadr[j] for j in human_joint_ids])
+        self.human_actuators = np.array([name2id(mujoco.mjtObj.mjOBJ_ACTUATOR, human_mod.servo_name(j))
+                                         for j in RIGHT_ARM_JOINTS])
+        self.servo_ids = np.concatenate([self.robot_actuators, self.human_actuators])
+        self.servo_dofs = np.array([m.jnt_dofadr[m.actuator_trnid[a, 0]] for a in self.servo_ids])
+        self.servo_rate = np.zeros(m.nu)
+        self._servo_unit = None
+        if self.gender not in self._posers:
+            self._posers[self.gender] = human_mod.SeatedPoser(self.gender, m, RIGHT_ARM_JOINTS)
+        self.poser = self._posers[self.gender]
         self.robot_qadr = np.array([m.jnt_qposadr[j] for j in joint_ids])
         self.robot_dofadr = np.array([m.jnt_dofadr[j] for j in joint_ids])
         self.robot_lower = np.array([m.jnt_range[j][0] for j in joint_ids])
@@ -130,6 +160,9 @@ class ScratchItchEnv(AssistiveMujocoEnv):
         robot_bodies = [b for b in subtree_body_ids(m, self.robot_base_id) if b not in tool_bodies]
         self.tool_geoms = geoms_of_bodies(m, tool_bodies)
         self.robot_geoms = geoms_of_bodies(m, robot_bodies)
+        mount = {name2id(B, r.n(b)) for b in r.mount_bodies}
+        self.robot_mount_geoms = [g for g in self.robot_geoms if m.geom_bodyid[g] in mount]
+        self.robot_moving_geoms = [g for g in self.robot_geoms if m.geom_bodyid[g] not in mount]
         human_root = name2id(B, human_mod.PREFIX + 'chest')
         self.human_bodies = subtree_body_ids(m, human_root)
         self.human_geoms = geoms_of_bodies(m, self.human_bodies)
@@ -160,16 +193,29 @@ class ScratchItchEnv(AssistiveMujocoEnv):
                     limit_scale=float(limit_scale), strength=float(strength), tremors=tremors, skin_value=float(value))
 
     def _clear_of_scene(self, q) -> bool:
-        """The reference's collision test for an initial pose: robot and tool keep
-        ``human_clearance`` from the human and do not touch the furniture."""
-        geoms = self.robot_geoms + self.tool_geoms
+        """Collision test for an initial pose (the fork's card #44 rule): robot and tool keep
+        ``human_clearance`` from the human and do not touch the furniture.
+
+        The robot's mount, base, link 1 and link 2 (``Jaco.mount_bodies``) are left out of
+        the human clearance: they only turn about the base's vertical axis, so no pose moves
+        them away from the person. With upstream's seated pose clipped by ``limit_scale``
+        below 90/128 (the elbow cannot bend to 90 degrees), the right hand can sit within
+        5 cm of (or inside) them whatever the arm does (card #85; 6 of seeds 0-39); those
+        resets start that way, as upstream's do (its check is contact only and keeps the last
+        pose), and report the whole robot's clearance in ``info['human_clearance']``."""
+        geoms = self.robot_moving_geoms + self.tool_geoms
         if self.sim.min_distance(geoms, self.human_geoms, self.human_clearance) < self.human_clearance:
             return False
-        return self.sim.min_distance(geoms, self.furniture_geoms, 1e-3) > 0.0
+        return self.sim.min_distance(self.robot_geoms + self.tool_geoms, self.furniture_geoms, 1e-3) > 0.0
 
     def reset(self, *, seed=None, options=None):
         super().reset(seed=seed, options=options)
         draws = self._sample_human()
+        if options and 'human_draws' in options:
+            # parity tests replay a reference reset's human draws (the RNGs differ); the draws
+            # above are still made so the rest of the reset uses the same random stream
+            draws.update(options['human_draws'])
+            draws['tremors'] = np.asarray(draws['tremors'], dtype=np.float64)
         self.gender, self.impairment = draws['gender'], draws['impairment']
         self.human_draws = draws
         self.sim = self._simulator(self.gender)
@@ -181,6 +227,13 @@ class ScratchItchEnv(AssistiveMujocoEnv):
         rgb = colorsys.hsv_to_rgb(h, s, draws['skin_value'])
         for g in self.human_visual_geoms:
             m.geom_rgba[g, :3] = rgb
+
+        # seated human (Human.init + setup_joints): limits scaled, pose clipped, right arm live
+        self.human_target_angles = self.poser.apply(draws['limit_scale'])
+        d.qpos[self.human_qadr] = self.human_target_angles
+        d.ctrl[self.human_actuators] = self.human_target_angles
+        self.tremors = draws['tremors']
+        mujoco.mj_kinematics(m, d)
 
         # initial robot pose (ScratchItchEnv.reset -> init_robot_pose -> ik_random_restarts)
         target_ee_pos = np.array([-0.6, 0, 0.8]) + self.np_random.uniform(-0.05, 0.05, size=3)
@@ -198,15 +251,37 @@ class ScratchItchEnv(AssistiveMujocoEnv):
                                    % (self.ik_max_restarts, self.human_clearance, np.round(target_ee_pos, 4)))
         self.target_ee_pos = target_ee_pos
         d.qpos[self.robot_qadr] = q
+        mujoco.mj_kinematics(m, d)
+        # clearance of the whole robot and tool, mount included (see _clear_of_scene)
+        self.init_human_clearance = self.sim.min_distance(self.robot_geoms + self.tool_geoms, self.human_geoms, 1.0)
         d.qvel[:] = 0
-        d.ctrl[:] = q  # servos hold the initial pose
+        d.ctrl[self.robot_actuators] = q  # servos hold the initial pose
         self.generate_target()
         self.sim.forward()
+        # servos: robot as upstream Robot (gain 0.05, force 1); human as setup_joints, or a tremor
+        # human as take_step drives it (gain 0.05, force 1, targets in update_human_targets)
+        self.set_servo_gains(self.robot_actuators, self.robot.servo_rate, self.robot.motor_force_limit)
+        if self.impairment == 'tremor':
+            self.set_servo_gains(self.human_actuators, HUMAN_TREMOR_GAIN / self.robot.pybullet_timestep,
+                                 HUMAN_TREMOR_FORCE)
+        else:
+            self.set_servo_gains(self.human_actuators, HUMAN_REACTIVE_GAIN / self.robot.pybullet_timestep,
+                                 HUMAN_REACTIVE_FORCE * draws['strength'])
+        self.refresh_servo_damping()
         self.prev_target_contact_pos = np.zeros(3)
         self.render_human()  # the state is final here; _get_obs only reads it
         obs = self._get_obs()
-        return obs, {'gender': self.gender, 'impairment': self.impairment, 'ik_success': bool(self.ik_success),
+        return obs, {'gender': self.gender, 'impairment': self.impairment, 'limit_scale': float(draws['limit_scale']),
+                     'strength': float(draws['strength']), 'human_clearance': float(self.init_human_clearance),
+                     'ik_success': bool(self.ik_success),
                      'ik_restarts': int(self.ik_restarts)}
+
+    def update_human_targets(self):
+        """Upstream take_step for a tremor human: the seated pose plus the tremor offsets, with
+        the sign alternating every step (+ on even steps; ``iteration`` is already advanced)."""
+        if self.impairment == 'tremor':
+            sign = 1.0 if self.iteration % 2 == 0 else -1.0
+            self.sim.data.ctrl[self.human_actuators] = self.human_target_angles + self.tremors * sign
 
     def generate_target(self):
         params = human_params(self.gender)
@@ -238,7 +313,7 @@ class ScratchItchEnv(AssistiveMujocoEnv):
     def _get_obs(self):
         base_pos, base_quat = self.sim.body_pose(self.robot_base_id)
         real = lambda p, q=None: to_frame(base_pos, base_quat, p, q)
-        tool_pos, tool_quat = self.sim.body_pose(self.tool_body)
+        tool_pos, tool_quat = self.sim.site_pose(self.tool_tip_site)  # upstream tool.get_pos_orient(1)
         tool_pos_real, tool_quat_real = real(tool_pos, tool_quat)
         joint_angles = (self.robot_joint_angles() + np.pi) % (2 * np.pi) - np.pi
         shoulder_real = real(self.sim.data.xpos[self.shoulder_id])[0]
@@ -286,6 +361,14 @@ class ScratchItchEnv(AssistiveMujocoEnv):
         truncated = self.iteration >= self.EPISODE_STEPS
         self.render_human()
         return obs, reward, False, truncated, info
+
+
+    def close(self):
+        for poser in self._posers.values():
+            poser.close()
+        self._posers = {}
+        self.poser = None
+        super().close()
 
 
 class ScratchItchJacoEnv(ScratchItchEnv):

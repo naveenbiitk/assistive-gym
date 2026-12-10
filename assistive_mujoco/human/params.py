@@ -235,9 +235,19 @@ def human_params(gender: str, mass: Optional[float] = None, radius_scale: float 
                        forearm=(l_fa, r_fa), hand_radius=d['hand'], bodies=tuple(bodies))
 
 
-# Seated pose of the ScratchItch task (radians), as the reference's reset leaves it:
-# every joint 0 except these (scratch_itch.py, "sitting_joints").
+# Seated pose of the ScratchItch task, as upstream's ScratchItchEnv.reset gives it to
+# Human.setup_joints (scratch_itch.py ``joints_positions``, in degrees there); every other
+# joint 0. setup_joints clips each value to the joint's limits, which limit_scale shrinks
+# (see SEATED_JOINT_RULES in human/human.py). The fork used rounded radians (0.5, -1.57, 1.4).
 SITTING_POSE: Dict[str, float] = {
-    'j_right_hip_x': -1.57, 'j_left_hip_x': -1.57, 'j_right_knee': 1.4, 'j_left_knee': 1.4,
-    'j_right_shoulder_x': 0.5, 'j_right_elbow': -1.57, 'j_left_elbow': -1.57,
+    'j_right_shoulder_x': float(np.deg2rad(30)), 'j_right_elbow': float(np.deg2rad(-90)),
+    'j_left_elbow': float(np.deg2rad(-90)), 'j_right_hip_x': float(np.deg2rad(-90)),
+    'j_right_knee': float(np.deg2rad(80)), 'j_left_hip_x': float(np.deg2rad(-90)),
+    'j_left_knee': float(np.deg2rad(80)),
 }
+
+# Upstream human.right_arm_joints (indices 0..9): the joints a non-controllable ScratchItch
+# human keeps (Human.setup_joints makes every other joint static).
+RIGHT_ARM_JOINTS: Tuple[str, ...] = (
+    'j_right_pecs_x', 'j_right_pecs_y', 'j_right_pecs_z', 'j_right_shoulder_x', 'j_right_shoulder_y',
+    'j_right_shoulder_z', 'j_right_elbow', 'j_right_forearm', 'j_right_wrist_x', 'j_right_wrist_y')
