@@ -42,8 +42,9 @@ class Jaco:
     gripper_bodies: List[str] = field(default_factory=lambda: (
         ['j2s7s300_link_7', 'j2s7s300_end_effector'] +
         ['j2s7s300_link_finger_%d' % i for i in range(1, 4)] + ['j2s7s300_link_finger_tip_%d' % i for i in range(1, 4)]))
-    # bodies that only turn about the base's vertical axis: no initial pose moves them away from
-    # the person (ScratchItchEnv._clear_of_scene)
+    # the mount and shoulder: base, link 1 (turns about the vertical joint-1 axis) and link 2
+    # (turns about joint 2, whose axis is horizontal). Next to the seated person's right hand;
+    # ScratchItchEnv._initial_pose keeps them clear of the person when an IK solution allows it
     mount_bodies: List[str] = field(default_factory=lambda: ['root', 'j2s7s300_link_base', 'j2s7s300_link_1',
                                                              'j2s7s300_link_2'])
     wheelchair_mounted: bool = True

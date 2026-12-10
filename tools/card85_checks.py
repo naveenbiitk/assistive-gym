@@ -8,10 +8,15 @@ Writes into --out:
   gravity.txt    hand and end-effector drift over 2 s of zero actions, with and without gravcomp
   servo.csv      each Jaco joint alone, +1 action for 3 steps: MuJoCo vs a one-joint Bullet velocity-motor model
   chatter.txt    servo oscillation within control steps for three ways of choosing kv (30 seeds x 200 steps)
-  forces.csv     per seed (0-99): peak force on the human over 10 and 200 random steps, contact steps, peak tool force
+  forces.csv     per seed (0-99): peak force on the human over 10 and 200 random steps, contact steps, peak tool force,
+                 sampled at each control step's end; and the same runs sampled after every physics substep (reset
+                 transient in step 1, later steps, the peak's step and substep)
   forces_summary.txt
-  resets.csv     per seed (0-999): draws, IK success, whole-robot clearance from the person, reset time
+  resets.csv     per seed (0-999): draws, IK success, whole-robot, moving-arm, link 1 and link 2 clearance from the
+                 person, force in the reset state, reset time
   resets_summary.txt
+  friction.txt   geom frictions, the friction of the reset state's hand-robot contacts, and upstream's per-link
+                 friction from card #84's bodies.csv (needs --reference)
   speed.txt      single-process steps per second, random actions incl. resets (same protocol as card #67)
   response.txt   free-space arm response vs upstream (card #84's arm_response.csv, --reference or
                  $ASSISTIVE_UPSTREAM_REFERENCE) for the port, the port with Bullet's robot inertias,
@@ -269,11 +274,23 @@ def check_chatter(out, seeds=range(30), steps=200):
 
 # --------------------------------------------------------------------------- forces
 def check_forces(out, seeds=range(100), long_steps=200):
+    """Force on the person and the tool, sampled two ways in the same runs: at the end of each
+    control step (``info['total_force_on_human']``, the force of the new state, as the reward
+    and card #84's upstream numbers use it) and after every physics substep (the forces that
+    acted during it, via ``Simulator.on_substep``). The reset state's force is what the first
+    substep applies, so the substep peak of step 1 is the reset transient."""
     env = ScratchItchJacoEnv()
     rows = []
     for s in seeds:
         _, info = env.reset(seed=s)
         env.action_space.seed(s)
+        reset_force = env.total_force_on_human
+        sub = []                                   # per substep: (control step, force on human, tool force)
+
+        def record():
+            fh, ft, _, _ = env.get_total_force()
+            sub.append((env.iteration, fh, ft))
+        env.sim.on_substep = record
         p10 = pk = ptool = 0.0
         contact_steps = 0
         unstable = 0
@@ -290,29 +307,54 @@ def check_forces(out, seeds=range(100), long_steps=200):
                     p10 = pk
         except SimulationUnstable:
             unstable = 1
+        env.sim.on_substep = None
+        sub = np.array(sub)
+        first = sub[sub[:, 0] == 1]
+        later = sub[sub[:, 0] > 1]
+        i_peak = int(np.argmax(sub[:, 1]))
         rows.append([s, info['gender'], info['impairment'], '%.3f' % info['limit_scale'], '%.4f' % info['human_clearance'],
-                     '%.3f' % p10, '%.3f' % pk, contact_steps, '%.3f' % ptool, env.task_success, '%.3f' % vmax, unstable])
+                     '%.3f' % p10, '%.3f' % pk, contact_steps, '%.3f' % ptool, env.task_success, '%.3f' % vmax, unstable,
+                     '%.3f' % reset_force, '%.3f' % first[:, 1].max(), '%.3f' % (later[:, 1].max() if len(later) else 0.0),
+                     '%.3f' % sub[:, 1].max(),
+                     ('%d.%d' % (int(sub[i_peak, 0]), i_peak % env.n_substeps + 1)) if sub[i_peak, 1] > 0 else '', '%.3f' % sub[:, 2].max(),
+                     int((sub[:, 1] > 0).sum())])
     env.close()
     head = ['seed', 'gender', 'impairment', 'limit_scale', 'init_human_clearance', 'peak_force_10_steps',
             'peak_force_%d_steps' % long_steps, 'steps_with_contact_on_human', 'peak_tool_force', 'scratch_rewards',
-            'max_abs_qvel', 'unstable']
+            'max_abs_qvel', 'unstable',
+            # every physics substep (5 per control step)
+            'reset_state_force', 'substep_peak_step_1', 'substep_peak_steps_2_%d' % long_steps, 'substep_peak',
+            'substep_peak_at_step.substep', 'substep_peak_tool_force', 'substeps_with_contact_on_human']
     with open(os.path.join(out, 'forces.csv'), 'w', newline='') as f:
         w = csv.writer(f)
         w.writerow(head)
         w.writerows(rows)
-    pk = np.array([float(r[6]) for r in rows])
-    p10 = np.array([float(r[5]) for r in rows])
-    tool = np.array([float(r[8]) for r in rows])
-    cs = np.array([r[7] for r in rows])
-    conflict = np.array([float(r[4]) < 0.05 for r in rows])
-    lines = ['mujoco ScratchItchJaco-v0, upstream physics (card #85), seeds %d-%d, random actions' % (seeds[0], seeds[-1]),
-             '10 steps: max %.2f N, seeds over 1000 N %d' % (p10.max(), (p10 >= 1000).sum()),
-             '%d steps: max %.2f N (seed %d), median %.2f N, 90th percentile %.2f N, seeds over 1000 N %d' % (
-                 long_steps, pk.max(), int(np.argmax(pk)) + seeds[0], np.median(pk), np.percentile(pk, 90), (pk >= 1000).sum()),
-             'seeds with any contact on the human %d; contact steps total %d; peak tool force %.2f N' % (
+    col = lambda i: np.array([float(r[i]) for r in rows])
+    pk, p10, tool, cs = col(6), col(5), col(8), col(7)
+    reset_f, sub1, sub_later, sub_all, sub_tool = col(12), col(13), col(14), col(15), col(17)
+    clear = col(4)
+    conflict = clear < 0.05
+    touching = clear <= 0
+    arg = lambda a: int(np.argmax(a)) + seeds[0]
+    lines = ['mujoco ScratchItchJaco-v0, upstream physics (card #85), seeds %d-%d, random actions (action_space.sample, '
+             'seeded per episode)' % (seeds[0], seeds[-1]),
+             '# step end: total force on the person in the state after each control step (as the reward and card #84 '
+             'read it upstream)',
+             'step end, 10 steps: max %.2f N, seeds over 1000 N %d' % (p10.max(), (p10 >= 1000).sum()),
+             'step end, %d steps: max %.2f N (seed %d), median %.2f N, 90th percentile %.2f N, seeds over 1000 N %d' % (
+                 long_steps, pk.max(), arg(pk), np.median(pk), np.percentile(pk, 90), (pk >= 1000).sum()),
+             'step end: seeds with any contact on the human %d; contact steps total %d; peak tool force %.2f N' % (
                  (cs > 0).sum(), cs.sum(), tool.max()),
-             'seeds starting with the hand at the robot mount (clearance < 5 cm) %d; their peak force max %.2f N' % (
-                 conflict.sum(), pk[conflict].max() if conflict.any() else 0.0),
+             '# every physics substep (5 per control step): the forces that acted during it',
+             'substeps, all %d steps: max %.2f N (seed %d), seeds over 1000 N %d; peak tool force %.2f N' % (
+                 long_steps, sub_all.max(), arg(sub_all), (sub_all >= 1000).sum(), sub_tool.max()),
+             'substeps of step 1 (reset transient): max %.2f N (seed %d); reset-state force max %.2f N (seed %d)' % (
+                 sub1.max(), arg(sub1), reset_f.max(), arg(reset_f)),
+             'substeps of steps 2-%d: max %.2f N (seed %d), median of seed peaks %.2f N' % (
+                 long_steps, sub_later.max(), arg(sub_later), np.median(sub_later)),
+             'seeds starting with the whole robot within 5 cm of the person %d, touching it %d; substep peak of step 1 on '
+             'the others max %.2f N' % (conflict.sum(), touching.sum(),
+                                        sub1[~touching].max() if (~touching).any() else 0.0),
              'scratch rewards (all seeds) %d; unstable episodes %d; max |qvel| %.2f rad/s' % (
                  sum(r[9] for r in rows), sum(r[11] for r in rows), max(float(r[10]) for r in rows))]
     _w(out, 'forces_summary.txt', lines)
@@ -320,39 +362,104 @@ def check_forces(out, seeds=range(100), long_steps=200):
 
 # --------------------------------------------------------------------------- resets
 def check_resets(out, seeds=range(1000)):
+    """Initial poses (ScratchItchEnv._initial_pose): IK success, the whole robot's clearance
+    from the person, per shoulder link, the force in the reset state and the reset time."""
     env = ScratchItchJacoEnv()
     rows = []
     for s in seeds:
         t = time.time()
         _, info = env.reset(seed=s)
         dt = time.time() - t
+        m = env.sim.model
         moving = env.sim.min_distance(env.robot_moving_geoms + env.tool_geoms, env.human_geoms, 1.0)
+        link = lambda n: env.sim.min_distance([g for g in env.robot_geoms if m.geom_bodyid[g] == mujoco.mj_name2id(
+            m, mujoco.mjtObj.mjOBJ_BODY, env.robot.n(n))], env.human_geoms, 1.0)
         rows.append([s, info['gender'], info['impairment'], '%.4f' % info['limit_scale'], '%.4f' % info['strength'],
                      int(info['ik_success']), info['ik_restarts'], '%.5f' % info['human_clearance'], '%.5f' % moving,
+                     '%.5f' % link('j2s7s300_link_1'), '%.5f' % link('j2s7s300_link_2'),
                      '%.4f' % env.total_force_on_human, '%.4f' % dt])
     env.close()
     with open(os.path.join(out, 'resets.csv'), 'w', newline='') as f:
         w = csv.writer(f)
         w.writerow(['seed', 'gender', 'impairment', 'limit_scale', 'strength', 'ik_success', 'ik_restarts',
-                    'whole_robot_clearance', 'moving_parts_clearance', 'force_on_human_at_reset', 'reset_seconds'])
+                     'whole_robot_clearance', 'moving_parts_clearance', 'link_1_clearance', 'link_2_clearance',
+                     'force_on_human_at_reset', 'reset_seconds'])
         w.writerows(rows)
-    clear = np.array([float(r[7]) for r in rows])
-    moving = np.array([float(r[8]) for r in rows])
-    ls = np.array([float(r[3]) for r in rows])
+    col = lambda i: np.array([float(r[i]) for r in rows])
+    clear, moving, l1, l2, force, secs = col(7), col(8), col(9), col(10), col(11), col(12)
+    ls = col(3)
+    reached = col(5) > 0
     imp = np.array([r[2] for r in rows])
-    conflict = clear < 0.05
-    lines = ['seeds %d-%d: IK reached its target on %d; mean reset %.3f s' % (
-                 seeds[0], seeds[-1], sum(r[5] for r in rows), np.mean([float(r[10]) for r in rows])),
+    near = clear < 0.05
+    touch = clear <= 0
+    lines = ['seeds %d-%d: IK reached its target on %d; reset time mean %.3f s, max %.2f s; mean on resets with the whole '
+             'robot within 5 cm %.3f s' % (seeds[0], seeds[-1], reached.sum(), secs.mean(), secs.max(),
+                                           secs[near].mean() if near.any() else 0.0),
              'impairments: ' + ', '.join('%s %d' % (k, (imp == k).sum()) for k in ('none', 'limits', 'weakness', 'tremor')),
              'moving parts (links 3-7, gripper, tool) clearance from the person: min %.4f m (rule: >= 0.05)' % moving.min(),
-             'whole robot within 5 cm of the person (hand at the mount): %d resets, of which touching or inside %d; '
-             'all limits impairment: %s; their limit_scale %.3f-%.3f; limits resets with limit_scale < 90/128: %d' % (
-                 conflict.sum(), (clear <= 0).sum(), bool(np.all(imp[conflict] == 'limits')),
-                 ls[conflict].min() if conflict.any() else float('nan'), ls[conflict].max() if conflict.any() else float('nan'),
-                 ((imp == 'limits') & (ls < 90 / 128)).sum()),
-             'force on the person at reset: max %.3f N (non-conflict resets max %.3f N)' % (
-                 max(float(r[9]) for r in rows), max([float(r[9]) for r, c in zip(rows, conflict) if not c] or [0.0]))]
+             'whole robot >= 5 cm from the person: %d resets; within 5 cm but contact-free: %d; touching or inside: %d '
+             '(target reached on %d of these)' % ((~near).sum(), (near & ~touch).sum(), touch.sum(), (touch & reached).sum()),
+             'within 5 cm: all limits impairment: %s; their limit_scale %.3f-%.3f; limits resets with limit_scale < 90/128: '
+             '%d' % (bool(np.all(imp[near] == 'limits')), ls[near].min() if near.any() else float('nan'),
+                     ls[near].max() if near.any() else float('nan'), ((imp == 'limits') & (ls < 90 / 128)).sum()),
+             'touching: link 1 touches on %d, link 2 on %d, other parts on %d; deepest penetration %.4f m' % (
+                 (touch & (l1 <= 0)).sum(), (touch & (l2 <= 0)).sum(),
+                 (touch & (l1 > 0) & (l2 > 0)).sum(), clear.min()),
+             'force on the person in the reset state: max %.3f N (seed %d); on contact-free resets max %.3f N' % (
+                 force.max(), int(np.argmax(force)) + seeds[0], force[~touch].max() if (~touch).any() else 0.0)]
     _w(out, 'resets_summary.txt', lines)
+
+
+# --------------------------------------------------------------------------- friction
+def check_friction(out, seed=0):
+    """Sliding friction of the port's geoms, of a compiled hand-robot contact (seed 0 starts
+    with the hand touching link 1), and upstream's per-link lateral friction from card #84's
+    bodies.csv (Bullet combines a pair as the product, btManifoldResult::calculateCombinedFriction)."""
+    env = ScratchItchJacoEnv()
+    env.reset(seed=seed)
+    m, d = env.sim.model, env.sim.data
+    groups = dict(robot=env.robot_geoms, tool=env.tool_geoms, human=env.human_geoms, furniture=env.furniture_geoms,
+                  floor=[env.floor_geom])
+    lines = ['# port (MuJoCo %s): geom friction (sliding, torsional, rolling), condim; seed %d reset' % (
+        mujoco.__version__, seed)]
+    for name, geoms in groups.items():
+        vals = sorted({(tuple(np.round(m.geom_friction[g], 6)), int(m.geom_condim[g]), int(m.geom_priority[g]))
+                       for g in geoms})
+        lines.append('%s (%d geoms): %s' % (name, len(geoms), '; '.join('friction %s condim %d priority %d' % v
+                                                                         for v in vals)))
+    pairs = []
+    for i in range(d.ncon):
+        c = d.contact[i]
+        g1, g2 = int(c.geom1), int(c.geom2)
+        if (g1 in env.human_geoms) != (g2 in env.human_geoms) and ({g1, g2} & set(env.robot_geoms + env.tool_geoms)):
+            name = lambda g: mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_BODY, m.geom_bodyid[g])
+            pairs.append('%s - %s: contact friction %s, dist %.4f m' % (name(g1), name(g2), np.round(c.friction[:3], 6),
+                                                                       c.dist))
+    lines.append('contacts between the person and the robot or tool in the reset state: %d' % len(pairs))
+    lines += ['  ' + p for p in pairs]
+    env.close()
+    # MuJoCo's rule for a pair of geoms of equal priority, on a two-sphere model (0.5 and 0.25)
+    probe = mujoco.MjModel.from_xml_string(
+        '<mujoco><worldbody><geom type="sphere" size="0.1" friction="0.5 0.005 0.0001"/>'
+        '<body pos="0 0 0.15"><freejoint/><geom type="sphere" size="0.1" friction="0.25 0.005 0.0001"/></body>'
+        '</worldbody></mujoco>')
+    pd = mujoco.MjData(probe)
+    mujoco.mj_forward(probe, pd)
+    lines.append('MuJoCo pair rule, spheres with sliding friction 0.5 and 0.25: %d contact(s), contact friction %s '
+                 '(the larger of the two)' % (pd.ncon, np.round(pd.contact[0].friction[:3], 6) if pd.ncon else None))
+    ref = os.path.join(REFERENCE or '', 'bodies.csv')
+    if REFERENCE and os.path.exists(ref):
+        with open(ref) as f:
+            rows = [r for r in csv.DictReader(f) if r['seed'] == '0']
+        lines.append('# upstream fb799c3 (card #84 bodies.csv, seed 0): lateral, rolling, spinning friction per body')
+        for body in sorted({r['body'] for r in rows}):
+            vals = sorted({(r['lateral_friction'], r['rolling_friction'], r['spinning_friction']) for r in rows
+                           if r['body'] == body})
+            lines.append('%s: %s' % (body, '; '.join('lateral %s rolling %s spinning %s' % v for v in vals)))
+        lines.append('# Bullet pair friction = product of the two (Zackory bullet3 0e932fd, '
+                     'src/BulletCollision/CollisionDispatch/btManifoldResult.cpp:56-66, used at line 139): '
+                     'robot, tool or human pairs 0.5 x 0.5 = 0.25')
+    _w(out, 'friction.txt', lines)
 
 
 # --------------------------------------------------------------------------- speed
@@ -576,6 +683,7 @@ def check_upstream_forces(out):
 
 CHECKS = dict(masses=check_masses, inertia=check_inertia, gravity=check_gravity, servo=check_servo, chatter=check_chatter,
               forces=check_forces, resets=check_resets, speed=check_speed, response=check_response,
+              friction=check_friction,
               upstream_forces=check_upstream_forces)
 
 

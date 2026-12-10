@@ -96,6 +96,18 @@ class SiteIK:
         rot = 0.0 if target_quat is None else quat_distance(target_quat, quat)
         return q, float(np.linalg.norm(target_pos - pos)), rot
 
+    def solutions(self, rng: np.random.Generator, target_pos, target_quat, max_restarts: int = 100,
+                  success_threshold: float = 0.01, max_iters: int = 100):
+        """Solve from random starts, one per restart, and yield ``(restart number, q, reached,
+        error)`` for each: ``reached`` is the reference's success test (position error and quat
+        distance both below ``success_threshold``), ``error`` their sum. After each yield the
+        model holds ``q`` (kinematics updated), so the caller can test the pose in the scene.
+        The caller picks the solution it prefers and puts it in ``qpos``."""
+        for r in range(max_restarts):
+            q0 = self.sample_lower + (self.sample_upper - self.sample_lower) * rng.random(len(self.qadr))
+            q, pos_err, rot_err = self.solve(target_pos, target_quat, q0, max_iters=max_iters)
+            yield r + 1, q, bool(pos_err < success_threshold and rot_err < success_threshold), pos_err + rot_err
+
     def random_restarts(self, rng: np.random.Generator, target_pos, target_quat, max_restarts: int = 100,
                         success_threshold: float = 0.01, accept: Optional[Callable[[np.ndarray], bool]] = None,
                         max_iters: int = 100):
@@ -110,15 +122,13 @@ class SiteIK:
         """
         q_entry = self.data.qpos[self.qadr].copy()
         best_ok, best_ok_err = None, np.inf
-        for r in range(max_restarts):
-            q0 = self.sample_lower + (self.sample_upper - self.sample_lower) * rng.random(len(self.qadr))
-            q, pos_err, rot_err = self.solve(target_pos, target_quat, q0, max_iters=max_iters)
-            err = pos_err + rot_err
-            if pos_err < success_threshold and rot_err < success_threshold:
+        for n, q, reached, err in self.solutions(rng, target_pos, target_quat, max_restarts, success_threshold,
+                                                 max_iters):
+            if reached:
                 if accept is None or accept(q):
                     self.data.qpos[self.qadr] = q
                     self._update()
-                    return True, q, r + 1
+                    return True, q, n
             elif err < best_ok_err and (accept is None or accept(q)):
                 best_ok, best_ok_err = q, err
         if best_ok is None:

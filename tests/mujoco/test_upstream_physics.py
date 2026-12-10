@@ -310,21 +310,32 @@ def test_observation_uses_the_tool_tip_link(env):
 # --------------------------------------------------------------------------- force bound
 def test_force_bound_100_seeds_200_random_steps(shared_env):
     """100 seeds x 200 random steps: no NaN, no unstable step, total force on the person under
-    1000 N on every step (card #44's threshold). Card #85 measured a peak of 8.0 N (seeds 0-99)."""
+    1000 N (card #44's threshold) in every physics substep, the reset transient of these seeds
+    included (the first substep applies the reset state's contact force). Forces are read after each substep
+    (``Simulator.on_substep``), not only at the end of each control step (card #85 review,
+    finding 2). Measured peaks: experiments/2026-12-09-card85-upstream-physics.md in the hub."""
     env = shared_env
     worst = []
     for seed in range(100):
         obs, _ = env.reset(seed=seed)
         env.action_space.seed(seed)
-        peak = 0.0
-        for _ in range(200):
-            try:
-                obs, reward, _, _, info = env.step(env.action_space.sample())
-            except SimulationUnstable as e:  # pragma: no cover - reported as a failure
-                pytest.fail('seed %d: %s' % (seed, e))
-            assert np.all(np.isfinite(obs)) and np.isfinite(reward)
-            peak = max(peak, info['total_force_on_human'])
-        worst.append(peak)
+        peak = [env.total_force_on_human]
+
+        def record():
+            peak[0] = max(peak[0], env.get_total_force()[0])
+        env.sim.on_substep = record
+        try:
+            for _ in range(200):
+                try:
+                    obs, reward, _, _, info = env.step(env.action_space.sample())
+                except SimulationUnstable as e:  # pragma: no cover - reported as a failure
+                    pytest.fail('seed %d: %s' % (seed, e))
+                assert np.all(np.isfinite(obs)) and np.isfinite(reward)
+                peak[0] = max(peak[0], info['total_force_on_human'])
+        finally:
+            env.sim.on_substep = None
+        worst.append(peak[0])
     worst = np.array(worst)
-    print('peak total force on the person over 100 x 200 steps: %.2f N (seed %d)' % (worst.max(), worst.argmax()))
+    print('peak total force on the person over 100 x 200 steps, every substep: %.2f N (seed %d)' % (
+        worst.max(), worst.argmax()))
     assert worst.max() < FORCE_LIMIT, np.flatnonzero(worst >= FORCE_LIMIT)

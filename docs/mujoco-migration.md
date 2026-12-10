@@ -185,8 +185,24 @@ rest are choices.
    `solimp`. At the 0.02 s step MuJoCo's `refsafe` raises the time constant to 2 × 0.02 =
    0.04 s, so contacts are softer than at card #67's 0.005 s. Bullet resolves contacts as
    rigid constraints with error reduction. Contact parameters were not tuned (out of scope;
-   the contact-force calibration card does it). The contact position is MuJoCo's
+   the contact-force calibration card, #81, does it). The contact position is MuJoCo's
    `contact.pos` (between the surfaces), not the point on the human the reference reads.
+   **Friction differs by a factor of 4** (card #85 review, finding 3; `checks/friction.txt`).
+   Upstream leaves every robot, human, tool and wheelchair link at Bullet's default lateral
+   friction 0.5 (the tool's rolling and spinning friction 0.001; card #84 `bodies.csv`), and
+   Bullet multiplies the values of a pair (`btManifoldResult::calculateCombinedFriction`,
+   Zackory bullet3 `0e932fd`, `src/BulletCollision/CollisionDispatch/btManifoldResult.cpp`
+   lines 56–66), so robot–human, tool–human and robot–tool pairs have friction
+   0.5 × 0.5 = 0.25. The port's geoms keep MuJoCo's default (1, 0.005, 0.0001) with `condim`
+   3 (sliding friction only), and MuJoCo gives a pair the larger of its two values, so the
+   same pairs have sliding friction 1.0 (seen on the compiled hand–link 1 contact of seed
+   0). A contact can therefore carry four times upstream's tangential force before it slides,
+   which changes how the tool drags on the skin; the normal forces compared in section 5
+   come from runs with this difference. Not changed on this card (contact parameters are
+   out of its scope and belong to card #81; sliding friction 0.25 on the robot, human, tool and wheelchair geoms
+   would give upstream's pair values among them). The
+   floor's randomised friction pairs with the wheelchair as max(draw, 1) in the port and
+   draw × 0.5 upstream; the wheelchair is fixed, so that has no effect here.
 2. **Servo emulation.** Bullet's motors are velocity constraints solved together (and with
    contacts and the tool constraint) by its sequential-impulse solver, each limited to
    `force × dt` of impulse per step. MuJoCo has no bounded velocity constraint for
@@ -197,10 +213,10 @@ rest are choices.
    half the gap to the velocity target per step and cannot overshoot it within one step
    once the force is clipped. Two other rules chattered (double velocity reversals within a
    control step, 30 seeds × 200 random steps, `checks/chatter.txt`): `kv` from the
-   mass-matrix diagonal `M_jj` at reset (31,514 robot reversals, up to 14 rad/s) and from
-   `1/(M⁻¹)_jj` fixed at reset (385, up to 12.3 rad/s near singular poses, Jaco joints 1
-   and 3 aligned); the per-step rule gives 4 robot and 5 human reversals, robot joints at
-   most 2.26 rad/s.
+   mass-matrix diagonal `M_jj` at reset (30,840 robot reversals, up to 14 rad/s) and from
+   `1/(M⁻¹)_jj` fixed at reset (185, up to 5 rad/s; run 2, with other initial poses, saw
+   385 and 12.3 rad/s near singular poses, Jaco joints 1 and 3 aligned); the per-step rule
+   gives 4 robot and 3 human reversals, robot joints at most 2.26 rad/s (run 3 numbers).
    **What remains** (section 5, `checks/response.txt`): from upstream's seed-0 pose, with
    card #84's action sequences, the port reaches upstream's free-space joint speeds (peak
    0.542 rad/s in both on the single-joint steps, `checks/response_steps.csv`) and holds
@@ -249,20 +265,45 @@ rest are choices.
    (excluded pairs, as upstream).
 8. **Initial pose.** IK algorithm as card #67 (damped least squares with active-set limits,
    at most 100 restarts; upstream: PyBullet's IK, 1000 restarts × 3 attempts), same success
-   test (1 cm and `|q* − q| < 0.01`). Clearance: robot and tool at least 5 cm from the
-   human and not touching the wheelchair, except that the Jaco's mount (base, links 1
-   and 2, `Jaco.mount_bodies`) is left out of the 5 cm test. Reason: with
-   `limit_scale < 90/128` the clipped elbow can put the right hand within 5 cm of, or
-   inside, the mount, which no IK solution can move (with the mount in the test such
-   resets raised `InitialPoseError`). Those resets start with the hand at the mount, as
-   upstream's must (same pose, same mount); the whole robot's clearance is in
-   `info['human_clearance']`. Seeds 0–999 (`checks/resets_summary.txt`): 101 resets, all
-   `limits` with `limit_scale` 0.503–0.684, start with the robot within 5 cm of the
-   person, 56 of them touching; the contact force in the reset state reaches 290 N, but
-   from the first control step on it stays small (the 8 such seeds among 0–99 in the force
-   check: at most 6.41 N over 200 steps, `checks/forces_summary.txt`). The moving links
-   and tool keep at least 8.4 cm. Upstream keeps the closest IK pose even when it touches
-   the person.
+   test (1 cm and `|q* − q| < 0.01`). Every restart's solution is tested in the scene
+   (`ScratchItchEnv._initial_pose`, card #85 review, finding 1):
+   * **never used**: the moving arm (links 3–7, gripper) or the tool within 5 cm of the
+     person (the fork's card #44 clearance), or any part touching the wheelchair; with no
+     other solution the reset raises `InitialPoseError`;
+   * **ranked**, best first: no contact between the whole robot or tool and the person
+     (upstream's own test, `get_closest_points(human, distance=0)` on every robot link: it
+     counts an IK solve as a success only without contact); then target reached; then the
+     whole robot's clearance from the person up to 5 cm (with contact: the smallest
+     penetration); then closeness to the target. The search stops at the first solution that
+     reaches the target with the whole robot 5 cm away.
+
+   Only the mount, base, link 1 and link 2 (`Jaco.mount_bodies`) may come closer than 5 cm,
+   and only when no solution keeps them away. Reason: with `limit_scale < 90/128` the
+   clipped elbow puts the right hand next to the Jaco's shoulder. Link 2 turns about joint
+   2, whose axis is horizontal, so many arm poses move it; link 1 turns only about the
+   vertical joint-1 axis, and on some seeds every solution near the target leaves the hand
+   inside it. (Run 2 left these four bodies out of the test altogether, on the wrong premise
+   that link 2 also turns only about the vertical axis; for seed 874 it kept link 2 0.4 mm
+   inside the hand although a contact-free solution reaching the target exists. The port
+   now starts seed 874 contact-free.) Seeds 0–999 (`checks/resets_summary.txt`): 900
+   resets keep the whole robot 5 cm from the person; 47 come closer without contact; 53
+   start touching (link 1 on all 53, link 2 also on 23; penetration up to 3.6 cm; target
+   reached on 50), all `limits` with `limit_scale` 0.503–0.676. On those 53, none of the
+   100 restarts' solutions was contact-free. Link 1 moves only with joint 1, and on 23 of
+   the 53 no joint-1 angle on a 5° grid clears it, so on that grid no arm pose avoids the
+   contact; on the other 30 some joint-1 angle clears link 1 (ignoring the IK target and
+   the other links), so a contact-aware IK might find more contact-free starts (hub probe
+   `experiments/files/2026-12-09-card85-run3-probes/link1_sweep.py`, output
+   `link1_sweep.csv`). Upstream starts such resets in contact as well (its seed 15,
+   `limits` 0.527, touches Jaco links 1 and 2: Codex review's spot check; card #84's seed
+   15 has contact on all 200 steps). The contact force in the reset state reaches 299.5 N
+   (seed 831). It acts in the first physics substep and falls within the first control step:
+   on the 53 touching resets the first substep applies up to 300.3 N (substeps 2–5 of step 1
+   up to 180.8 N), the state after step 1 holds at most 0.58 N (0 N on 22 of them), and no later substep in 200 random steps
+   exceeds 12.51 N (hub probe `reset_transient.py`, output `reset_transient.csv`, same
+   folder; section 5).
+   The moving links and tool keep at least 8.4 cm. Reset time: mean 0.434 s, 0.956 s on the
+   resets within 5 cm (they use all 100 restarts).
 9. **Random draws after the IK** differ (the IK consumes different numbers), so for the
    same seed the target point on the arm differs. The parity tests replay upstream's human
    draws (`reset(options={'human_draws': ...})`).
@@ -300,12 +341,16 @@ both simulators peak at 0.542 rad/s (card #84 `arm_response.csv`,
 
 Produced by `tools/card85_checks.py` and the test suite on the jetson (Orin Nano, CPU),
 MuJoCo 3.17.0. The files are in the research hub under
-`projects/hri-assistive-sim/experiments/files/2026-12-09-card85-*`; the record is
+`projects/hri-assistive-sim/experiments/files/`. In this document `checks/` means
+`2026-12-09-card85-run3-checks/` (every check rerun on card #85 run 3 at fork `c0a4ea9`,
+after the review fixes; run 2's, at `0607396`, are in `2026-12-09-card85-checks/`), `ppo/`
+means `2026-12-09-card85-run3-ppo/`, and "probe" files are in
+`2026-12-09-card85-run3-probes/`; the record is
 `experiments/2026-12-09-card85-upstream-physics.md`. Upstream values are card #84's
-recordings (upstream `fb799c3` on Zackory's bullet3 `0e932fd`), read from its output
-folder before card #84 merged; the six files read are byte-identical to the merged ones in
-the hub's `experiments/files/2026-12-09-card84-upstream-ref/` (SHA-256 in
-`files/2026-12-09-card85-card84-inputs.sha256`). They cover
+recordings (upstream `fb799c3` on Zackory's bullet3 `0e932fd`), its run 2 files in the hub's
+`experiments/files/2026-12-09-card84-upstream-ref/` (SHA-256 in
+`files/2026-12-09-card85-run3-card84-inputs.sha256`; card #85 run 2 read card #84 run 1's,
+which differ only in the arm targets, the action text and wall times). They cover
 20 resets (seeds 0–19), bodies and joints of seeds 0 and 1 (`limit_scale` 1) and three arm
 sequences from seed 0.
 Card #67's numbers (fork physics) are in its own record.
@@ -314,26 +359,43 @@ Card #67's numbers (fork physics) are in its own record.
 | --- | --- | --- | --- |
 | Masses: Jaco links, human bodies, tool | equal to the URDF, `m × fraction` and 3 × 0.1 kg; human 78.4 / 62.5 kg | same (human base 0 kg when static, difference 5) | `checks/masses.txt`, `bodies.csv` |
 | Gravity: 2 s of zero action | compensated: hand and end effector move 0 m; without `gravcomp` the end effector falls 0.757 m | held bodies 0 m, a free body falls 4.65 m in 1 s (card #84 probe) | `checks/gravity.txt` |
-| Servo chatter, 30 seeds × 200 random steps | 4 robot, 5 human double reversals; robot ≤ 2.26 rad/s | n/a | `checks/chatter.txt` |
+| Servo chatter, 30 seeds × 200 random steps | 4 robot, 3 human double reversals; robot ≤ 2.26 rad/s | n/a | `checks/chatter.txt` |
 | Free-space arm response, card #84's sequences | zero action: 0 rad; joint steps: worst 0.095 rad (70 steps); sine: 0.14 rad (24 steps, until upstream's first contact) | (the reference) | `checks/response.txt`, `response_steps.csv` |
-| Peak force on the human, 100 seeds × 10 / 200 random steps | max 1.25 / 8.05 N, 90th percentile 4.33 N, 0 seeds over 1000 N, 25 seeds with contact | max 15.79 / 19.27 N, 90th percentile 8.17 N, 0 seeds over 1000 N, 26 seeds with contact | `checks/forces_summary.txt`, `forces_vs_upstream.txt` |
+| Peak force on the human at control-step ends, 100 seeds × 10 / 200 random steps | max 0.20 / 8.05 N, 90th percentile 4.33 N, 0 seeds over 1000 N, 25 seeds with contact | max 15.79 / 19.27 N, 90th percentile 8.17 N, 0 seeds over 1000 N, 26 seeds with contact | `checks/forces_summary.txt`, `forces_vs_upstream.txt` |
 | Peak tool force, same runs | 20.16 N | 21.27 N | same |
-| Unstable episodes, same runs; fastest joint | 0; 5.77 rad/s (any joint) | n/a | `checks/forces_summary.txt` |
-| Initial pose, seeds 0–999 | IK reached 875; moving links and tool ≥ 0.084 m from the person; 101 resets with the hand at the mount (difference 8); mean reset 0.336 s | not run | `checks/resets_summary.txt` |
-| Steps/s, one process, random actions incl. resets | 430.7 | n/a | `checks/speed.txt` |
-| PPO 50k steps, 4 workers (`configs/ppo_scratchitch_jaco_mujoco.yaml`, as card #67) | 53,248 steps in 238.4 s (223 /s); eval 5 episodes mean −39.46 | n/a | `ppo/` |
-| Tests against card #84's files: 7 parity tests and 1 regression bound (arm response) | 8 passed | | `pytest-upstream-reference.txt` |
+| Peak force on the human in every physics substep, same runs | 35.61 N (seed 0, in step 1: the reset transient); steps 2–200: 22.95 N; 0 seeds over 1000 N; peak tool force 31.60 N | not recorded | `checks/forces_summary.txt`, `forces.csv` |
+| Reset transient on the 53 resets of seeds 0–999 that start touching, 200 random steps each | reset state up to 299.5 N (seed 831); first substep up to 300.3 N; state after step 1 at most 0.58 N; substeps of steps 2–200 at most 12.51 N; step ends at most 14.67 N; 0 over 1000 N | not recorded | probe `reset_transient.csv` |
+| Unstable episodes, same runs; fastest joint | 0; 2.26 rad/s (any joint; run 2: 5.77) | n/a | `checks/forces_summary.txt` |
+| Initial pose, seeds 0–999 | IK reached 875; moving links and tool ≥ 0.084 m from the person; whole robot ≥ 5 cm on 900, closer without contact on 47, touching on 53 (difference 8); mean reset 0.434 s (0.956 s on the 100 within 5 cm) | not run | `checks/resets_summary.txt`, `resets.csv` |
+| Steps/s, one process, random actions incl. resets | 382.0 (run 2: 430.7; its resets were shorter, 0.336 s mean; the cause of the gap was not measured separately) | n/a | `checks/speed.txt` |
+| PPO 50k steps, 4 workers (`configs/ppo_scratchitch_jaco_mujoco.yaml`, as card #67) | 53,248 steps in 253.7 s (209.9 /s); eval 5 episodes mean −46.05 (run 2: 238.4 s, 223.4 /s, −39.46) | n/a | `ppo/episode_summary.txt` |
+| Tests against card #84's files (`test_upstream_reference.py`): 8 parity tests, 1 regression bound (arm response), 1 checksum test of the bundled copies | 10 passed | | `checks/pytest-all.txt` |
 
 The force numbers are not a calibration: both simulators use their own contact models
-(difference 1) and the random streams differ. They show that on upstream physics the
-port's forces are of upstream's order (card #67's fork physics reached 4326 N).
+and friction (difference 1: MuJoCo's soft contacts, and pair friction 1.0 against upstream's
+0.25) and the random streams differ. They show that on upstream physics the port's forces
+are of upstream's order (card #67's fork physics reached 4326 N).
+
+**How forces are sampled.** The port's `total_force_on_human` (reward, `info`, the "step end"
+rows) is read in the state after each control step's 5 substeps: the force the next substep
+will apply. Card #84 read upstream's once per control step too, as `info['total_force_on_human']`
+(`getContactPoints` after the step's last `stepSimulation`: the forces of that last substep;
+card #84 `make_reference.py` `part_forces`), so the step-end rows compare one sample per control
+step on both sides, though not exactly the same instant (the last substep's force upstream, the
+next state's in the port). A contact force that falls within one control step does not show in
+those samples (card #85 review, finding 2: run 2 reported only them). The "every substep"
+rows read the forces that acted during each physics substep (`Simulator.on_substep`), the
+reset state's contact force included (it acts in the first substep). Upstream has no
+per-substep numbers.
 
 ### Reference files for the parity tests
 
 `tests/mujoco/test_upstream_reference.py` (marker `parity`) reads card #84's output folder
 from `$ASSISTIVE_UPSTREAM_REFERENCE`, else `tests/mujoco/reference/upstream_fb799c3/` (a copy of
-the five files below, with their provenance and SHA-256 in its `README.md`), and skips each test
-with a message naming a missing file. Columns it uses:
+the five files below, with their provenance and SHA-256 in its `README.md`; refreshed on card
+#85 run 3 from card #84 run 2, whose `arm_response.csv` holds the targets upstream actually
+sends), and skips each test with a message naming a missing file. A test checks the copies
+against the README's SHA-256. Columns it uses:
 
 * `physics.json`: `time_step_s`, `frame_skip`, `world_gravity`,
   `per_body_gravity_calls_in_reset` (robot, human and tool set to 0 → `gravcomp` 1),
@@ -347,7 +409,11 @@ with a message naming a missing file. Columns it uses:
   `human_reactive_joint_lower`, `human_reactive_joint_upper`, `robot_base_pos`,
   `robot_base_orn` (x, y, z, w), `wheelchair_base_pos`.
 * `arm_response.csv`: `sequence`, `step`, `action_0..6`, `q_0..6`, `total_force_on_human`,
-  `tool_force` (comparison stops at upstream's first contact).
+  `tool_force` (comparison stops at upstream's first contact), and `target_0..6`: from the
+  previous row's measured angles the port's `take_step` sends upstream's targets
+  (`test_action_targets_match_reference`, 190 commands, largest difference 4.0e-6 rad, from
+  the 6-digit joint limits; run 1's file, which added the increment once, fails it by
+  0.200 rad; `checks/target_test_run1_vs_run2.txt`).
 
 Tolerances: 1e-6 for values set rather than simulated, 1e-5 rad for joint limits (6
 significant digits in the generated XML), 0.15 rad for the arm response. That last one is a
@@ -363,12 +429,16 @@ regression bound, not a parity claim (difference 2).
 * **Actuators**: robot `kp/kv = 2.5 s⁻¹`, force limit ±1 N m, no armature; human servos as
   the impairment says (reactive 0.5 s⁻¹ and 1 N m × strength; tremor 2.5 s⁻¹, 1 N m,
   alternating targets); `kv` follows the configuration.
-* **Force bound**: 100 seeds × 200 random steps, total force on the person under 1000 N
-  (`test_force_bound_100_seeds_200_random_steps`; measured 8.05 N).
+* **Force bound**: 100 seeds × 200 random steps, total force on the person under 1000 N in
+  every physics substep, the reset transient of seeds 0–99 included (`test_force_bound_100_seeds_200_random_steps`,
+  forces read through `Simulator.on_substep`; measured 35.61 N at seed 0's reset, 22.95 N
+  after the first step, 8.05 N at control-step ends).
 * **Initial-pose IK** (card #67's criteria, with difference 8): every reset keeps the moving
-  links and tool 5 cm from the person and off the wheelchair; resets with the hand at the
-  mount are exactly the `limits` resets listed in the test (seeds 0, 6, 16, 20, 27, 30 of
-  0–39) and have `limit_scale < 90/128`; the others have no contact force.
+  links and tool 5 cm from the person and off the wheelchair; resets with the whole robot
+  within 5 cm are exactly the `limits` resets listed in the test (seeds 0, 16, 20, 27, 30 of
+  0–39, all touching link 1) and have `limit_scale < 90/128`; the others have no contact
+  force. The ranking itself is tested on made-up solutions, and seed 874 (run 2's
+  0.4 mm contact) starts contact-free.
 * **Joint limits under random actions**: commanded targets within the limits exactly;
   measured angles within 0.02 rad (soft limits).
 * **`close()`** and **vec-env seeds**: as card #67.
@@ -403,14 +473,15 @@ regression bound, not a parity claim (difference 2).
 ## 8. Follow-up cards this implies
 
 Existing: #84 reference values from the original Assistive Gym, #85 ScratchItchJaco on the
-original physics (done), #68 robots, #69 human, #70 Feeding/Drinking, #71
+original physics (this document; in review), #68 robots, #69 human, #70 Feeding/Drinking, #71
 BedBathing/ArmManipulation, #72 Dressing, #73 PPO 3 × 1M MuJoCo vs PyBullet, #74
 packaging/CI/legacy.
 New, filed from card #67 into the inbox:
 
 * Contact-force calibration MuJoCo vs PyBullet: compare force distributions under the
-  same random-action protocol over full episodes, choose `solref`/`solimp` (and decide
-  whether the 1000 N limit is the right test when contact happens).
+  same random-action protocol over full episodes, choose `solref`/`solimp` and friction
+  (upstream's pairs have 0.25, the port's 1.0; difference 1), and decide whether the
+  1000 N limit is the right test when contact happens. Now card #81.
 * Rendering and a viewer for the MuJoCo envs (`rgb_array`, `env_viewer` equivalent).
 
 New, filed from card #85 into the inbox:
