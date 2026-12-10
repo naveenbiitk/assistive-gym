@@ -12,8 +12,10 @@ human draws (``reset(options={'human_draws': ...})``). Values that depend on oth
 itch target, the robot's IK start pose) are not compared.
 """
 import csv
+import hashlib
 import json
 import os
+import re
 
 import numpy as np
 import pytest
@@ -28,8 +30,8 @@ from conftest import REPO
 
 pytestmark = pytest.mark.parity
 
-REF_DIR = os.environ.get('ASSISTIVE_UPSTREAM_REFERENCE',
-                         os.path.join(REPO, 'tests', 'mujoco', 'reference', 'upstream_fb799c3'))
+BUNDLED_DIR = os.path.join(REPO, 'tests', 'mujoco', 'reference', 'upstream_fb799c3')
+REF_DIR = os.environ.get('ASSISTIVE_UPSTREAM_REFERENCE', BUNDLED_DIR)
 TOL_POS = 1e-6          # m, for values set rather than simulated
 TOL_ANGLE = 1e-6        # rad, for values set rather than simulated
 TOL_LIMIT = 1e-5        # rad, joint limits: the generated asset XML stores 6 significant digits
@@ -214,10 +216,50 @@ def _arm_sequences():
     return seqs
 
 
+def test_action_targets_match_reference(monkeypatch):
+    """Upstream's take_step turns an action into one position command: from the measured joint
+    angles, frame_skip (5) additions of clip(action) x 0.05, a joint whose next addition would
+    leave its limits stopping at the limit. Card #84 run 2 recorded the commands upstream sent
+    (``target_*``). From the same measured angles (the previous row's ``q_*``) the port's
+    take_step sends the same targets, within the 6-digit joint limits of the generated asset
+    (on the steps where a limit stops a joint). The simulator is not stepped."""
+    seqs = _arm_sequences()
+    if 'target_0' not in next(iter(seqs.values()))[0]:
+        pytest.skip('arm_response.csv has no target columns')
+    rec0 = next(r for r in _jsonl('resets.jsonl') if int(r['seed']) == 0)
+    env = ScratchItchJacoEnv()
+    try:
+        env.reset(seed=0, options={'human_draws': _draws(rec0)})
+        monkeypatch.setattr(env.sim, 'step', lambda ctrl=None: None)
+        col = lambda r, k: np.array([float(r['%s_%d' % (k, i)]) for i in range(7)])
+        worst, n = 0.0, 0
+        for name, rows in seqs.items():
+            for prev, r in zip(rows[:-1], rows[1:]):
+                env.sim.data.qpos[env.robot_qadr] = col(prev, 'q')
+                target = env.take_step(col(r, 'action').astype(np.float32))
+                worst = max(worst, float(np.max(np.abs(target - col(r, 'target')))))
+                n += 1
+        print('%d commands, largest target difference from upstream %.2e rad' % (n, worst))
+        assert n > 0 and worst < TOL_LIMIT
+    finally:
+        env.close()
+
+
+def test_bundled_reference_files_match_their_checksums():
+    """The fork's copies are card #84's files unchanged: their SHA-256 equal the table in the
+    folder's README (refreshed on card #85 run 3 from card #84 run 2's files)."""
+    with open(os.path.join(BUNDLED_DIR, 'README.md')) as f:
+        table = dict(re.findall(r'\| `([^`]+)` \| `([0-9a-f]{64})` \|', f.read()))
+    assert set(table) == {'physics.json', 'bodies.csv', 'joints.csv', 'resets.jsonl', 'arm_response.csv'}
+    for name, digest in table.items():
+        with open(os.path.join(BUNDLED_DIR, name), 'rb') as f:
+            assert hashlib.sha256(f.read()).hexdigest() == digest, name
+
+
 def test_arm_response_matches_reference():
     """The arm's joint angles after each step of card #84's action sequences, from upstream's seed-0
-    start pose with seed 0's human draws, while upstream's tool touches nothing. Provisional
-    tolerance (see the doc)."""
+    start pose with seed 0's human draws, while upstream's tool touches nothing. The tolerance is a
+    regression bound, not parity (TOL_RESPONSE)."""
     seqs = _arm_sequences()
     rec0 = next(r for r in _jsonl('resets.jsonl') if int(r['seed']) == 0)
     env = ScratchItchJacoEnv()
