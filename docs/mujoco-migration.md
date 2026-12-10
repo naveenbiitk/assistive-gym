@@ -213,10 +213,10 @@ rest are choices.
    half the gap to the velocity target per step and cannot overshoot it within one step
    once the force is clipped. Two other rules chattered (double velocity reversals within a
    control step, 30 seeds × 200 random steps, `checks/chatter.txt`): `kv` from the
-   mass-matrix diagonal `M_jj` at reset (31,514 robot reversals, up to 14 rad/s) and from
-   `1/(M⁻¹)_jj` fixed at reset (385, up to 12.3 rad/s near singular poses, Jaco joints 1
-   and 3 aligned); the per-step rule gives 4 robot and 5 human reversals, robot joints at
-   most 2.26 rad/s.
+   mass-matrix diagonal `M_jj` at reset (30,840 robot reversals, up to 14 rad/s) and from
+   `1/(M⁻¹)_jj` fixed at reset (185, up to 5 rad/s; run 2, with other initial poses, saw
+   385 and 12.3 rad/s near singular poses, Jaco joints 1 and 3 aligned); the per-step rule
+   gives 4 robot and 3 human reversals, robot joints at most 2.26 rad/s (run 3 numbers).
    **What remains** (section 5, `checks/response.txt`): from upstream's seed-0 pose, with
    card #84's action sequences, the port reaches upstream's free-space joint speeds (peak
    0.542 rad/s in both on the single-joint steps, `checks/response_steps.csv`) and holds
@@ -360,15 +360,28 @@ Card #67's numbers (fork physics) are in its own record.
 | Tests against card #84's files: 7 parity tests and 1 regression bound (arm response) | 8 passed | | `pytest-upstream-reference.txt` |
 
 The force numbers are not a calibration: both simulators use their own contact models
-(difference 1) and the random streams differ. They show that on upstream physics the
-port's forces are of upstream's order (card #67's fork physics reached 4326 N).
+and friction (difference 1: MuJoCo's soft contacts, and pair friction 1.0 against upstream's
+0.25) and the random streams differ. They show that on upstream physics the port's forces
+are of upstream's order (card #67's fork physics reached 4326 N).
+
+**How forces are sampled.** The port's `total_force_on_human` (reward, `info`, the "step end"
+rows) is read in the state after each control step's 5 substeps: the force the next substep
+will apply. Card #84 read upstream's the same way, with `getContactPoints` after the last
+`stepSimulation` of a step (the forces of that last substep), so the step-end rows compare
+like with like. A contact that is pushed apart within one control step does not show in
+those samples (card #85 review, finding 2: run 2 reported only them). The "every substep"
+rows read the forces that acted during each physics substep (`Simulator.on_substep`), the
+reset state's contact force included (it acts in the first substep). Upstream has no
+per-substep numbers.
 
 ### Reference files for the parity tests
 
 `tests/mujoco/test_upstream_reference.py` (marker `parity`) reads card #84's output folder
 from `$ASSISTIVE_UPSTREAM_REFERENCE`, else `tests/mujoco/reference/upstream_fb799c3/` (a copy of
-the five files below, with their provenance and SHA-256 in its `README.md`), and skips each test
-with a message naming a missing file. Columns it uses:
+the five files below, with their provenance and SHA-256 in its `README.md`; refreshed on card
+#85 run 3 from card #84 run 2, whose `arm_response.csv` holds the targets upstream actually
+sends), and skips each test with a message naming a missing file. A test checks the copies
+against the README's SHA-256. Columns it uses:
 
 * `physics.json`: `time_step_s`, `frame_skip`, `world_gravity`,
   `per_body_gravity_calls_in_reset` (robot, human and tool set to 0 → `gravcomp` 1),
@@ -382,7 +395,11 @@ with a message naming a missing file. Columns it uses:
   `human_reactive_joint_lower`, `human_reactive_joint_upper`, `robot_base_pos`,
   `robot_base_orn` (x, y, z, w), `wheelchair_base_pos`.
 * `arm_response.csv`: `sequence`, `step`, `action_0..6`, `q_0..6`, `total_force_on_human`,
-  `tool_force` (comparison stops at upstream's first contact).
+  `tool_force` (comparison stops at upstream's first contact), and `target_0..6`: from the
+  previous row's measured angles the port's `take_step` sends upstream's targets
+  (`test_action_targets_match_reference`, 190 commands, largest difference 4.0e-6 rad, from
+  the 6-digit joint limits; run 1's file, which added the increment once, fails it by
+  0.200 rad).
 
 Tolerances: 1e-6 for values set rather than simulated, 1e-5 rad for joint limits (6
 significant digits in the generated XML), 0.15 rad for the arm response. That last one is a
@@ -398,12 +415,16 @@ regression bound, not a parity claim (difference 2).
 * **Actuators**: robot `kp/kv = 2.5 s⁻¹`, force limit ±1 N m, no armature; human servos as
   the impairment says (reactive 0.5 s⁻¹ and 1 N m × strength; tremor 2.5 s⁻¹, 1 N m,
   alternating targets); `kv` follows the configuration.
-* **Force bound**: 100 seeds × 200 random steps, total force on the person under 1000 N
-  (`test_force_bound_100_seeds_200_random_steps`; measured 8.05 N).
+* **Force bound**: 100 seeds × 200 random steps, total force on the person under 1000 N in
+  every physics substep, the reset transient included (`test_force_bound_100_seeds_200_random_steps`,
+  forces read through `Simulator.on_substep`; measured 35.61 N at seed 0's reset, 22.95 N
+  after the first step, 8.05 N at control-step ends).
 * **Initial-pose IK** (card #67's criteria, with difference 8): every reset keeps the moving
-  links and tool 5 cm from the person and off the wheelchair; resets with the hand at the
-  mount are exactly the `limits` resets listed in the test (seeds 0, 6, 16, 20, 27, 30 of
-  0–39) and have `limit_scale < 90/128`; the others have no contact force.
+  links and tool 5 cm from the person and off the wheelchair; resets with the whole robot
+  within 5 cm are exactly the `limits` resets listed in the test (seeds 0, 16, 20, 27, 30 of
+  0–39, all touching link 1) and have `limit_scale < 90/128`; the others have no contact
+  force. The ranking itself is tested on made-up solutions, and seed 874 (run 2's
+  0.4 mm contact) starts contact-free.
 * **Joint limits under random actions**: commanded targets within the limits exactly;
   measured angles within 0.02 rad (soft limits).
 * **`close()`** and **vec-env seeds**: as card #67.
