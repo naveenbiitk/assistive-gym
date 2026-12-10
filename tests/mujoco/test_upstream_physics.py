@@ -276,7 +276,7 @@ def test_right_arm_limits_scale_and_pose(env, limit_scale):
 
 
 # Upstream AssistiveEnv.take_step calls enforce_joint_limits() after every stepSimulation for
-# each human among env.agents (env.py:224-228): a joint past its limit is reset to the limit with
+# each human among env.agents (env.py:225-229): a joint past its limit is reset to the limit with
 # velocity 0 (agents/agent.py:240). A non-controllable human is added to env.agents only with a
 # tremor (env.py:130), so upstream clamps a tremor human and no other. The port does the same with
 # Simulator.clamp_joints (card #85 review 2, finding 1; review 3, finding 1: run 4 clamped every

@@ -280,7 +280,7 @@ class ScratchItchEnv(AssistiveMujocoEnv):
         # upstream enforce_joint_limits after every physics substep: live joints past a (scaled)
         # limit are set back to it with velocity 0 (card #85 run 4). Upstream does this only for
         # a human in env.agents, and a non-controllable human is added there only with a tremor
-        # (env.py:130; the loop is env.py:224-228). Every other impairment keeps the soft limits
+        # (env.py:130; the loop is env.py:225-229). Every other impairment keeps the soft limits
         # alone (card #85 run 5; run 4 clamped every impairment).
         if self.impairment == 'tremor':
             self.sim.set_joint_clamp(self.human_joint_ids)
