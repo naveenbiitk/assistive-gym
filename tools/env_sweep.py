@@ -8,10 +8,11 @@ segfault in one env does not stop the sweep, and memory is returned between envs
 Writes env_sweep.csv and env_sweep.md in --out, plus one log per env in logs/.
 Checks per env: gym.make; reset(seed=...) returns (obs, info); N random steps
 each return a 5-tuple; obs inside observation_space (single-agent envs);
-same seed gives the same first observation (same shape and values). The API
-result does not depend on the space or seed checks.
+same seed gives the same first observation (same shape and values; the first
+observation is copied, so an env that reuses its buffer cannot pass by aliasing).
+The API result does not depend on the space or seed checks.
 """
-import argparse, csv, json, os, subprocess, sys, time
+import argparse, copy, csv, json, os, subprocess, sys, time
 
 TIMEOUT_S = 600
 
@@ -30,7 +31,8 @@ def check_one(env_id, steps, seed):
         stage = 'reset'
         out = env.reset(seed=seed)
         assert isinstance(out, tuple) and len(out) == 2 and isinstance(out[1], dict), 'reset did not return (obs, info)'
-        obs0 = out[0]
+        # Copy: an env may return the same buffer from every reset or step, and the seed check compares against obs0.
+        obs0 = copy.deepcopy(out[0])
         r['reset_ok'] = True
         r['reset_s'] = round(time.time() - t, 2)
         stage = 'step'
