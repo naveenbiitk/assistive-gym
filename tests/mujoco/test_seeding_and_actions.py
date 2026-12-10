@@ -82,7 +82,7 @@ def test_joint_targets_stop_at_limits(env):
 # angles stay within JOINT_LIMIT_TOL of them, because MuJoCo's joint limits are soft constraints (a
 # joint pushed against its limit by the servo can pass it slightly before the constraint stops it).
 # Upstream does not clamp the robot's joints. The human's live joints are clamped after every
-# substep as upstream does (card #85 run 4; test_upstream_physics.py), so they hold exactly.
+# substep only with a tremor, as upstream does (card #85 runs 4-5; test_upstream_physics.py).
 JOINT_LIMIT_TOL = 0.02  # rad
 
 
