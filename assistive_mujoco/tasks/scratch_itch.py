@@ -19,8 +19,10 @@ reference:
   ``strength``; with a tremor the servos instead get gain 0.05 and force 1 and, every
   step, the seated pose plus the tremor offsets with alternating sign. Every other joint is
   static. ``limit_scale`` shrinks the arm, neck and head joint limits and the seated pose is
-  clipped to them; after every physics substep a live joint past a limit is set back to it
-  with velocity 0 (upstream ``enforce_joint_limits``);
+  clipped to them. With a tremor only (upstream adds a non-controllable human to its agents
+  only then), after every physics substep a live joint past a limit is set back to it with
+  velocity 0 (upstream ``enforce_joint_limits``); the other impairments have MuJoCo's soft
+  limits alone, as upstream has Bullet's;
 * reset: random gender and impairment, seated pose, end effector sent by IK to
   (-0.6, 0, 0.8) +- 5 cm, random target on the right upper arm or forearm. Of the IK
   restarts' solutions the reset prefers one without contact with the person, then one that
@@ -276,8 +278,12 @@ class ScratchItchEnv(AssistiveMujocoEnv):
         self.human_target_angles = self.poser.apply(draws['limit_scale'])
         d.qpos[self.human_qadr] = self.human_target_angles
         # upstream enforce_joint_limits after every physics substep: live joints past a (scaled)
-        # limit are set back to it with velocity 0 (card #85 run 4)
-        self.sim.set_joint_clamp(self.human_joint_ids)
+        # limit are set back to it with velocity 0 (card #85 run 4). Upstream does this only for
+        # a human in env.agents, and a non-controllable human is added there only with a tremor
+        # (env.py:130; the loop is env.py:225-229). Every other impairment keeps the soft limits
+        # alone (card #85 run 5; run 4 clamped every impairment).
+        if self.impairment == 'tremor':
+            self.sim.set_joint_clamp(self.human_joint_ids)
         d.ctrl[self.human_actuators] = self.human_target_angles
         self.tremors = draws['tremors']
         mujoco.mj_kinematics(m, d)

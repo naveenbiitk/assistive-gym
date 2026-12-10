@@ -292,7 +292,9 @@ def check_forces(out, seeds=range(100), long_steps=200):
     The same runs record the live human joints against their limits (run 4): how often
     ``Simulator.clamp_joints`` set one back (upstream ``enforce_joint_limits``), how far past
     the limit it was before the clamp, and the largest excursion after it (0 if the clamp
-    works) in substeps and at step ends."""
+    works) in substeps and at step ends. Since run 5 the env clamps a tremor human only, as
+    upstream does; on the other seeds the "after the clamp" excursion is the soft limits' own,
+    and the summary reports the two groups apart."""
     env = ScratchItchJacoEnv()
     rows = []
     for s in seeds:
@@ -305,6 +307,7 @@ def check_forces(out, seeds=range(100), long_steps=200):
         lo, hi = m.jnt_range[jids, 0].copy(), m.jnt_range[jids, 1].copy()
         excursion = lambda: float(np.max(np.maximum(lo - d.qpos[env.human_qadr], d.qpos[env.human_qadr] - hi)))
         lim = dict(clamps=0, raw=0.0, after=0.0, stepend=0.0)
+        clamp_active = int(env.sim._clamp is not None)
         clamp = env.sim.clamp_joints
 
         def counting_clamp():
@@ -349,7 +352,7 @@ def check_forces(out, seeds=range(100), long_steps=200):
                      '%.3f' % sub[:, 1].max(),
                      ('%d.%d' % (int(sub[i_peak, 0]), i_peak % env.n_substeps + 1)) if sub[i_peak, 1] > 0 else '', '%.3f' % sub[:, 2].max(),
                      int((sub[:, 1] > 0).sum()),
-                     lim['clamps'], '%.5f' % lim['raw'], '%.6f' % lim['after'], '%.6f' % lim['stepend']])
+                     lim['clamps'], '%.5f' % lim['raw'], '%.6f' % lim['after'], '%.6f' % lim['stepend'], clamp_active])
     env.close()
     head = ['seed', 'gender', 'impairment', 'limit_scale', 'init_human_clearance', 'peak_force_10_steps',
             'peak_force_%d_steps' % long_steps, 'steps_with_contact_on_human', 'peak_tool_force', 'scratch_rewards',
@@ -360,7 +363,7 @@ def check_forces(out, seeds=range(100), long_steps=200):
             'substep_peak_at_step.substep', 'substep_peak_tool_force', 'substeps_with_contact_on_human',
             # live human joints against their limits (run 4)
             'human_joint_clamps', 'human_max_excursion_before_clamp_rad', 'human_max_excursion_after_clamp_rad',
-            'human_max_excursion_step_end_rad']
+            'human_max_excursion_step_end_rad', 'human_clamp_active']
     with open(os.path.join(out, 'forces.csv'), 'w', newline='') as f:
         w = csv.writer(f)
         w.writerow(head)
@@ -368,7 +371,7 @@ def check_forces(out, seeds=range(100), long_steps=200):
     col = lambda i: np.array([float(r[i]) for r in rows])
     pk, p10, tool, cs = col(6), col(5), col(8), col(7)
     reset_f, sub1, sub1_rest, sub_later, sub_all, sub_tool = col(12), col(13), col(14), col(15), col(16), col(18)
-    clamps, raw, after, stepend = col(20), col(21), col(22), col(23)
+    clamps, raw, after, stepend, active = col(20), col(21), col(22), col(23), col(24) > 0
     clear = col(4)
     conflict = clear < 0.05
     touching = clear <= 0
@@ -397,10 +400,18 @@ def check_forces(out, seeds=range(100), long_steps=200):
              'on the others max %.2f N' % (conflict.sum(), touching.sum(),
                                            sub1[~touching].max() if (~touching).any() else 0.0),
              '# live human joints (10, right arm) against their limit_scale-scaled limits; clamp = upstream '
-             'enforce_joint_limits after every substep',
-             'clamps: %d in %d seeds; largest excursion past a limit before the clamp %.5f rad (seed %d); after the '
-             'clamp, in every substep %.6f rad; at step ends %.6f rad' % (
-                 clamps.sum(), (clamps > 0).sum(), raw.max(), arg(raw), after.max(), stepend.max()),
+             'enforce_joint_limits after every substep, for a tremor human only (as upstream, run 5)',
+             'clamped seeds (tremor) %d: clamps %d in %d seeds; largest excursion past a limit before the clamp %.5f rad; '
+             'after the clamp, in every substep %.6f rad; at step ends %.6f rad' % (
+                 active.sum(), clamps[active].sum(), (clamps[active] > 0).sum(),
+                 raw[active].max() if active.any() else 0.0, after[active].max() if active.any() else 0.0,
+                 stepend[active].max() if active.any() else 0.0),
+             'unclamped seeds (soft limits alone) %d: clamps %d; seeds past a limit after a substep %d; largest excursion '
+             'in every substep %.5f rad (seed %d); at step ends %.5f rad' % (
+                 (~active).sum(), clamps[~active].sum(), (after[~active] > 0).sum(),
+                 after[~active].max() if (~active).any() else 0.0,
+                 int(seeds[0] + np.flatnonzero(~active)[np.argmax(after[~active])]) if (~active).any() else -1,
+                 stepend[~active].max() if (~active).any() else 0.0),
              'scratch rewards (all seeds) %d; unstable episodes %d; max |qvel| %.2f rad/s' % (
                  sum(r[9] for r in rows), sum(r[11] for r in rows), max(float(r[10]) for r in rows))]
     _w(out, 'forces_summary.txt', lines)

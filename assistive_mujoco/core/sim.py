@@ -36,6 +36,8 @@ class Simulator:
         self.on_substep: Optional[Callable[[], None]] = None
         # joints held inside their limits after every substep (set_joint_clamp); cleared by reset()
         self._clamp: Optional[Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = None
+        # the model's own joint-limit margins, restored by reset() (set_joint_clamp raises them)
+        self._jnt_margin0 = model.jnt_margin.copy()
         self.apply_settings()
 
     # ------------------------------------------------------------------ settings
@@ -58,6 +60,7 @@ class Simulator:
         mujoco.mj_resetData(self.model, self.data)
         self.apply_settings()
         self._clamp = None
+        self.model.jnt_margin[:] = self._jnt_margin0
         mujoco.mj_forward(self.model, self.data)
 
     # Limit margin of clamped joints (rad). MuJoCo activates a joint-limit constraint only while
@@ -78,9 +81,10 @@ class Simulator:
         again after changing the range) after every physics substep, as upstream does for the
         human (card #85 run 4): ``AssistiveEnv.take_step`` calls ``Agent.enforce_joint_limits``
         after every ``stepSimulation``, which resets a joint past a limit to the limit with
-        velocity 0. Also sets the joints' limit margin to at least :attr:`CLAMP_LIMIT_MARGIN`
-        (kept after :meth:`reset`). Joints without limits are ignored. The clamp is cleared by
-        :meth:`reset`."""
+        velocity 0. Also sets the joints' limit margin to at least :attr:`CLAMP_LIMIT_MARGIN`.
+        Joints without limits are ignored. :meth:`reset` clears the clamp and restores the
+        model's own margins, so a model reused for an episode without the clamp has none of it
+        (card #85 run 5)."""
         m = self.model
         ids = np.array([j for j in joint_ids if m.jnt_limited[j]], dtype=int)
         if np.any((m.jnt_type[ids] != mujoco.mjtJoint.mjJNT_HINGE) & (m.jnt_type[ids] != mujoco.mjtJoint.mjJNT_SLIDE)):
