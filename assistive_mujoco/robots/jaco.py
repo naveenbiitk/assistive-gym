@@ -9,10 +9,10 @@ Control (card #85: upstream's actuators)
 Upstream sends each arm joint a PyBullet POSITION_CONTROL motor with position gain 0.05
 and force 1.0 (``Robot.motor_gains``, ``Robot.motor_forces``) at a 0.02 s step, and sets the
 robot's per-body gravity to zero. Bullet solves that motor as a velocity constraint,
-``qdot = 0.05 * (target - q) / 0.02 = 2.5 (target - q)``, limited to 1 N m. The port uses
-a MuJoCo position actuator per joint with ``kp / kv = 2.5 s^-1`` and a 1 N m force limit
-(``AssistiveMujocoEnv.set_servo_gains`` picks ``kv`` from the joint's inertia), and
-``gravcomp = 1`` on every arm body instead of zero gravity.
+``qdot = 0.05 * (target - q) / 0.02 = 2.5 (target - q)``, limited to 1 N m. The port solves
+the same velocity target as a bounded row of MuJoCo's constraint solver
+(``AssistiveMujocoEnv.set_servo_gains``, card #102; card #85's position actuator per joint is
+``servo_rule='independent'``), and sets ``gravcomp = 1`` on every arm body instead of zero gravity.
 
 The real arm is far stronger (Kinova's ROS description: 40/80/40/40/20/20/20 N m,
 36/36/36/36/48/48/48 deg/s; :data:`KINOVA_ROS_LIMITS`). Upstream's action scaling asks for

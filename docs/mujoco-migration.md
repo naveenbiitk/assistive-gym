@@ -86,7 +86,7 @@ tools/card69_human_checks.py   numbers for card #69 (the human against upstream'
 | World and settings | `p.connect(DIRECT)`, `resetSimulation`, `setTimeStep(0.02)`, `setGravity(0, 0, -9.81)` on every reset | one compiled `MjModel` per (task, gender), deep-copied per env; `Simulator.reset` = `mj_resetData` + `apply_settings` (timestep 0.02, gravity −9.81) + `mj_forward`; `Simulator.step` checks the settings every step and raises if they changed |
 | Per-body gravity (Zackory's bullet3) | `body.set_gravity(0, 0, 0)` on robot, human and tool at the end of reset | `body_gravcomp = 1` on every robot, human and tool body (gravity compensation: MuJoCo applies the opposite of the body's weight); other bodies feel gravity |
 | Loading bodies | `loadURDF`, `createMultiBody` at reset | `MjSpec` composition once per model (`core/scene.py`), generated MJCF only |
-| Stepping | `stepSimulation` × `frame_skip` (5 × 0.02 s) | `mj_step` × 5 (0.02 s, `implicitfast`), then `mj_forward` so poses, velocities, contacts and contact forces belong to the new state |
+| Stepping | `stepSimulation` × `frame_skip` (5 × 0.02 s) | `mj_step` × 5 (0.02 s, `implicitfast`; with servos, `mj_step1`, the servo reference, `mj_step2`), then `mj_forward` (`Simulator.forward`) so poses, velocities, contacts and contact forces belong to the new state |
 | Joint control | `setJointMotorControlArray(POSITION_CONTROL, positionGains=0.05, forces=1)` (robot); human right arm 0.01 / 1 × strength, tremor 0.05 / 1 | card #102: a bounded velocity row of MuJoCo's constraint solver per joint (dof friction loss = the reference force, reference acceleration `(rate (q* − q) − q̇) / dt` set before every physics step, `rate = gain / 0.02 s`), all solved together with contacts, limits and welds (`Simulator.set_servos`); the actuator only holds the target. Card #85's per-joint position actuators remain as `servo_rule='independent'` (section 4, difference 2) |
 | Human joint limits | Bullet's own limit constraint; for a human in `env.agents` also `enforce_joint_limits()` after every `stepSimulation` (`env.py:225-229`): a joint past its limit is reset to it with velocity 0 (`agents/agent.py:240`). A non-controllable human is in `env.agents` only with a tremor (`env.py:130`), so only a tremor human is clamped | MuJoCo's soft limit constraint; for a tremor human only also `Simulator.clamp_joints` after every `mj_step` on the live joints (`set_joint_clamp`, the `jnt_range`): angle set to the limit, velocity 0, with the limit kept active at the limit by a 1e-6 rad limit margin (card #85 runs 4–5; section 4, difference 3) |
 | Reading joints | `getJointStates` | `data.qpos[qposadr]` |
@@ -246,10 +246,13 @@ rest are choices.
    The floor keeps MuJoCo's defaults and its randomised friction, which pairs with the
    wheelchair as max(draw, 0.25) in the port and draw × 0.5 upstream; the wheelchair is
    fixed, so that has no effect here. The contact position is MuJoCo's `contact.pos`
-   (between the surfaces), not the point on the human the reference reads. **What remains**:
-   with random actions the port's forces on the person are lower than upstream's, and it has
-   force on the person for less of the time. With card #85 run 4's joint clamp (all
-   impairments), at fork `e0a6199`:
+   (between the surfaces), not the point on the human the reference reads. **What remains**
+   since card #102's servos: with card #81's random actions the port's highest forces on the
+   person exceed upstream's (step ends, 90th percentile 11.68 against 8.17 N, maximum 33.10
+   against 19.27 N), while its time with force comes close (4632 physics substeps against
+   4766; section 5, "Card #102"). **Before them**, with card #85's servos and run 4's joint
+   clamp (all impairments), at fork `e0a6199`, the port's forces were lower than upstream's and
+   it had force on the person for less of the time:
    * The per-seed peak's 90th percentile, read in the last physics substep in both, is 3.54
      against 8.17 N; the step-end peak over 100 seeds is 15.14 against 19.27 N.
    * The port has force on the person in 808 steps against 1019 in total (only 39 steps have
@@ -808,8 +811,8 @@ New, filed from card #67 into the inbox:
   (upstream's pairs have 0.25, the port's then had 1.0; difference 1), and decide whether the
   1000 N limit is the right test when contact happens. Done as card #81
   (`docs/mujoco-contact.md`): settings in `core/contact.py`; the 1000 N bound only catches
-  blow-ups. Its finding for #102: the port's servos give way under contact (the person's arm
-  moves 28–30 mm under a 2 N push, upstream's at most 0.3 mm), and stiffer servos are what
+  blow-ups. Its finding for #102: card #85's servos gave way under contact (the person's arm
+  moved 28–30 mm under a 2 N push, upstream's at most 0.3 mm; with card #102's servos 0.02–0.41 mm), and stiffer servos are what
   most raises the port's total time with force on the person, so #102 should cover the
   person's servos too.
 * Rendering and a viewer for the MuJoCo envs (`rgb_array`, `env_viewer` equivalent).
@@ -860,13 +863,16 @@ opening, tool offsets, base offsets, gains, forces and action multipliers (copie
   clipped to the limits), as `freeze_joints` does for the Jaco's fingers. Joint limits come
   from the URDF; continuous joints (PR2 forearm and wrist roll, Stretch wheels) have no
   limit and no control range (upstream: ±1e10).
-* **Servos.** One position servo per driven joint with card #85's Bullet-motor emulation
-  (`kp = rate kv`, `kv = I_j/dt`, `rate = gain/0.02 s`), upstream's gains and force limits.
+* **Servos.** One servo per driven joint emulating Bullet's motor (`rate = gain/0.02 s`), upstream's
+  gains and force limits: card #102's coupled rows by default (difference 2); card #85's position
+  actuators (`kp = rate kv`, `kv = I_j/dt`) with `servo_rule='independent'`.
 * **Gravity.** Upstream zeroes the per-body gravity of every robot that is not mobile:
   `gravcomp = 1` on PR2, Baxter, Sawyer and Panda bodies (and every tool). The Stretch keeps
-  gravity; its servos get a gravity feed-forward at reset (`biasprm[0]` = the gravity torque
-  of the reset pose), because Bullet's motor holds a joint against gravity with no position
-  error and a MuJoCo position servo would sag until the error pays for the weight.
+  gravity. Under `servo_rule='independent'` its servos get a gravity feed-forward at reset
+  (`biasprm[0]` = the gravity torque of the reset pose), because Bullet's motor holds a joint
+  against gravity with no position error and a MuJoCo position servo would sag until the error
+  pays for the weight. The default coupled servos are velocity constraints, like Bullet's motor,
+  and get none.
 * **The Stretch.** Free base on two wheels. Upstream's mass overrides (`agents/stretch.py`
   lines 72–80: base and wheels 10 kg, every other link with mass 0.1 kg; 32.5 kg in all in the
   port's model, hub `…card68-checks/stretch_mass.txt`), with inertia scaled by the same ratio.
