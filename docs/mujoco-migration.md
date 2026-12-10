@@ -409,6 +409,16 @@ which differ only in the arm targets, the action text and wall times). They cove
 sequences from seed 0.
 Card #67's numbers (fork physics) are in its own record.
 
+The table's numbers were taken at `a2b4ad9`, before card #81's contact settings (`solref`
+0.04 s, friction 0.25; fork PR #13) were merged with run 4's clamp. On the merged code (`fd7b02d`:
+both, plus the energy test with contacts off) the same checks were rerun except PPO
+(`2026-12-09-card85-run4-merged-checks/`): 109 tests pass; masses, inertias and the arm response
+are unchanged; force on the person at step ends, 100 seeds × 200 random steps, 8.74 N
+(upstream 19.27 N), every substep after step 1 24.11 N, reset state 41.26 N (seed 30); on the
+53 touching resets the reset state reaches 208.2 N and the first substep 210.0 N (310.1 / 310.9 N
+in the table), 0.09 N left after step 1; on seeds 0–999 no live joint is past a limit after
+any substep or at any step end (`probes/joint_limits_summary_merged.txt`).
+
 | Check | MuJoCo port | Upstream (card #84) | File |
 | --- | --- | --- | --- |
 | Masses: Jaco links, human bodies, tool | equal to the URDF, `m × fraction` and 3 × 0.1 kg; human 78.4 / 62.5 kg | same (human base 0 kg when static, difference 5) | `checks/masses.txt`, `bodies.csv` |
