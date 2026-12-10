@@ -272,6 +272,33 @@ def test_live_arm_holds_under_a_push(env):
     assert moved['coupled'] < 1e-3 and moved['independent'] > 0.02, moved
 
 
+def test_servo_reference_fast_path_equals_general_path(env):
+    """Simulator._servo_reference writes the servo rows' reference accelerations by their position
+    (efc rows ne .. ne + nf - 1, in dof order) when the servo dofs are exactly the dofs with friction
+    loss, and by searching efc_type / efc_id otherwise. Both give the same values, with contacts
+    present, and a servo with limit 0 (no row) falls back to the search."""
+    for seed in (3, 15):
+        env.reset(seed=seed)
+        env.action_space.seed(seed)
+        sim = env.sim
+        m, d = sim.model, sim.data
+        assert sim._servo_rows is not None
+        for _ in range(30):
+            env.step(env.action_space.sample())
+        mujoco.mj_step1(m, d)
+        sim._servo_reference()
+        fast = d.efc_aref[:d.nefc].copy()
+        rows, sim._servo_rows = sim._servo_rows, None
+        sim._servo_reference()
+        np.testing.assert_array_equal(d.efc_aref[:d.nefc], fast)
+        sim._servo_rows = rows
+        mujoco.mj_step2(m, d)
+    sim.set_servos(env.human_actuators[:1], 0.5, 0.0)      # no row for this servo
+    assert sim._servo_rows is not None and len(sim._servo_rows[0]) == 16
+    sim.forward()
+    assert sim.data.nf == 16
+
+
 def test_independent_rule_damping_follows_the_configuration():
     """Card #85's rule, kept for comparisons: kv = I_j / dt with I_j = 1 / (M^-1)_jj at the current
     state, refreshed every control step."""

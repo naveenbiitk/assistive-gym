@@ -51,6 +51,7 @@ class Simulator:
         self.servo_rate = np.zeros(model.nu)
         self._servo_on = np.zeros(model.nu, dtype=bool)
         self._servo = None
+        self._servo_rows = None
         self.apply_settings()
 
     # ------------------------------------------------------------------ settings
@@ -170,6 +171,18 @@ class Simulator:
         slot = -np.ones(m.nv, dtype=int)
         slot[m.jnt_dofadr[jnt]] = np.arange(len(act))
         self._servo = (act, m.jnt_dofadr[jnt].copy(), m.jnt_qposadr[jnt].copy(), slot)
+        # Fast path of _servo_reference: MuJoCo puts the dof friction-loss rows right after the
+        # equality rows, one per dof with friction loss, in dof order. When those dofs are exactly
+        # the servos with a non-zero limit (and no tendon has friction loss), the servo rows are
+        # efc rows ne .. ne + nf - 1 in that order.
+        live = act[m.dof_frictionloss[m.jnt_dofadr[jnt]] > 0]
+        order = np.argsort(m.jnt_dofadr[m.actuator_trnid[live, 0]])
+        live = live[order]
+        ljnt = m.actuator_trnid[live, 0]
+        exact = (np.array_equal(np.flatnonzero(m.dof_frictionloss > 0), m.jnt_dofadr[ljnt])
+                 and not np.any(m.tendon_frictionloss > 0))
+        self._servo_rows = ((live, m.jnt_dofadr[ljnt].copy(), m.jnt_qposadr[ljnt].copy(),
+                             self.servo_rate[live].copy()) if exact and len(live) else None)
 
     @property
     def has_servos(self) -> bool:
@@ -178,8 +191,15 @@ class Simulator:
     def _servo_reference(self):
         """Set the servo rows' reference accelerations for the state MuJoCo has just computed
         (after mj_step1, or mj_fwdVelocity): ``(rate (q* - q) - qdot) / dt``."""
-        act, dof, qadr, slot = self._servo
         d = self.data
+        fast = self._servo_rows
+        if fast is not None:
+            ne, nf = d.ne, d.nf
+            act, dof, qadr, rate = fast
+            if nf == len(dof) and np.array_equal(d.efc_id[ne:ne + nf], dof):
+                d.efc_aref[ne:ne + nf] = (rate * (d.ctrl[act] - d.qpos[qadr]) - d.qvel[dof]) / self.timestep
+                return
+        act, dof, qadr, slot = self._servo
         rows = np.flatnonzero(d.efc_type[:d.nefc] == _FRICTION_DOF)
         if rows.size == 0:
             return
