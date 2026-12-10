@@ -1,17 +1,25 @@
 """Numbers for card #68 (Sawyer, Baxter, PR2, Panda and Stretch in ScratchItch), MuJoCo port.
 
-    python tools/card68_checks.py --out DIR [--only fk,limits,resets,rollouts] [--robots jaco,pr2,...]
+    python tools/card68_checks.py --out DIR [--only fk,limits,resets,rollouts,...] [--robots jaco,pr2,...]
                                   [--reset-seeds 20] [--rollout-seeds 5]
+
+Robots: jaco, pr2, baxter, sawyer, panda, stretch (the registered ScratchItch envs) and pr2_right,
+baxter_right (the same scenes with the right arm, ``robot_kwargs={'arm': 'right'}``, not registered;
+card #68 review, finding 1).
 
 Writes into --out:
   fk.csv / fk.txt   every robot link frame, the base frame (the base link's centre-of-mass frame) and
                     the tool's pose in the ScratchItch scene, at 20 random settings of the driven joints,
                     MuJoCo vs PyBullet (needs pybullet; the joints no servo drives at the env's frozen pose)
   limits.csv        each driven joint: MuJoCo range, PyBullet's URDF limits, servo force limit and rate
-  resets.csv / resets.txt  per robot and seed: reset time, initial-pose samples, TOC goals reached, IK result,
-                    end effector to target distance, whole-robot clearance from the person, base pose
-  rollouts.csv / rollouts.txt  per robot and seed: 200 random-action steps; NaN, peak force on the person,
-                    joint excursion past a limit, fixed-base drift, Stretch base height and tilt, time
+  resets.csv / resets.txt  per robot and seed: reset time, initial-pose samples, TOC goals reached, IK result
+                    (empty for the Stretch: no IK runs at its reset), end effector to target distance,
+                    whole-robot clearance from the person, base pose
+  rollouts.csv / rollouts.txt  per robot and seed: 200 random-action steps; NaN, peak force on the person at
+                    control-step ends and after every physics substep (Simulator.on_substep), joint
+                    excursion past a limit, fixed-base drift, Stretch base height and tilt, time
+  stretch_reach.csv / .txt  the Stretch's reach (it runs no IK at reset): position IK of the end effector to the
+                    4 TOC goals from each reset, base fixed and base planar pose free (ScratchItchEnv.mobile_reach)
   stretch_contact.csv / .txt  the Stretch under zero actions, base contact condim 1 (port) vs condim 3
   self_penetration.csv / .txt  Sawyer and Panda resets with and without the self-penetration rule
 """
@@ -33,14 +41,21 @@ from assistive_mujoco.core.scene import attach_asset  # noqa: E402
 from assistive_mujoco.core.transforms import multiply_transforms, quat_from_euler, xyzw_to_wxyz  # noqa: E402
 from assistive_mujoco.tasks import scratch_itch as si  # noqa: E402
 
+from assistive_mujoco.assets.build import ROBOT_RIGHT_ARMS  # noqa: E402
+
 ENVS = {'jaco': si.ScratchItchJacoEnv, 'pr2': si.ScratchItchPR2Env, 'baxter': si.ScratchItchBaxterEnv,
         'sawyer': si.ScratchItchSawyerEnv, 'panda': si.ScratchItchPandaEnv, 'stretch': si.ScratchItchStretchEnv}
+# the right arm of the PR2 and the Baxter (not registered envs)
+for _name in ROBOT_RIGHT_ARMS:
+    ENVS[_name + '_right'] = type(ENVS[_name].__name__.replace('Env', 'RightArmEnv'), (ENVS[_name],),
+                                  {'robot_kwargs': {'arm': 'right'}})
 REF_ASSETS = os.path.join(REPO, 'assistive_gym', 'envs', 'assets')
 # the Jaco's URDF and tool link (card #67); the others from assets/build.py
 URDFS = dict(ROBOT_URDFS, jaco=('jaco/j2s7s300_gym.urdf', 'j2s7s300_end_effector', 'j2s7s300_end_effector'))
+URDFS.update({_name + '_right': (ROBOT_URDFS[_name][0],) + ROBOT_RIGHT_ARMS[_name] for _name in ROBOT_RIGHT_ARMS})
 TASK = 'scratch_itch'
 FORCE_LIMIT = 1000.0   # N, the card #44 threshold
-CHECKS = ('fk', 'limits', 'resets', 'rollouts', 'stretch_contact', 'self_penetration')
+CHECKS = ('fk', 'limits', 'resets', 'rollouts', 'stretch_contact', 'self_penetration', 'stretch_reach')
 
 
 def _w(out, name, lines):
@@ -75,7 +90,7 @@ def _frozen_values(robot):
 
 
 def _pybullet_robot(p, cid, name):
-    flags = p.URDF_USE_INERTIA_FROM_FILE if name == 'pr2' else 0   # upstream's flags (inertial frames only)
+    flags = p.URDF_USE_INERTIA_FROM_FILE if name.startswith('pr2') else 0   # upstream's flags (inertial frames only)
     body = p.loadURDF(os.path.join(REF_ASSETS, URDFS[name][0]), useFixedBase=True, flags=flags, physicsClientId=cid)
     joints = {}
     links = {}
@@ -93,7 +108,7 @@ def check_fk(out, robots, settings=20):
     lines = ['FK parity in the ScratchItch scene, %d random settings of the driven joints per robot (seed 0 reset).' % settings,
              'MuJoCo body frames vs PyBullet link frames; base: PyBullet base pose (centre-of-mass frame) vs',
              'robot_base_frame(); tool: PyBullet tool-link centre-of-mass frame x upstream offsets vs the tool body.',
-             '%-8s %6s %14s %14s %14s %14s %14s %14s' % ('robot', 'links', 'link pos (m)', 'link rot (rad)',
+             '%-13s %6s %14s %14s %14s %14s %14s %14s' % ('robot', 'links', 'link pos (m)', 'link rot (rad)',
                                                         'base pos (m)', 'base rot (rad)', 'tool pos (m)', 'tool rot (rad)')]
     for name in robots:
         env = ENVS[name]()
@@ -139,14 +154,14 @@ def check_fk(out, robots, settings=20):
             ep, eq = env.robot_base_frame()
             worst['base_pos'] = max(worst['base_pos'], float(np.linalg.norm(np.array(bp) - ep)))
             worst['base_rot'] = max(worst['base_rot'], _rot_angle(xyzw_to_wxyz(bq), eq))
-            tl = p.getLinkState(body, links[URDFS[name][1]], computeForwardKinematics=True, physicsClientId=cid)
+            tl = p.getLinkState(body, links[URDFS[name][1]], computeForwardKinematics=True, physicsClientId=cid)   # this arm's tool link
             tp, tq = multiply_transforms(np.array(tl[0]), xyzw_to_wxyz(tl[1]), r.tool_pos_offset[TASK],
                                          quat_from_euler(r.tool_orient_offset[TASK]))
             worst['tool_pos'] = max(worst['tool_pos'], float(np.linalg.norm(tp - d.xpos[env.tool_body])))
             worst['tool_rot'] = max(worst['tool_rot'], _rot_angle(tq, d.xquat[env.tool_body]))
         p.removeBody(body, physicsClientId=cid)
         rows.append(dict(robot=name, links=nlinks, settings=settings, **{k: '%.3e' % v for k, v in worst.items()}))
-        lines.append('%-8s %6d %14.3e %14.3e %14.3e %14.3e %14.3e %14.3e' % (
+        lines.append('%-13s %6d %14.3e %14.3e %14.3e %14.3e %14.3e %14.3e' % (
             name, nlinks, worst['link_pos'], worst['link_rot'], worst['base_pos'], worst['base_rot'],
             worst['tool_pos'], worst['tool_rot']))
         env.close()
@@ -188,8 +203,8 @@ def check_limits(out, robots):
 def check_resets(out, robots, seeds):
     rows = []
     lines = ['resets: seeds 0-%d per robot' % (len(seeds) - 1),
-             '%-8s %9s %9s %8s %16s %12s %12s %10s' % ('robot', 'mean s', 'max s', 'samples', 'goals reached',
-                                                      'ee err mean', 'ee err max', 'clear min')]
+             '%-13s %9s %9s %8s %16s %8s %12s %12s %10s' % ('robot', 'mean s', 'max s', 'samples', 'goals reached',
+                                                             'IK', 'ee err mean', 'ee err max', 'clear min')]
     for name in robots:
         env = ENVS[name]()
         per = []
@@ -202,20 +217,27 @@ def check_resets(out, robots, seeds):
             yaw = float(np.degrees(2 * np.arctan2(info['robot_base_quat'][2], info['robot_base_quat'][3])))
             row = dict(robot=name, seed=seed, reset_s='%.3f' % dt, init_pose_samples=info['init_pose_samples'],
                        toc_goals_reached='' if info['toc_goals_reached'] is None else info['toc_goals_reached'],
-                       ik_success=int(info['ik_success']), ik_restarts=info['ik_restarts'], ee_target_err='%.4f' % ee_err,
+                       ik_success='' if info['ik_success'] is None else int(info['ik_success']),
+                       ik_restarts=info['ik_restarts'], ee_target_err='%.4f' % ee_err,
                        human_clearance='%.4f' % info['human_clearance'],
                        base_x='%.4f' % info['robot_base_pos'][0], base_y='%.4f' % info['robot_base_pos'][1],
                        base_z='%.4f' % info['robot_base_pos'][2], base_yaw_deg='%.2f' % yaw,
                        obs_finite=int(np.all(np.isfinite(obs))))
             rows.append(row)
-            per.append((dt, info['init_pose_samples'], info['toc_goals_reached'], ee_err, info['human_clearance']))
+            per.append((dt, info['init_pose_samples'], info['toc_goals_reached'], ee_err, info['human_clearance'],
+                        info['ik_success']))
         env.close()
         t = np.array([x[0] for x in per])
         goals = [x[2] for x in per if x[2] is not None]
         hist = '-' if not goals else ' '.join('%d:%d' % (g, goals.count(g)) for g in sorted(set(goals)))
         ee = np.array([x[3] for x in per])
-        lines.append('%-8s %9.2f %9.2f %8d %16s %12.4f %12.4f %10.4f' % (
-            name, t.mean(), t.max(), max(x[1] for x in per), hist, ee.mean(), ee.max(), min(x[4] for x in per)))
+        iks = [x[5] for x in per]
+        ik = 'skipped' if all(v is None for v in iks) else '%d/%d' % (sum(bool(v) for v in iks), len(iks))
+        lines.append('%-13s %9.2f %9.2f %8d %16s %8s %12.4f %12.4f %10.4f' % (
+            name, t.mean(), t.max(), max(x[1] for x in per), hist, ik, ee.mean(), ee.max(), min(x[4] for x in per)))
+    lines.append('goals reached: TOC goals reached (count:seeds); IK: resets whose IK reached its target (wheelchair: 1 cm')
+    lines.append('and quat distance; TOC: the start goal within 3 cm, always), "skipped" for the mobile Stretch, which runs')
+    lines.append('no IK at reset (its ee err is the distance from the random placement; reach: stretch_reach.txt).')
     _csv(out, 'resets.csv', rows)
     _w(out, 'resets.txt', lines)
 
@@ -224,8 +246,8 @@ def check_rollouts(out, robots, seeds, steps=200):
     from assistive_mujoco.core.sim import SimulationUnstable
     rows = []
     lines = ['rollouts: %d random-action steps, seeds 0-%d per robot' % (steps, len(seeds) - 1),
-             '%-8s %8s %8s %12s %12s %12s %12s %10s' % ('robot', 'unstable', 'nonfinite', 'peak F (N)', 'limit exc',
-                                                     'base drift', 'z range', 'steps/s')]
+             '%-13s %8s %8s %12s %12s %12s %12s %12s %10s' % ('robot', 'unstable', 'nonfinite', 'F end (N)', 'F sub (N)',
+                                                            'limit exc', 'base drift', 'z range', 'steps/s')]
     for name in robots:
         env = ENVS[name]()
         agg = []
@@ -237,6 +259,8 @@ def check_rollouts(out, robots, seeds, steps=200):
             b0 = b0.copy()
             lo, hi = env.robot_lower, env.robot_upper
             peak, exc, drift, zs, tilt, nonfinite, unstable = 0.0, 0.0, 0.0, [b0[2]], 0.0, 0, 0
+            sub = []   # force on the person after every physics substep (card #68 review, finding 3)
+            env.sim.on_substep = lambda: sub.append(env.get_total_force()[0])
             t0 = time.perf_counter()
             n = 0
             try:
@@ -256,18 +280,25 @@ def check_rollouts(out, robots, seeds, steps=200):
                     tilt = max(tilt, float(np.degrees(np.arccos(np.clip(R[8], -1, 1)))))
             except SimulationUnstable:
                 unstable = 1
+            finally:
+                env.sim.on_substep = None
             sps = n / (time.perf_counter() - t0)
-            rows.append(dict(robot=name, seed=seed, steps=n, unstable=unstable, nonfinite_steps=nonfinite,
-                             peak_force_on_human='%.2f' % peak, max_limit_excursion='%.4f' % max(exc, 0.0),
+            sub_peak = max(sub, default=0.0)
+            rows.append(dict(robot=name, seed=seed, steps=n, substeps=len(sub), unstable=unstable, nonfinite_steps=nonfinite,
+                             peak_force_step_end='%.2f' % peak, peak_force_substep='%.2f' % sub_peak,
+                             max_limit_excursion='%.4f' % max(exc, 0.0),
                              base_xy_drift='%.4f' % drift, base_z_min='%.4f' % min(zs), base_z_max='%.4f' % max(zs),
                              base_tilt_max_deg='%.2f' % tilt, steps_per_s='%.1f' % sps,
                              impairment=env.impairment))
-            agg.append((unstable, nonfinite, peak, exc, drift, max(zs) - min(zs), sps))
+            agg.append((unstable, nonfinite, peak, sub_peak, exc, drift, max(zs) - min(zs), sps))
         env.close()
         a = np.array(agg)
-        lines.append('%-8s %8d %8d %12.1f %12.4f %12.4f %12.4f %10.1f' % (
-            name, a[:, 0].sum(), a[:, 1].sum(), a[:, 2].max(), max(a[:, 3].max(), 0.0), a[:, 4].max(), a[:, 5].max(), a[:, 6].mean()))
-    lines.append('peak F: largest total force on the person over all steps and seeds (card #44 threshold %g N);' % FORCE_LIMIT)
+        lines.append('%-13s %8d %8d %12.2f %12.2f %12.4f %12.4f %12.4f %10.1f' % (
+            name, a[:, 0].sum(), a[:, 1].sum(), a[:, 2].max(), a[:, 3].max(), max(a[:, 4].max(), 0.0), a[:, 5].max(),
+            a[:, 6].max(), a[:, 7].mean()))
+    lines.append('F end: largest total force on the person read at control-step ends (info, what the reward sees);')
+    lines.append('F sub: largest after any physics substep (Simulator.on_substep), over all steps and seeds;')
+    lines.append('card #44 threshold %g N;' % FORCE_LIMIT)
     lines.append('limit exc: largest measured joint angle past a joint limit (rad or m; soft limits);')
     lines.append('base drift: largest horizontal move of the base frame from its reset pose (0 for a fixed base);')
     lines.append('z range: base frame height range (m).')
@@ -356,6 +387,39 @@ def check_self_penetration(out, seeds=range(20)):
     _w(out, 'self_penetration.txt', lines)
 
 
+def check_stretch_reach(out, seeds=range(20)):
+    """The Stretch runs no IK at reset (upstream's mobile branch draws a random base and lift), so its reach
+    is checked apart (card #68 review, finding 2): from each reset, position IK of the end effector to the 4
+    goals the TOC search uses for the other robots (the start goal (-0.6, 0, 0.8) +- 5 cm, and the person's
+    right shoulder, elbow and wrist), over the lift, arm extension and wrist yaw with the base where reset put
+    it, and with the base's planar pose free too (ScratchItchEnv.mobile_reach). Reached: within 3 cm (the
+    TOC threshold)."""
+    goal_names = ('start', 'shoulder', 'elbow', 'wrist')
+    env = si.ScratchItchStretchEnv()
+    rows = []
+    for seed in seeds:
+        env.reset(seed=seed)
+        d = env.sim.data
+        goals = [env.target_ee_pos.copy()] + [d.xpos[b].copy() for b in (env.shoulder_id, env.elbow_id, env.wrist_id)]
+        for gname, g in zip(goal_names, goals):
+            for base in ('fixed', 'free'):
+                err = env.mobile_reach(g, base_free=(base == 'free'))
+                rows.append(dict(seed=seed, goal=gname, base=base, error='%.4f' % err, reached=int(err < si.TOC_IK_THRESHOLD)))
+    env.close()
+    lines = ['Stretch reach, seeds 0-%d: position IK of the end effector from each reset (ScratchItchEnv.mobile_reach),' % (len(seeds) - 1),
+             'lift + arm extension + wrist yaw; base fixed where reset put it, or its planar pose (x, y, yaw) free too.',
+             'reached: error < %.2f m (the TOC threshold); seeds reached out of %d, and the largest error.' % (si.TOC_IK_THRESHOLD, len(seeds)),
+             '%-10s %16s %16s' % ('goal', 'base fixed', 'base free')]
+    for gname in goal_names:
+        cells = []
+        for base in ('fixed', 'free'):
+            sel = [r for r in rows if r['goal'] == gname and r['base'] == base]
+            cells.append('%d (max %.3f m)' % (sum(r['reached'] for r in sel), max(float(r['error']) for r in sel)))
+        lines.append('%-10s %16s %16s' % (gname, cells[0], cells[1]))
+    _csv(out, 'stretch_reach.csv', rows)
+    _w(out, 'stretch_reach.txt', lines)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--out', required=True)
@@ -380,6 +444,8 @@ def main():
         check_stretch_contact(args.out)
     if 'self_penetration' in only:
         check_self_penetration(args.out)
+    if 'stretch_reach' in only:
+        check_stretch_reach(args.out, range(args.reset_seeds))
     print('done in %.0f s' % (time.time() - t0))
 
 

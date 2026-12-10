@@ -26,6 +26,9 @@ ENVS = {'PR2': si.ScratchItchPR2Env, 'Baxter': si.ScratchItchBaxterEnv, 'Sawyer'
 # actions, driven joints (servos), observed robot joints; upstream's action and observation sizes
 SIZES = {'PR2': (7, 7, 7), 'Baxter': (7, 7, 7), 'Sawyer': (7, 7, 7), 'Panda': (7, 7, 7), 'Stretch': (5, 8, 3)}
 PLACEMENT = {'PR2': 'toc', 'Baxter': 'toc', 'Sawyer': 'toc', 'Panda': 'wheelchair', 'Stretch': 'mobile'}
+# the right arm of the two-armed robots (card #68 review, finding 1): ScratchItch scenes that are not registered
+RIGHT_ENVS = {name: type('ScratchItch%sRightArmEnv' % name, (ENVS[name],), {'robot_kwargs': {'arm': 'right'}})
+              for name in ('PR2', 'Baxter')}
 
 
 @pytest.fixture(scope='module', params=NEW_ROBOTS)
@@ -121,26 +124,35 @@ def test_step_reward_terms(robot_env):
 
 def test_200_random_steps_no_nan_force_bound_base(robot_env):
     """Two seeds of a full episode: finite, below the force bound, truncated at 200; a fixed base
-    stays where reset put it; the Stretch stays upright on the floor."""
+    stays where reset put it; the Stretch stays upright on the floor. The force on the person is
+    bounded both at control-step ends (``info``) and after every physics substep
+    (``Simulator.on_substep``), where it can be higher (card #68 review, finding 3)."""
     name, env = robot_env
     for seed in (0, 1):
         obs, info = env.reset(seed=seed)
         env.action_space.seed(seed)
         b0, q0 = (x.copy() for x in env.robot_base_frame())
-        peak = 0.0
-        for i in range(1, 201):
-            obs, reward, terminated, truncated, info = env.step(env.action_space.sample())
-            assert np.all(np.isfinite(obs)) and np.isfinite(reward) and np.all(np.isfinite(env.sim.data.qvel))
-            assert terminated is False and truncated == (i == 200)
-            peak = max(peak, info['total_force_on_human'])
-            bp, bq = env.robot_base_frame()
-            if name == 'Stretch':
-                R = np.zeros(9)
-                mujoco.mju_quat2Mat(R, bq)
-                assert R[8] > np.cos(np.deg2rad(10)) and abs(bp[2] - b0[2]) < 0.02, (i, bp, R[8])
-            else:
-                np.testing.assert_array_equal(bp, b0)
-        assert peak < FORCE_LIMIT, (seed, peak)
+        end_peak = 0.0
+        sub = []
+        env.sim.on_substep = lambda: sub.append(env.get_total_force()[0])
+        try:
+            for i in range(1, 201):
+                obs, reward, terminated, truncated, info = env.step(env.action_space.sample())
+                assert np.all(np.isfinite(obs)) and np.isfinite(reward) and np.all(np.isfinite(env.sim.data.qvel))
+                assert terminated is False and truncated == (i == 200)
+                end_peak = max(end_peak, info['total_force_on_human'])
+                bp, bq = env.robot_base_frame()
+                if name == 'Stretch':
+                    R = np.zeros(9)
+                    mujoco.mju_quat2Mat(R, bq)
+                    assert R[8] > np.cos(np.deg2rad(10)) and abs(bp[2] - b0[2]) < 0.02, (i, bp, R[8])
+                else:
+                    np.testing.assert_array_equal(bp, b0)
+        finally:
+            env.sim.on_substep = None
+        assert len(sub) == 200 * env.n_substeps and np.all(np.isfinite(sub))
+        assert end_peak < FORCE_LIMIT, (seed, end_peak)
+        assert max(sub) < FORCE_LIMIT, (seed, max(sub))
 
 
 def test_placement(robot_env):
@@ -150,12 +162,14 @@ def test_placement(robot_env):
     r = env.robot
     task = env.task
     offset = np.array(r.toc_base_pos_offset[task])
-    m = env.sim.model
-    mount = [mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, g) for g in si.WHEELCHAIR_MOUNT_GEOMS]
     assert r.placement == PLACEMENT[name]
-    assert all(g >= 0 for g in mount) == r.wheelchair_mounted and (r.wheelchair_mounted or all(g < 0 for g in mount))
     for seed in range(3):
         obs, info = env.reset(seed=seed)
+        # the model of this reset's simulator (read after the reset: the test can run alone; card #68
+        # review, finding 4)
+        m = env.sim.model
+        mount = [mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, g) for g in si.WHEELCHAIR_MOUNT_GEOMS]
+        assert all(g >= 0 for g in mount) == r.wheelchair_mounted and (r.wheelchair_mounted or all(g < 0 for g in mount))
         bp, bq = env.robot_base_frame()
         yaw = _yaw(bq)
         if r.placement == 'wheelchair':
@@ -175,6 +189,7 @@ def test_placement(robot_env):
             dyaw = (yaw - np.pi / 2 + np.pi) % (2 * np.pi) - np.pi
             assert abs(np.degrees(dyaw)) <= 30 + 1e-9
             assert 0.65 <= env.sim.data.qpos[env.lift_qadr] <= 0.85
+            assert info['ik_success'] is None   # no IK at a mobile reset (card #68 review, finding 2)
         assert info['human_clearance'] >= 0.0
 
 
@@ -202,6 +217,80 @@ def test_stretch_action_mapping_and_hold():
         for _ in range(20):
             env.step(np.array([1, 1, 0, 0, 0], dtype=np.float32))
         assert np.linalg.norm(env.robot_base_frame()[0][:2] - b0[:2]) > 0.1
+    finally:
+        env.close()
+
+
+def test_stretch_reach():
+    """The Stretch's reset runs no IK (upstream draws a random base and lift), so its reach is checked
+    apart (card #68 review, finding 2): position IK of the end effector over the lift, the arm extension
+    and the wrist yaw from where reset put the base reaches the start goal (-0.6, 0, 0.8) +- 5 cm on
+    seeds 0-2, and with the base's planar pose free too, also the person's shoulder, elbow and wrist,
+    within the TOC threshold of the other robots (3 cm). The check leaves the env's state alone.
+    tools/card68_checks.py --only stretch_reach archives seeds 0-19."""
+    env = si.ScratchItchStretchEnv()
+    try:
+        for seed in range(3):
+            env.reset(seed=seed)
+            d = env.sim.data
+            qpos = d.qpos.copy()
+            goals = [env.target_ee_pos] + [d.xpos[b].copy() for b in (env.shoulder_id, env.elbow_id, env.wrist_id)]
+            assert env.mobile_reach(goals[0], base_free=False) < si.TOC_IK_THRESHOLD, seed
+            for g in goals:
+                assert env.mobile_reach(g, base_free=True) < si.TOC_IK_THRESHOLD, (seed, g)
+            np.testing.assert_array_equal(d.qpos, qpos)
+    finally:
+        env.close()
+
+
+# ------------------------------------------------------------------ the right arm (PR2, Baxter)
+def test_right_arm_robot_fields():
+    """``arm='right'`` swaps in upstream's right-arm joints, gripper, tool and end-effector links; the
+    default stays the left arm ScratchItch uses; the one-armed robots have no right_arm."""
+    from assistive_mujoco.robots.baxter import Baxter, LEFT_ARM as BAXTER_LEFT, RIGHT_ARM as BAXTER_RIGHT
+    from assistive_mujoco.robots.pr2 import PR2, LEFT_ARM as PR2_LEFT, RIGHT_ARM as PR2_RIGHT
+    for cls, left, right in ((PR2, PR2_LEFT, PR2_RIGHT), (Baxter, BAXTER_LEFT, BAXTER_RIGHT)):
+        lr, rr = cls(), cls(arm='right')
+        assert lr.arm_joints == left and rr.arm_joints == right
+        assert lr.tool_mount_site == 'tool_mount' and rr.tool_mount_site == 'right_tool_mount'
+        assert lr.end_effector_site == 'end_effector' and rr.end_effector_site == 'right_end_effector'
+        assert all(j.startswith(('r_', 'right_')) for j in rr.gripper_joints + rr.gripper_bodies + [rr.tool_body])
+        assert all(j.startswith(('l_', 'left_')) for j in lr.gripper_joints + lr.gripper_bodies + [lr.tool_body])
+        # upstream's reset pose covers both arms, so the frozen left arm keeps upstream's pose
+        assert set(left) <= set(rr.reset_pose) and set(right) <= set(rr.reset_pose)
+    with pytest.raises(ValueError):
+        PR2(arm='both')
+    for name in ('Sawyer', 'Panda', 'Stretch'):
+        assert ENVS[name].robot_class().right_arm is None
+
+
+@pytest.mark.parametrize('name', sorted(RIGHT_ENVS))
+def test_right_arm_in_the_scene(name):
+    """The right arm in a ScratchItch scene: servos on its 7 joints, the left arm frozen at upstream's
+    reset pose, the tool on the right gripper; the TOC search places it (all 4 goals on seeds 0-1);
+    50 random steps stay finite, inside the joint limits and below the force bound."""
+    env = RIGHT_ENVS[name]()
+    try:
+        r = env.robot
+        for seed in (0, 1):
+            obs, info = env.reset(seed=seed)
+            m, d = env.sim.model, env.sim.data
+            assert m.nu == 7 + 10 and obs.shape == (30,)
+            act_joints = [m.joint(m.actuator_trnid[a, 0]).name for a in env.robot_actuators]
+            assert act_joints == [r.n(j) for j in r.arm_joints] and all(j.startswith(('robot/r_', 'robot/right_')) for j in act_joints)
+            # the left arm has no joints in the model (welded at the frozen pose)
+            assert all(mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, r.n(j)) < 0 for j in ENVS[name].robot_class().arm_joints)
+            parent = m.body_parentid[env.tool_body]
+            assert m.body(parent).name == r.n(r.tool_body)
+            assert m.site(env.ee_site).name == r.n('right_end_effector')
+            assert info['toc_goals_reached'] == 4 and info['ik_success'] and info['human_clearance'] >= 0.0
+            assert np.linalg.norm(d.site_xpos[env.ee_site] - env.target_ee_pos) < si.TOC_IK_THRESHOLD
+            env.action_space.seed(seed)
+            for _ in range(50):
+                obs, reward, _, _, step_info = env.step(env.action_space.sample())
+                assert np.all(np.isfinite(obs)) and step_info['total_force_on_human'] < FORCE_LIMIT
+                q = env.robot_joint_angles()
+                assert np.all(q >= env.robot_lower - JOINT_LIMIT_TOL) and np.all(q <= env.robot_upper + JOINT_LIMIT_TOL)
     finally:
         env.close()
 
@@ -251,19 +340,22 @@ def _rot_angle(q_a, q_b):
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize('name', NEW_ROBOTS)
-def test_forward_kinematics_matches_pybullet_in_the_scene(name):
+@pytest.mark.parametrize('name,arm', [(n, 'left') for n in NEW_ROBOTS] + [(n, 'right') for n in sorted(RIGHT_ENVS)])
+def test_forward_kinematics_matches_pybullet_in_the_scene(name, arm):
     """Every link frame, the base frame and the tool pose at 20 random settings of the driven
-    joints, in the ScratchItch scene, MuJoCo vs PyBullet (the URDF upstream loads): 1 mm, 1e-3 rad."""
+    joints, in the ScratchItch scene, MuJoCo vs PyBullet (the URDF upstream loads): 1 mm, 1e-3 rad.
+    Also the right arm of the PR2 and the Baxter (card #68 review, finding 1), with the tool on it."""
     p = pytest.importorskip('pybullet')
-    from assistive_mujoco.assets.build import ROBOT_URDFS
+    from assistive_mujoco.assets.build import ROBOT_RIGHT_ARMS, ROBOT_URDFS
     from assistive_mujoco.core.scene import attach_asset
-    env = ENVS[name]()
+    env = (ENVS if arm == 'left' else RIGHT_ENVS)[name]()
     cid = p.connect(p.DIRECT)
     try:
         env.reset(seed=0)
         m, d, r = env.sim.model, env.sim.data, env.robot
         urdf, tool_link, _ = ROBOT_URDFS[r.asset.split('/')[0]]
+        if arm == 'right':
+            tool_link = ROBOT_RIGHT_ARMS[r.asset.split('/')[0]][0]
         flags = p.URDF_USE_INERTIA_FROM_FILE if name == 'PR2' else 0
         body = p.loadURDF(os.path.join(REF_ASSETS, urdf), useFixedBase=True, flags=flags, physicsClientId=cid)
         joints, links = {}, {}
