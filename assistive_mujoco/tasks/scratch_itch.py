@@ -19,7 +19,8 @@ reference:
   ``strength``; with a tremor the servos instead get gain 0.05 and force 1 and, every
   step, the seated pose plus the tremor offsets with alternating sign. Every other joint is
   static. ``limit_scale`` shrinks the arm, neck and head joint limits and the seated pose is
-  clipped to them;
+  clipped to them; after every physics substep a live joint past a limit is set back to it
+  with velocity 0 (upstream ``enforce_joint_limits``);
 * reset: random gender and impairment, seated pose, end effector sent by IK to
   (-0.6, 0, 0.8) +- 5 cm, random target on the right upper arm or forearm. Of the IK
   restarts' solutions the reset prefers one without contact with the person, then one that
@@ -140,6 +141,7 @@ class ScratchItchEnv(AssistiveMujocoEnv):
         self.robot_joint_ids = joint_ids
         self.robot_actuators = np.array([name2id(mujoco.mjtObj.mjOBJ_ACTUATOR, r.n('servo_' + j)) for j in r.arm_joints])
         human_joint_ids = [name2id(J, human_mod.PREFIX + j) for j in RIGHT_ARM_JOINTS]
+        self.human_joint_ids = human_joint_ids
         self.human_qadr = np.array([m.jnt_qposadr[j] for j in human_joint_ids])
         self.human_dofadr = np.array([m.jnt_dofadr[j] for j in human_joint_ids])
         self.human_actuators = np.array([name2id(mujoco.mjtObj.mjOBJ_ACTUATOR, human_mod.servo_name(j))
@@ -273,6 +275,9 @@ class ScratchItchEnv(AssistiveMujocoEnv):
         # seated human (Human.init + setup_joints): limits scaled, pose clipped, right arm live
         self.human_target_angles = self.poser.apply(draws['limit_scale'])
         d.qpos[self.human_qadr] = self.human_target_angles
+        # upstream enforce_joint_limits after every physics substep: live joints past a (scaled)
+        # limit are set back to it with velocity 0 (card #85 run 4)
+        self.sim.set_joint_clamp(self.human_joint_ids)
         d.ctrl[self.human_actuators] = self.human_target_angles
         self.tremors = draws['tremors']
         mujoco.mj_kinematics(m, d)
