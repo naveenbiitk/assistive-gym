@@ -27,6 +27,7 @@ assistive_mujoco/
   core/scene.py        MjSpec scene building: load generated assets, attach, freeze poses, excludes
   core/ik.py           damped-least-squares IK for a site, random restarts
   core/transforms.py   quaternion and Euler helpers (PyBullet conventions where the reference uses them)
+  core/render.py       rgb_array frames and the human-mode viewer (card #82, docs/mujoco-rendering.md)
   robots/jaco.py       Jaco constants (copied), servo settings, add_to_scene
   human/params.py      body dimensions and joint table of the capsule human (copied numbers)
   human/builder.py     capsule human as an MjSpec (with joints)
@@ -35,6 +36,7 @@ assistive_mujoco/
   tools/scratcher.py   the scratch tool, welded to the end effector
   tasks/base.py        AssistiveMujocoEnv: seeding, take_step, human_preferences, close
   tasks/scratch_itch.py ScratchItchEnv, ScratchItchJacoEnv
+  env_viewer.py        python -m assistive_mujoco.env_viewer: random actions in the viewer (card #82)
   assets/build.py      generates every MJCF and mesh under assets/ from the PyBullet assets
   assets/<jaco|wheelchair|scratcher|human>/  generated, committed, never edited by hand
   training/            notes and config lookup; training itself runs through assistive_gym/train_sb3.py
@@ -272,7 +274,8 @@ rest are choices.
     `human_clearance`, `ik_success`, `ik_restarts` (upstream returns `{}`).
 13. **Cloth and particles**: none in ScratchItch. Dressing (cloth) and Feeding/Drinking
     (particles) come with cards #72 and #70.
-14. **No rendering yet.** `render_mode` is `None` only.
+14. **Rendering (card #82):** `render_mode` `None` (default), `'rgb_array'` or `'human'`,
+    from the reference's GUI camera; the scene looks different. See `docs/mujoco-rendering.md`.
 
 ### The real Jaco's limits beside the simulated ones
 
@@ -392,8 +395,8 @@ regression bound, not a parity claim (difference 2).
 * Other tasks (Feeding, Drinking: #70; BedBathing, ArmManipulation: #71; Dressing on
   MuJoCo flex: #72); food particles and cloth with them.
 * Cooperative `*Human` envs and the controllable human: #69 (SB3 is single-agent anyway).
-* Rendering (`render_mode='rgb_array'` through `mujoco.Renderer`, GUI viewer): not needed
-  for training; new card.
+* Rendering is ported (card #82, `docs/mujoco-rendering.md`); camera observations and depth
+  images (the reference's `setup_camera`, `get_camera_image_depth`) are not.
 * GPU backends (MJX, Warp): later, behind `core/sim.py`.
 * `arm_manipulation` pressure terms of `human_preferences`: with #71.
 
