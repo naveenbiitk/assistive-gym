@@ -38,7 +38,7 @@ TOL_LIMIT = 1e-5        # rad, joint limits: the generated asset XML stores 6 si
 # force-limited accelerations, but Bullet solves all motor constraints together (the other joints
 # hold rigidly) and the port's MuJoCo servos clip each force on its own. Measured on card #85
 # against card #84's sequences: 0.095 (joint steps) and 0.14 (sine); docs/mujoco-migration.md,
-# "Arm response". This catches regressions until the servo emulation is made exact.
+# section 4, difference 2. This catches regressions until the servo emulation is made exact.
 TOL_RESPONSE = 0.15
 
 

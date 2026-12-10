@@ -200,14 +200,15 @@ rest are choices.
    and 3 aligned); the per-step rule gives 4 robot and 5 human reversals, robot joints at
    most 2.26 rad/s.
    **What remains** (section 5, `checks/response.txt`): from upstream's seed-0 pose, with
-   card #84's action sequences, the port reaches upstream's free-space joint speeds
-   (about 0.52 rad/s at full action) and holds the arm still at zero action, but its joint
-   angles drift from upstream's by up to 0.095 rad over 70 single-joint steps and 0.14 rad
-   over 24 sine steps. Upstream accelerates each joint as if the others were locked (joint
-   1 against 0.763 kg m² and joint 2 against 0.699, close to the locked inertias `M_jj`
-   0.746 and 0.683, not the free ones 0.255 and 0.186), because its solver holds the other
-   joints with their own motors; the port's other servos give way in part (0.714 and
-   0.605). Stiffer
+   card #84's action sequences, the port reaches upstream's free-space joint speeds (peak
+   0.542 rad/s in both on the single-joint steps, `checks/response_steps.csv`) and holds
+   the arm still at zero action, but its joint angles drift from upstream's by up to 0.095
+   rad over 70 single-joint steps and 0.14 rad over 24 sine steps. Where the force limit
+   decides the acceleration (joints 1 and 2; for joints 3–7 the estimate is meaningless),
+   upstream accelerates as if the other joints were locked (joint 1 against 0.763 kg m²
+   and joint 2 against 0.699, close to the locked inertias `M_jj` 0.746 and 0.683, not the
+   free ones 0.255 and 0.186), because its solver holds the other joints with their own
+   motors; the port's other servos give way in part (0.714 and 0.605). Stiffer
    `kv` rules reduce the drift but chatter (the clipping is applied to each actuator after
    the fact; Bullet solves the bounded problem jointly). An exact emulation (solve the
    bounded velocity problem every step) is a follow-up card (section 8).
@@ -288,8 +289,9 @@ this card), kept in `robots/jaco.py` `KINOVA_ROS_LIMITS`, not simulated:
 | Commanded speed, upstream and port, at most (rad/s) | 0.625 | 0.625 | 0.625 | 0.625 | 0.625 | 0.625 | 0.625 |
 | Velocity limit, Kinova ROS description (rad/s) | 0.628 | 0.628 | 0.628 | 0.628 | 0.838 | 0.838 | 0.838 |
 
-The commanded speed is 2.5 s⁻¹ × 0.25 rad; in free space both simulators settle near
-0.52 rad/s at full action (card #84 `arm_response.csv`, `checks/response_steps.csv`).
+The commanded speed is 2.5 s⁻¹ × 0.25 rad; in free space, with one joint at full action,
+both simulators peak at 0.542 rad/s (card #84 `arm_response.csv`,
+`checks/response_steps.csv`).
 
 ## 5. Checks against upstream (card #85)
 
@@ -299,7 +301,9 @@ MuJoCo 3.17.0. The files are in the research hub under
 `experiments/2026-12-09-card85-upstream-physics.md`. Upstream values are card #84's
 recordings (upstream `fb799c3` on Zackory's bullet3 `0e932fd`), read from its output
 folder while card #84 was still running: they are provisional until card #84 is merged
-(the files' SHA-256 are in `checks/response.txt` and `checks/forces_vs_upstream.txt`).
+(SHA-256 of the six files read: `files/2026-12-09-card85-card84-inputs.sha256`). They cover
+20 resets (seeds 0–19), bodies and joints of seeds 0 and 1 (`limit_scale` 1) and three arm
+sequences from seed 0.
 Card #67's numbers (fork physics) are in its own record.
 
 | Check | MuJoCo port | Upstream (card #84) | File |
@@ -313,8 +317,8 @@ Card #67's numbers (fork physics) are in its own record.
 | Unstable episodes, same runs; fastest joint | 0; 5.77 rad/s (any joint) | n/a | `checks/forces_summary.txt` |
 | Initial pose, seeds 0–999 | IK reached 875; moving links and tool ≥ 0.084 m from the person; 101 resets with the hand at the mount (difference 8); mean reset 0.336 s | not run | `checks/resets_summary.txt` |
 | Steps/s, one process, random actions incl. resets | 430.7 | n/a | `checks/speed.txt` |
-| PPO 50k steps, 4 workers (card #30 config) | 53,248 steps in 238.4 s (223 /s); eval 5 episodes mean −39.46 | n/a | `ppo/` |
-| Parity tests against card #84's files | 8 passed | | `pytest-upstream-reference.txt` |
+| PPO 50k steps, 4 workers (`configs/ppo_scratchitch_jaco_mujoco.yaml`, as card #67) | 53,248 steps in 238.4 s (223 /s); eval 5 episodes mean −39.46 | n/a | `ppo/` |
+| Tests against card #84's files: 7 parity tests and 1 regression bound (arm response) | 8 passed | | `pytest-upstream-reference.txt` |
 
 The force numbers are not a calibration: both simulators use their own contact models
 (difference 1) and the random streams differ. They show that on upstream physics the
@@ -406,6 +410,6 @@ New, filed from card #67 into the inbox:
 
 New, filed from card #85 into the inbox:
 
-* Exact emulation of Bullet's position motors in MuJoCo: solve the bounded joint-velocity
+* #102, exact emulation of Bullet's position motors in MuJoCo: solve the bounded joint-velocity
   problem of all servos together every step (difference 2), then rerun the arm-response
   parity test with a parity tolerance.
