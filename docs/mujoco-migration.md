@@ -694,8 +694,9 @@ opening, tool offsets, base offsets, gains, forces and action multipliers (copie
   gravity; its servos get a gravity feed-forward at reset (`biasprm[0]` = the gravity torque
   of the reset pose), because Bullet's motor holds a joint against gravity with no position
   error and a MuJoCo position servo would sag until the error pays for the weight.
-* **The Stretch.** Free base on two wheels. Upstream's mass overrides (base and wheels 10 kg,
-  every other link with mass 0.1 kg, 32.5 kg in all), with inertia scaled by the same ratio.
+* **The Stretch.** Free base on two wheels. Upstream's mass overrides (`agents/stretch.py`
+  lines 72–80: base and wheels 10 kg, every other link with mass 0.1 kg; 32.5 kg in all in the
+  port's model, hub `…card68-checks/stretch_mass.txt`), with inertia scaled by the same ratio.
   Five actions (right wheel, left wheel, lift, arm extension, wrist yaw) drive eight servos:
   the arm's target goes to the four telescoping joints (`action_duplication` [1, 1, 1, 4,
   1]), so the action space has 5 values and the observation the 3 non-wheel joints (26 in
@@ -759,7 +760,7 @@ opening, tool offsets, base offsets, gains, forces and action multipliers (copie
   peak force on the person 6.8 N (Panda; the 1000 N bound), joints at most 0.0067 rad past a
   limit (Sawyer; soft limits), fixed bases unmoved, the Stretch's base within 2.2 mm of its
   height, 645–853 steps/s single-process on the jetson.
-* `tests/mujoco/test_robots.py` (44 tests, about 80 s on the jetson): physics settings,
+* `tests/mujoco/test_robots.py` (44 tests): physics settings,
   gravcomp, spaces, seeding, joint limits, reward terms, two 200-step episodes per robot
   (finite, under 1000 N, fixed base unmoved, Stretch upright), placement ranges, the Stretch's
   action mapping and hold, the Sawyer's reset without self-penetration, FK parity (`parity`).

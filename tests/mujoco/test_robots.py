@@ -161,7 +161,7 @@ def test_placement(robot_env):
         if r.placement == 'wheelchair':
             np.testing.assert_allclose(bp, np.array(si.WHEELCHAIR_POS) + offset, atol=1e-9)
             assert yaw == pytest.approx(-np.pi / 2, abs=1e-9)
-            assert info['ik_success'] in (True, False)
+            assert info['ik_success']   # the Panda's IK reached 20 of 20 targets (card #68 resets.csv)
         elif r.placement == 'toc':
             rel = bp - (si.TOC_BASE_ORIGIN + offset)
             assert -0.5 <= rel[0] <= 0 and -0.5 <= rel[1] <= 0.5 and abs(rel[2]) < 1e-9, rel
