@@ -93,8 +93,8 @@ def test_bed_settle_is_deterministic():
 def test_setups_stable_for_5_seconds(setup, impairment):
     """50 control steps (5 s) with zero actions, both genders: welded bodies stay put, live joints
     stay near their start pose, contact forces bounded, no NaN. Card #69 setups_summary.txt: live
-    drift at most 0.22 rad and peak forces at most 110 N (a standing tremor arm starting inside the
-    hips); bounds here are looser regression bounds."""
+    drift at most 0.22 rad and peak forces at most 114 N at any physics substep (a standing tremor
+    arm starting inside the hips); bounds here are looser regression bounds."""
     joints = group_joints('right_arm')
     env = HumanSceneEnv(setup=setup, controllable_joints=joints, human_impairment=impairment, reactive_force=1.0)
     try:
@@ -106,11 +106,17 @@ def test_setups_stable_for_5_seconds(setup, impairment):
             fixed = [b for b in env.human_bodies if not any(_descends(m, b, lb) for lb in live_bodies)]
             x0 = d.xpos[fixed].copy()
             q0 = env.human.joint_angles()
-            peak = 0.0
-            for _ in range(50):
-                env.step(np.zeros(env.action_space.shape))
-                peak = max(peak, env.total_force_on_human)
-                assert np.all(np.isfinite(d.qpos)) and np.all(np.isfinite(d.qvel))
+            peaks, substeps = [env.total_force_on_human], []        # reset state; every physics substep
+            env.sim.on_substep = lambda: substeps.append(env.force_on_human())
+            try:
+                for _ in range(50):
+                    env.step(np.zeros(env.action_space.shape))
+                    peaks.append(env.total_force_on_human)
+                    assert np.all(np.isfinite(d.qpos)) and np.all(np.isfinite(d.qvel))
+            finally:
+                env.sim.on_substep = None
+            assert len(substeps) == 50 * env.n_substeps
+            peak = max(peaks + substeps)
             assert np.abs(d.xpos[fixed] - x0).max() < 1e-9
             assert np.abs(env.human.joint_angles() - q0).max() < 0.5
             assert peak < 200.0

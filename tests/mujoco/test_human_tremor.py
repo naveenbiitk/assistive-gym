@@ -1,36 +1,47 @@
-"""Card #69: a tremor human trembles without the solver diverging (the card #44 failure): 100 seeds x
-200 steps, forces bounded, no NaN (``tools/card69_human_checks.py`` ``tremor`` has every case with
-100 seeds and upstream's numbers)."""
+"""Card #69: a tremor human trembles without the solver diverging (the card #44 failure): 200 steps,
+forces bounded at every physics substep, no NaN, over 100 seeds for the seated right arm and head and
+25 for the seated left and lying right arms (``tools/card69_human_checks.py`` ``tremor`` runs every
+case with 100 seeds, beside upstream's step-end numbers).
+
+The force bound holds for the non-controllable cases only. A controllable tremor arm with random
+actions does NOT meet it, in the port or upstream (card #69 excludes that case; card #124)."""
 import numpy as np
 import pytest
 
 mujoco = pytest.importorskip('mujoco')
 
 from assistive_mujoco.human.model import draw_human, group_joints  # noqa: E402
+from assistive_mujoco.human.params import SITTING_POSE  # noqa: E402
 from assistive_mujoco.tasks.human_testing import HumanSceneEnv  # noqa: E402
 
-# Card #69 tremor_summary.txt: largest peak force over 100 seeds 34.5 N (port) and 16 N (upstream,
-# seated right arm); a bound well above both and far below the kN of a diverging solver.
+# A bound well above the non-controllable tremor cases' peak force at any physics substep (card #69
+# tremor_summary.txt, review 1 rerun) and far below the kN of a diverging solver.
 FORCE_BOUND = 100.0
+# upstream_tremor.py's head case: Feeding's arm and leg angles (ScratchItch's without the shoulder)
+FEEDING_POSE = {k: v for k, v in SITTING_POSE.items() if k != 'j_right_shoulder_x'}
 
 
-def _run(env, seeds, steps=200, random_actions=False):
+def _run(env, seeds, steps=200):
+    """Peaks are over the reset state, every physics substep and every step end."""
     peaks, ratios, speeds = [], [], []
     for seed in seeds:
-        env.reset(seed=seed)
-        rng = np.random.RandomState(seed)
-        q, peak = [], 0.0
-        for _ in range(steps):
-            a = rng.uniform(-1, 1, size=env.action_space.shape) if random_actions else np.zeros(env.action_space.shape)
-            _, _, _, _, info = env.step(a)
-            d = env.sim.data
-            assert np.all(np.isfinite(d.qpos)) and np.all(np.isfinite(d.qvel)), 'seed %d' % seed
-            peak = max(peak, info['total_force_on_human'])
-            q.append(env.human.joint_angles())
-            speeds.append(np.abs(d.qvel[env.human.dofadr]).max())
+        _, info = env.reset(seed=seed)
+        q, step_end, substeps = [], [info['total_force_on_human']], []
+        env.sim.on_substep = lambda: substeps.append(env.force_on_human())
+        try:
+            for _ in range(steps):
+                _, _, _, _, info = env.step(np.zeros(env.action_space.shape))
+                d = env.sim.data
+                assert np.all(np.isfinite(d.qpos)) and np.all(np.isfinite(d.qvel)), 'seed %d' % seed
+                step_end.append(info['total_force_on_human'])
+                q.append(env.human.joint_angles())
+                speeds.append(np.abs(d.qvel[env.human.dofadr]).max())
+        finally:
+            env.sim.on_substep = None
+        assert len(substeps) == steps * env.n_substeps
         q = np.array(q[-20:])
         ratios.append(np.median((q.max(0) - q.min(0)) / (2 * np.abs(env.draws.tremors))))
-        peaks.append(peak)
+        peaks.append(max(step_end + substeps))
     return np.array(peaks), np.array(ratios), max(speeds)
 
 
@@ -41,7 +52,8 @@ def _run(env, seeds, steps=200, random_actions=False):
     ('lying right arm (BedBathing)', 'lying', 'right_arm', range(25)),
 ])
 def test_tremor_human_trembles_with_bounded_forces(name, setup, group, seeds):
-    env = HumanSceneEnv(setup=setup, controllable_joints=group_joints(group), human_impairment='tremor')
+    env = HumanSceneEnv(setup=setup, controllable_joints=group_joints(group), human_impairment='tremor',
+                        pose=FEEDING_POSE if group == 'head' else None)
     try:
         peaks, ratios, speed = _run(env, seeds)
     finally:
@@ -77,9 +89,10 @@ def _upstream_draws(env, seed):
 
 def test_controllable_tremor_arm_stays_finite():
     """A controllable tremor arm with random actions, upstream's humans for seeds 50-54 and 90-94: no
-    NaN and no solver failure. With seeds 52 and 92 a realistic-limit reset puts the upper arm into
-    the wheelchair and the step-end force reaches 219 kN and 25 kN (card #69 pinch.txt; upstream has
-    such spikes too, up to 7.6 kN), so this checks only that the simulation stays finite."""
+    NaN and no solver failure. This case does NOT meet the card's force bound: with seeds 52 and 92 the
+    step-end force reaches 219 kN and 25 kN, in steps with a realistic-limit reset, with the upper arm
+    against the wheelchair (card #69 pinch.txt); upstream's reaches 7.6 kN. So this checks only that
+    the simulation stays finite (cause: card #124)."""
     env = HumanSceneEnv(setup='seated', controllable_joints=group_joints('right_arm'), controllable=True,
                         human_impairment='tremor')
     try:

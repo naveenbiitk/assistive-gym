@@ -17,8 +17,8 @@ Writes into --out:
   bed_settle.csv, bed_settle.txt  the settle on the bed vs upstream's, seeds 0-9 (upstream's noise replayed)
   tremor.csv, tremor_summary.txt  100 seeds x 200 steps per case (tremor human: seated right arm, left arm, head;
                               lying right arm; seated controllable right arm with random actions): force on the human
-                              per step, joint speed, NaN, solver warnings, clamps, how far each joint trembles; and
-                              upstream's numbers for the same cases
+                              at every step end and physics substep, joint speed, NaN, solver warnings, clamps, how far
+                              each joint trembles; and upstream's step-end numbers for the cases it has
   pinch.csv, pinch.txt        the controllable case's large forces: where they come from (diagnostic variants)
   damping.txt                 tremble amplitude against the servo damping factor (diagnostic)
   setups.csv, setups_summary.txt  5 s (50 steps) of every set-up x gender x impairment, zero actions: motion of the
@@ -48,6 +48,7 @@ from assistive_mujoco.human import setups  # noqa: E402
 from assistive_mujoco.human.model import (BodySize, arm_limits_model, arm_pose_features, draw_human,  # noqa: E402
                                           group_joints, joint_names_by_index, JOINT_GROUP_INDICES, params_for,
                                           human_spec)
+from assistive_mujoco.human.params import SITTING_POSE  # noqa: E402
 from assistive_mujoco.tasks.human_testing import HumanSceneEnv, HumanTestingEnv  # noqa: E402
 
 REFERENCE = os.path.join(REPO, 'tests', 'mujoco', 'reference', 'upstream_fb799c3', 'card69')
@@ -301,11 +302,15 @@ def check_settle(out, ref):
 
 
 # --------------------------------------------------------------------------- tremor
+# upstream_tremor.py's head case starts in Feeding's arm and leg angles (ScratchItch's without the shoulder),
+# with the head at 0 (Feeding's own reset also draws head angles; neither side does that here)
+FEEDING_POSE = {k: v for k, v in SITTING_POSE.items() if k != 'j_right_shoulder_x'}
+
 TREMOR_CASES = [
     # name, env kwargs, random actions
     ('seated_right_arm', dict(setup='seated', controllable_joints=group_joints('right_arm')), False),
     ('seated_left_arm', dict(setup='seated', controllable_joints=group_joints('left_arm')), False),
-    ('seated_head', dict(setup='seated', controllable_joints=group_joints('head')), False),
+    ('seated_head', dict(setup='seated', controllable_joints=group_joints('head'), pose=FEEDING_POSE), False),
     ('lying_right_arm', dict(setup='lying', controllable_joints=group_joints('right_arm')), False),
     ('seated_right_arm_controllable', dict(setup='seated', controllable_joints=group_joints('right_arm'),
                                            controllable=True), True),
@@ -326,8 +331,8 @@ def upstream_paired_reset(env, seed):
 
 
 def tremor_run(env, seed, steps, random_actions):
-    """One tremor episode: per-step force on the human, joint speeds, clamps, the joints' tremble range.
-    The human is upstream's for this seed (:func:`upstream_paired_reset`); actions RandomState(seed)."""
+    """One tremor episode: force on the human at step ends and at every physics substep, joint speeds,
+    clamps, the joints' tremble range. The human is upstream's for this seed (:func:`upstream_paired_reset`); actions RandomState(seed)."""
     obs, info = upstream_paired_reset(env, seed)
     act_rng = np.random.RandomState(seed)
     sim = env.sim
@@ -341,6 +346,11 @@ def tremor_run(env, seed, steps, random_actions):
         return n
     sim.clamp_joints = counted
     q_hist, f_peak, qd_peak, nan, unstable = [], 0.0, 0.0, False, False
+    f_reset, f_substep = info['total_force_on_human'], [0.0]
+
+    def substep():   # the forces that acted during this physics substep
+        f_substep[0] = max(f_substep[0], env.force_on_human())
+    sim.on_substep = substep
     excursion = 0.0
     lo, hi = env.human.lower, env.human.upper
     try:
@@ -359,20 +369,24 @@ def tremor_run(env, seed, steps, random_actions):
         unstable = True
     finally:
         sim.clamp_joints = orig
+        sim.on_substep = None
     q_hist = np.array(q_hist)
     tail = q_hist[-20:] if len(q_hist) >= 20 else q_hist
     tremble = tail.max(0) - tail.min(0)
     trem = np.abs(env.draws.tremors)
     return dict(seed=seed, gender=info['gender'], limit_scale=info['limit_scale'], steps=len(q_hist),
-                peak_force=f_peak, peak_joint_speed=qd_peak, nan=int(nan), unstable=int(unstable), clamps=clamps[0],
+                reset_force=f_reset, peak_force=f_peak, peak_force_substep=f_substep[0], peak_joint_speed=qd_peak, nan=int(nan), unstable=int(unstable), clamps=clamps[0],
                 excursion_past_limit=excursion, tremble_median_ratio=float(np.median(tremble / (2 * trem))),
                 tremble_max=float(tremble.max()), tremor_max=float(trem.max()))
 
 
 def check_tremor(out, ref, seeds=range(100), steps=200):
     rows = []
-    lines = ['Tremor human, %d seeds x %d steps per case (impairment forced to tremor; seed s: the human upstream draws for s, see upstream_paired_reset); force on the human = every '
-             'contact with a human geom (furniture, floor, self), read at step ends' % (len(seeds), steps)]
+    lines = ['Tremor human, %d seeds x %d steps per case (impairment forced to tremor; seed s: the human upstream draws '
+             'for s, see upstream_paired_reset); force on the human = sum of the normal forces of every contact with a '
+             'human geom (furniture, floor, self). "step ends": read after each 0.1 s control step; "substeps": the '
+             'forces of every 0.02 s physics substep. The seated head case starts in upstream_tremor.py\'s Feeding '
+             'pose, the other seated cases in ScratchItch\'s' % (len(seeds), steps)]
     for name, kw, rand in TREMOR_CASES:
         env = HumanSceneEnv(human_impairment='tremor', **kw)
         t = time.time()
@@ -385,11 +399,14 @@ def check_tremor(out, ref, seeds=range(100), steps=200):
         env.close()
         rows += case
         pf = np.array([r['peak_force'] for r in case])
-        lines.append('%-30s peak force max %.2f N (median %.2f, 90th pct %.2f), seeds over 1000 N %d; NaN %d; '
-                     'unstable %d; peak joint speed %.2f rad/s; clamps %d (seeds with any %d); largest step-end excursion '
+        sf = np.array([r['peak_force_substep'] for r in case])
+        lines.append('%-30s peak force at substeps max %.2f N (median %.2f, 90th pct %.2f), seeds over 1000 N %d; at '
+                     'step ends max %.2f N (median %.2f, 90th pct %.2f), seeds over 1000 N %d; at reset max %.2f N; '
+                     'NaN %d; unstable %d; peak joint speed %.2f rad/s; clamps %d (seeds with any %d); largest step-end excursion '
                      'past a limit %.2e rad; tremble range / (2 x tremor) median over seeds %.2f; %.1f s'
-                     % (name, pf.max(), np.median(pf), np.percentile(pf, 90), int((pf > 1000).sum()),
-                        sum(r['nan'] for r in case), sum(r['unstable'] for r in case),
+                     % (name, sf.max(), np.median(sf), np.percentile(sf, 90), int((sf > 1000).sum()),
+                        pf.max(), np.median(pf), np.percentile(pf, 90), int((pf > 1000).sum()),
+                        max(r['reset_force'] for r in case), sum(r['nan'] for r in case), sum(r['unstable'] for r in case),
                         max(r['peak_joint_speed'] for r in case), sum(r['clamps'] for r in case),
                         sum(1 for r in case if r['clamps']), max(r['excursion_past_limit'] for r in case),
                         float(np.median([r['tremble_median_ratio'] for r in case])), dt))
@@ -398,7 +415,8 @@ def check_tremor(out, ref, seeds=range(100), steps=200):
         up = list(csv.DictReader(open(up_path)))
         lines.append('')
         lines.append('Upstream (fb799c3, Bullet; hub upstream_tremor.py, seated wheelchair scene, same seeds and humans, '
-                     'random actions np.random.RandomState(seed).uniform(-1, 1)), %s:' % os.path.basename(up_path))
+                     'random actions np.random.RandomState(seed).uniform(-1, 1)), read at step ends only, %s:'
+                     % os.path.basename(up_path))
         for name in sorted({r['case'] for r in up}, key=[c[0] for c in TREMOR_CASES].index):
             rs = [r for r in up if r['case'] == name]
             pf = np.array([float(r['peak_force']) for r in rs])
@@ -417,10 +435,20 @@ def check_tremor(out, ref, seeds=range(100), steps=200):
         same = sum(1 for a, b in pairs if a['gender'] == b['gender'] and abs(a['tremor_max'] - float(b['tremor_max'])) < 1e-12)
         lines.append('Paired with upstream (same seed: same gender and tremors, same random actions): %d of %d seed '
                      'records agree' % (same, len(pairs)))
-    port_over = [r for r in rows if r['peak_force'] > 1000]
+        lines.append('')
+        lines.append('Peak force by case, maximum over seeds (N). Compare within a row only:')
+        lines.append('%-30s %14s %14s %18s' % ('case', 'port substeps', 'port step ends', 'upstream step ends'))
+        for name, _, _ in TREMOR_CASES:
+            port = [r for r in rows if r['case'] == name]
+            ups = [float(r['peak_force']) for r in up if r['case'] == name]
+            lines.append('%-30s %14.2f %14.2f %18s' % (name, max(r['peak_force_substep'] for r in port),
+                                                     max(r['peak_force'] for r in port),
+                                                     '%.2f' % max(ups) if ups else 'no upstream case'))
+    port_over = [r for r in rows if max(r['peak_force'], r['peak_force_substep']) > 1000]
     if port_over:
-        lines.append('Port seeds over 1000 N: %s' % ', '.join('%s seed %d %.0f N' % (r['case'], r['seed'], r['peak_force'])
-                                                         for r in port_over))
+        lines.append('Port seeds over 1000 N: %s' % ', '.join(
+            '%s seed %d %.0f N (substeps) / %.0f N (step ends)'
+            % (r['case'], r['seed'], r['peak_force_substep'], r['peak_force']) for r in port_over))
     _csv(out, 'tremor.csv', [{k: r[k] for k in ['case'] + [k for k in r if k != 'case']} for r in rows])
     _w(out, 'tremor_summary.txt', lines)
 
@@ -525,17 +553,20 @@ def stability_run(env, seed, steps=50):
     welded = [b for b in bodies if m.body_jntnum[b] == 0 and all(m.body_jntnum[a] == 0 for a in _ancestors(m, b))]
     x0 = d.xpos[bodies].copy()
     q0 = env.human.joint_angles() if env.live else np.zeros(0)
-    fmax, move, nan = env.total_force_on_human, 0.0, False
+    f_reset, f_end, substeps, nan = env.total_force_on_human, 0.0, [], False
+    sim.on_substep = lambda: substeps.append(env.force_on_human())   # the forces of every physics substep
     for _ in range(steps):
         env.step(np.zeros(env.action_space.shape))
-        fmax = max(fmax, env.total_force_on_human)
+        f_end = max(f_end, env.total_force_on_human)
         if not np.all(np.isfinite(d.qpos)):
             nan = True
             break
+    sim.on_substep = None
     disp = np.linalg.norm(d.xpos[bodies] - x0, axis=1)
     welded_disp = max([float(np.linalg.norm(d.xpos[b] - x0[bodies.index(b)])) for b in welded] or [0.0])
     drift = float(np.abs(env.human.joint_angles() - q0).max()) if env.live else 0.0
-    return dict(max_body_motion=float(disp.max()), welded_motion=welded_disp, live_joint_drift=drift, peak_force=fmax,
+    return dict(max_body_motion=float(disp.max()), welded_motion=welded_disp, live_joint_drift=drift,
+                reset_force=f_reset, peak_force_substep=max([0.0] + substeps), peak_force_step_ends=f_end,
                 nan=int(nan), live=len(env.live), qd_end=float(np.abs(d.qvel).max()) if m.nv else 0.0)
 
 
@@ -590,8 +621,9 @@ def passive_run(setup, gender, seconds=5.0, settled=None):
         a, b = c.geom1 in human_geoms, c.geom2 in human_geoms
         if a != b and (c.geom1 in furniture or c.geom2 in furniture):
             mujoco.mj_contactForce(m, d, i, f)
-            n = c.frame[:3]
-            support += abs(f[0] * n[2])
+            # normal and friction force in the world frame; mj_contactForce gives the force on geom2
+            world = c.frame.reshape(3, 3).T @ f[:3]
+            support += world[2] if b else -world[2]
             pen = max(pen, -c.dist)
     return dict(setup=setup, gender=gender, nan=int(nan), max_speed_last_second=max(speeds[-10:]) if speeds else np.nan,
                 max_speed_first_second=max(speeds[:10]) if speeds else np.nan,
@@ -602,7 +634,8 @@ def passive_run(setup, gender, seconds=5.0, settled=None):
 def check_setups(out, seeds=range(4)):
     rows = []
     lines = ['Set-ups, 5 s (50 control steps of 0.1 s) with zero actions, world gravity -9.81 (human: gravcomp for '
-             'upstream\'s human gravity 0 seated/standing, -1 lying), seeds %s' % list(seeds)]
+             'upstream\'s human gravity 0 seated/standing, -1 lying), seeds %s. Force on the human: at the reset state, at '
+             'every 0.02 s physics substep, and at the 0.1 s step ends after reset' % list(seeds)]
     cases = [('seated', 'right_arm', None), ('seated', 'right_arm', 1.0), ('seated', 'head', None),
              ('lying', 'right_arm', None), ('standing', 'right_arm', None)]
     for setup, group, reactive in cases:
@@ -616,21 +649,23 @@ def check_setups(out, seeds=range(4)):
                     rows.append(r)
                 env.close()
     keys = ['setup', 'group', 'reactive', 'gender', 'impairment', 'seed', 'live', 'max_body_motion', 'welded_motion',
-            'live_joint_drift', 'peak_force', 'qd_end', 'nan']
+            'live_joint_drift', 'reset_force', 'peak_force_substep', 'peak_force_step_ends', 'qd_end', 'nan']
     _csv(out, 'setups.csv', [{k: r[k] for k in keys} for r in rows])
     for setup, group, reactive in cases:
         sel = [r for r in rows if (r['setup'], r['group'], r['reactive']) == (setup, group, reactive)]
         for imp in ('none', 'limits', 'weakness', 'tremor'):
             s2 = [r for r in sel if r['impairment'] == imp]
             lines.append('%-8s %-9s reactive %-4s %-8s live %2d: welded bodies moved <= %.1e m, any body <= %.4f m, '
-                         'live joints drift <= %.4f rad, peak force %.2f N, NaN %d'
+                         'live joints drift <= %.4f rad, peak force at reset %.2f / substeps %.2f / step ends %.2f N, NaN %d'
                          % (setup, group, reactive, imp, s2[0]['live'], max(r['welded_motion'] for r in s2),
                             max(r['max_body_motion'] for r in s2), max(r['live_joint_drift'] for r in s2),
-                            max(r['peak_force'] for r in s2), sum(r['nan'] for r in s2)))
+                            max(r['reset_force'] for r in s2), max(r['peak_force_substep'] for r in s2),
+                            max(r['peak_force_step_ends'] for r in s2), sum(r['nan'] for r in s2)))
     lines += ['', 'Passive human under real gravity (no gravcomp, joints free and unactuated; beyond upstream), 5 s. '
               'Lying: every joint and the chest free on the bed, from the settled pose (settle noise of '
               'RandomState(noise seed), seeds 0-4). Seated: chest fixed, arms, neck and head free, waist and legs '
-              'welded. Support = vertical contact force from the furniture on the human (lying: should equal the weight)']
+              'welded. Support = signed vertical component of the furniture\'s contact force (normal and friction) on the '
+              'human at the last step (lying and at rest: equals the weight)']
     prow = []
     for gender in ('male', 'female'):
         r = passive_run('seated', gender)
@@ -645,7 +680,7 @@ def check_setups(out, seeds=range(4)):
         st.close()
     for r in prow:
         lines.append('%-7s %-6s noise seed %2d: NaN %d; largest joint/body speed in the first s %.2f, in the last s %.3f; '
-                     'chest moved %.4f m; furniture vertical support / weight %.3f; deepest furniture contact %.4f m'
+                     'chest moved %.4f m; furniture signed vertical force / weight %.3f; deepest furniture contact %.4f m'
                      % (r['setup'], r['gender'], r['noise_seed'], r['nan'], r['max_speed_first_second'],
                         r['max_speed_last_second'], r['chest_motion'], r['vertical_support_over_weight'],
                         r['max_penetration']))
