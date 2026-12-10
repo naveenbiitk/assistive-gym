@@ -22,7 +22,8 @@ What it does
   MuJoCo both collide with); zero-thickness meshes are dropped; unphysical or placeholder inertia
   tensors are replaced by the collision shapes'. Sites ``base_frame`` and ``tool_mount`` mark the
   root and tool links' ``<inertial>`` frames, which PyBullet uses as the base pose and as a
-  constraint's parent frame; ``end_effector`` marks the end-effector link.
+  constraint's parent frame; ``end_effector`` marks the end-effector link. The PR2 and the Baxter
+  get the same two sites on their right arm too (``right_tool_mount``, ``right_end_effector``).
 * Wheelchair (``wheelchair/wheelchair.xml``): ``wheelchair_jaco.urdf``. The VHACD
   collision OBJ is split into one mesh per convex part (Bullet builds one convex hull
   per OBJ object; MuJoCo one per mesh), the visual OBJ is copied, scale 0.15.
@@ -179,6 +180,15 @@ ROBOT_URDFS = {
     'panda': ('panda/panda.urdf', 'panda_fingercenter', 'panda_fingercenter'),
     'stretch': ('stretch/stretch_uncalibrated.urdf', 'link_grasp_center', 'link_grasp_center'),
 }
+# The right arm of the two-armed robots (card #68 review, finding 1): (tool link, end-effector link), the
+# child links of upstream's right_tool_joint and right_end_effector (PR2 54 and 54, Baxter 25 and 26),
+# marked by the sites ``right_tool_mount`` and ``right_end_effector``. ScratchItch uses the left arm; the
+# robot modules switch to this arm with ``arm='right'``. The Sawyer, Panda and Stretch have one arm
+# (upstream gives both arms the same indices).
+ROBOT_RIGHT_ARMS = {
+    'pr2': ('r_gripper_tool_frame', 'r_gripper_tool_frame'),
+    'baxter': ('right_gripper_base', 'right_gripper'),
+}
 
 
 FLAT_MESH_TOLERANCE = 1e-5   # m: a collision mesh thinner than this in some axis is dropped (build_robot)
@@ -259,7 +269,9 @@ def build_robot(out_dir: str, name: str):
     * sites: ``base_frame`` at the root link's ``<inertial>`` origin and ``tool_mount`` at the tool
       link's: PyBullet's base pose (``resetBasePositionAndOrientation``, ``getBasePositionAndOrientation``)
       and a constraint's parent frame are centre-of-mass frames, i.e. these frames (card #68 checks);
-      ``end_effector`` at the end-effector link's frame (``getLinkState(...)[4:6]``);
+      ``end_effector`` at the end-effector link's frame (``getLinkState(...)[4:6]``); for the PR2 and
+      the Baxter also ``right_tool_mount`` and ``right_end_effector`` on the right arm
+      (:data:`ROBOT_RIGHT_ARMS`);
     * ``<mimic>`` tags are dropped (Bullet ignores them; MuJoCo would add joint equalities);
     * joint limits, damping and the URDF's masses and inertia tensors are kept, except tensors that
       are not physical (below).
@@ -361,10 +373,17 @@ def build_robot(out_dir: str, name: str):
                 body.mass = m
                 body.iquat = [1, 0, 0, 0]
                 body.inertia = [0.4 * m * 0.01 ** 2] * 3
-    for site, link in (('base_frame', root_link), ('tool_mount', tool_link)):
+    mounts = [('base_frame', root_link), ('tool_mount', tool_link)]
+    ends = [('end_effector', ee_link)]
+    if name in ROBOT_RIGHT_ARMS:
+        right_tool, right_ee = ROBOT_RIGHT_ARMS[name]
+        mounts.append(('right_tool_mount', right_tool))
+        ends.append(('right_end_effector', right_ee))
+    for site, link in mounts:
         xyz, rpy = _origin(links[link].find('inertial'))
         spec.body(link).add_site(name=site, pos=xyz, quat=list(quat_from_euler(rpy)), size=[0.005, 0, 0])
-    spec.body(ee_link).add_site(name='end_effector', size=[0.005, 0, 0])
+    for site, link in ends:
+        spec.body(link).add_site(name=site, size=[0.005, 0, 0])
     _write_xml(spec, os.path.join(out_dir, name, '%s.xml' % name), 'assistive_gym/envs/assets/' + urdf_rel)
 
 

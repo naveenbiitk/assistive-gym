@@ -102,8 +102,10 @@
                           <body name="right_gripper_base" pos="0 0 0.025">
                             <inertial pos="0 0 0" quat="0.5 0.5 -0.5 0.5" mass="0.3" diaginertia="3e-08 2e-08 2e-08"/>
                             <geom name="right_gripper_base_collision0" size="0.029 0.05" quat="0 0 0.707107 0.707107" type="cylinder"/>
+                            <site name="right_tool_mount" quat="0 0 0.707107 0.707107"/>
                             <body name="right_gripper" pos="0 0 0.1327">
                               <inertial pos="0 0 0" mass="0.0001" diaginertia="1e-08 1e-08 1e-08"/>
+                              <site name="right_end_effector"/>
                             </body>
                             <body name="r_gripper_l_finger" pos="0 -0.0015 0.02">
                               <inertial pos="0 0 0" quat="0.993526 -0.101865 0.0187797 -0.0466562" mass="0.02" diaginertia="3.04243e-05 2.80474e-05 2.78139e-06"/>

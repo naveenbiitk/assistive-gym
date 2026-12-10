@@ -6,9 +6,14 @@ Upstream loads ``baxter/baxter_custom.urdf`` without self-collision. Left arm Py
 attached there, site ``tool_mount``), end effector 48 (``left_gripper``); gripper joints 49, 51 open
 to +-0.015 m; ``left_gripper_collision_indices`` 47, 49-52. Upstream sets ``half_range=True`` for
 its IK's null space, which the port's IK has no use for.
+
+The right arm (``Baxter(arm='right')``, card #68 review): joints 12-16, 18, 19, tool joint 25
+(``right_gripper_base``, site ``right_tool_mount``), end effector 26 (``right_gripper``, site
+``right_end_effector``), gripper joints 27, 29 and ``right_gripper_collision_indices`` 25, 27-30, with the
+same gripper opening and tool offsets.
 """
 from dataclasses import dataclass, field
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 import numpy as np
 
@@ -53,3 +58,10 @@ class Baxter(URDFRobot):
         'bed_bathing': [-0.2, 0, 0.925], 'dressing': [1.7, 0.7, 0.925], 'arm_manipulation': [-0.3, 0.6, 0.925]})
     toc_ee_orient_rpy: Dict[str, list] = field(default_factory=lambda: dict(RETHINK_TOC_EE_ORIENT_RPY))
     placement: str = 'toc'
+    right_arm: Optional[Dict[str, object]] = field(default_factory=lambda: dict(
+        arm_joints=list(RIGHT_ARM),
+        gripper_joints=['r_gripper_l_finger_joint', 'r_gripper_r_finger_joint'],
+        gripper_bodies=['right_gripper_base', 'r_gripper_l_finger', 'r_gripper_l_finger_tip', 'r_gripper_r_finger',
+                        'r_gripper_r_finger_tip'],
+        tool_body='right_gripper_base', end_effector_body='right_gripper',
+        tool_mount_site='right_tool_mount', end_effector_site='right_end_effector'))
