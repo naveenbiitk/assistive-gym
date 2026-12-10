@@ -210,12 +210,20 @@ rest are choices.
    wheelchair as max(draw, 0.25) in the port and draw × 0.5 upstream; the wheelchair is
    fixed, so that has no effect here. The contact position is MuJoCo's `contact.pos`
    (between the surfaces), not the point on the human the reference reads. **What remains**:
-   with random actions the port's forces on the person are lower than upstream's. With card
-   #85 run 4's joint clamp, the per-seed peak's 90th percentile is 3.37 against 8.17 N and
-   contact steps 402 against 973 (peak over 100 seeds 15.14 against 19.27 N). The contact
-   settings do not explain it. Stiffer servos (difference 2; diagnostic) move contact
-   duration most of the way, but on the step-end 90th percentile a stiffer contact moves it
-   as far, and no change tried closes the gap (`docs/mujoco-contact.md` section 4).
+   with random actions the port's forces on the person are lower than upstream's and its
+   contacts shorter. With card #85 run 4's joint clamp (all impairments), at fork `e0a6199`:
+   * The per-seed peak's 90th percentile, read in the last physics substep in both, is 3.54
+     against 8.17 N; the step-end peak over 100 seeds is 15.14 against 19.27 N.
+   * The port has force on the person in 808 steps against 1019, but only on 1793 physics
+     substeps against 4766.
+   * Card #81 runs 2–3 reported "402 against 973 contact steps". That compared the port's
+     after-step read with upstream's last substep; card #81 run 4 counts both the same way.
+
+   No contact setting tried closes the gap, though friction 1.0 lengthens the port's
+   contacts. Stiffer person servos (difference 2; diagnostic) move contact duration most of
+   the way. The last-substep 90th percentile comes close to upstream's only with the robot's
+   servos stiffened too, and no change tried closes the gap (`docs/mujoco-contact.md`
+   sections 3–4).
 2. **Servo emulation.** Bullet's motors are velocity constraints solved together (and with
    contacts and the tool constraint) by its sequential-impulse solver, each limited to
    `force × dt` of impulse per step. MuJoCo has no bounded velocity constraint for
@@ -316,8 +324,10 @@ rest are choices.
    fixed constraint limited to 500 N per row; card #81 measured its rows at no more than
    19.60 N and 0.72 N m (100 seeds × 200 random steps) and 14.18 N and 0.30 N m (card #84's
    touch), so the limit never acts. The constraint is not rigid: upstream's tool tip drifts
-   up to 2.9 mm from the rigid pose (at most 1.07 mm while the tool pushes on the person).
-   Whether that changes the tool's forces is not tested (card #81 run 3).
+   up to 2.9 mm from the rigid pose. On the control steps where the tool pushes on the person,
+   the largest drift anywhere in the step is at most 1.07 mm; drift and contact were not
+   matched substep by substep. Whether the compliance changes the tool's forces, or any gap,
+   is not tested (card #81 runs 3–4).
 7. **Gripper.** Fingers frozen at the task's opening (1 rad) as static geometry; upstream
    holds them with position motors (gain 0.05, force 500 N m). The tool never touches them
    (excluded pairs, as upstream).
