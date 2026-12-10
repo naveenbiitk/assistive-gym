@@ -18,28 +18,28 @@
 
   <worldbody>
     <body name="chest" pos="0 0.03 0.86">
-      <inertial pos="0 0 0" mass="6.25" diaginertia="0.0672042 0.0699021 0.0699021"/>
+      <inertial pos="0 0 0" quat="0.707107 0 0.707107 0" mass="6.25" diaginertia="0.0424403 0.0424403 0.0408846"/>
       <geom name="chest" size="0.127 0.005" quat="0.707107 0 0.707107 0" type="capsule" rgba="0.8 0.6 0.4 1"/>
       <body name="right_pecs" pos="0 0 0.132">
-        <inertial pos="0 0 0" mass="3.125" diaginertia="0.0176333 0.0433208 0.0433208"/>
+        <inertial pos="-0.0759375 0 0" quat="0.707107 0 0.707107 0" mass="3.125" diaginertia="0.0128478 0.0128478 0.0110733"/>
         <joint name="j_right_pecs_x" range="-0.174533 0.174533" pos="0 0 -0.066" axis="1 0 0" limited="true"/>
         <joint name="j_right_pecs_y" range="-0.174533 0.523599" axis="0 1 0" limited="true"/>
         <joint name="j_right_pecs_z" range="-0.610865 0.610865" limited="true"/>
         <geom name="right_shoulders" size="0.092 0.0140625" pos="-0.0759375 0 0" quat="0.707107 0 0.707107 0" type="capsule" rgba="0.8 0.6 0.4 1"/>
         <body name="right_upperarm" pos="-0.159 0 0">
-          <inertial pos="0 0 0" mass="2.0625" diaginertia="0.0625353 0.0625353 0.00173284"/>
+          <inertial pos="0 0 -0.132" mass="2.0625" diaginertia="0.0174326 0.0174326 0.00126012"/>
           <joint name="j_right_shoulder_x" range="0.0872665 3.45575" axis="0 1 0" limited="true"/>
           <joint name="j_right_shoulder_y" range="-3.28122 1.06465" axis="1 0 0" limited="true"/>
           <joint name="j_right_shoulder_z" range="-1.5708 1.5708" limited="true"/>
           <geom name="right_upperarm" size="0.0355 0.132" pos="0 0 -0.132" type="capsule" rgba="0.8 0.6 0.4 1"/>
           <body name="right_forearm" pos="0 0 -0.264">
-            <inertial pos="0 0 0" mass="1.1875" diaginertia="0.0272531 0.0272531 0.000577125"/>
+            <inertial pos="0 0 -0.117" mass="1.1875" diaginertia="0.00747238 0.00747238 0.000421301"/>
             <joint name="j_right_elbow" range="-2.23402 0" axis="1 0 0" limited="true"/>
             <joint name="j_right_forearm" range="-1.5708 1.5708" limited="true"/>
             <geom name="right_forearm" size="0.027 0.117" pos="0 0 -0.117" type="capsule" rgba="0.8 0.6 0.4 1"/>
             <geom name="right_elbow_visual" size="0.03125" pos="0 0.01 0" contype="0" conaffinity="0" group="1" rgba="0.8 0.6 0.4 1"/>
             <body name="right_hand" pos="0 0 -0.261">
-              <inertial pos="0 0 0" mass="0.40625" diaginertia="0.000853294 0.000853294 0.000341318"/>
+              <inertial pos="0 0 -0.0355" mass="0.40625" diaginertia="0.000204791 0.000204791 0.000204791"/>
               <joint name="j_right_wrist_x" range="-1.41372 1.5708" axis="1 0 0" limited="true"/>
               <joint name="j_right_wrist_y" range="-0.471239 0.820305" axis="0 1 0" limited="true"/>
               <geom name="right_hand" size="0.0355" pos="0 0 -0.0355" rgba="0.8 0.6 0.4 1"/>
@@ -48,25 +48,25 @@
         </body>
       </body>
       <body name="left_pecs" pos="0 0 0.132">
-        <inertial pos="0 0 0" mass="3.125" diaginertia="0.0176333 0.0433208 0.0433208"/>
+        <inertial pos="0.0759375 0 0" quat="0.707107 0 0.707107 0" mass="3.125" diaginertia="0.0128478 0.0128478 0.0110733"/>
         <joint name="j_left_pecs_x" range="-0.174533 0.174533" pos="0 0 -0.066" axis="1 0 0" limited="true"/>
         <joint name="j_left_pecs_y" range="-0.523599 0.174533" axis="0 1 0" limited="true"/>
         <joint name="j_left_pecs_z" range="-0.610865 0.610865" limited="true"/>
         <geom name="left_shoulders" size="0.092 0.0140625" pos="0.0759375 0 0" quat="0.707107 0 0.707107 0" type="capsule" rgba="0.8 0.6 0.4 1"/>
         <body name="left_upperarm" pos="0.159 0 0">
-          <inertial pos="0 0 0" mass="2.0625" diaginertia="0.0625353 0.0625353 0.00173284"/>
+          <inertial pos="0 0 -0.132" mass="2.0625" diaginertia="0.0174326 0.0174326 0.00126012"/>
           <joint name="j_left_shoulder_x" range="-3.45575 -0.0872665" axis="0 1 0" limited="true"/>
           <joint name="j_left_shoulder_y" range="-3.28122 1.06465" axis="1 0 0" limited="true"/>
           <joint name="j_left_shoulder_z" range="-1.5708 1.5708" limited="true"/>
           <geom name="left_upperarm" size="0.0355 0.132" pos="0 0 -0.132" type="capsule" rgba="0.8 0.6 0.4 1"/>
           <body name="left_forearm" pos="0 0 -0.264">
-            <inertial pos="0 0 0" mass="1.1875" diaginertia="0.0272531 0.0272531 0.000577125"/>
+            <inertial pos="0 0 -0.117" mass="1.1875" diaginertia="0.00747238 0.00747238 0.000421301"/>
             <joint name="j_left_elbow" range="-2.23402 0" axis="1 0 0" limited="true"/>
             <joint name="j_left_forearm" range="-1.5708 1.5708" limited="true"/>
             <geom name="left_forearm" size="0.027 0.117" pos="0 0 -0.117" type="capsule" rgba="0.8 0.6 0.4 1"/>
             <geom name="left_elbow_visual" size="0.03125" pos="0 0.01 0" contype="0" conaffinity="0" group="1" rgba="0.8 0.6 0.4 1"/>
             <body name="left_hand" pos="0 0 -0.261">
-              <inertial pos="0 0 0" mass="0.40625" diaginertia="0.000853294 0.000853294 0.000341318"/>
+              <inertial pos="0 0 -0.0355" mass="0.40625" diaginertia="0.000204791 0.000204791 0.000204791"/>
               <joint name="j_left_wrist_x" range="-1.41372 1.5708" axis="1 0 0" limited="true"/>
               <joint name="j_left_wrist_y" range="-0.820305 0.471239" axis="0 1 0" limited="true"/>
               <geom name="left_hand" size="0.0355" pos="0 0 -0.0355" rgba="0.8 0.6 0.4 1"/>
@@ -75,11 +75,11 @@
         </body>
       </body>
       <body name="neck" pos="0 0 0.132">
-        <inertial pos="0 0 0" mass="0.625" diaginertia="0.00889589 0.00889589 0.00104167"/>
+        <inertial pos="0 0 0.09" mass="0.625" diaginertia="0.00228193 0.00228193 0.000725744"/>
         <joint name="j_neck" range="-0.174533 0.349066" axis="1 0 0" limited="true"/>
         <geom name="neck" size="0.05 0.0605" pos="0 0 0.09" type="capsule" rgba="0.8 0.6 0.4 1"/>
         <body name="head" pos="0 0 0.12">
-          <inertial pos="0 0 0" mass="4.375" diaginertia="0.0947917 0.0837973 0.0942973"/>
+          <inertial pos="-8.50932e-06 -0.0174474 0.0817144" quat="0.997618 -0.068984 -4.11904e-05 -0.000185543" mass="4.375" diaginertia="0.0166182 0.0148381 0.0101518"/>
           <joint name="j_head_x" range="-0.872665 0.872665" axis="1 0 0" limited="true"/>
           <joint name="j_head_y" range="-0.593412 0.593412" axis="0 1 0" limited="true"/>
           <joint name="j_head_z" range="-1.22173 1.22173" limited="true"/>
@@ -96,26 +96,26 @@
         </body>
       </body>
       <body name="waist" pos="0 0 -0.15">
-        <inertial pos="0 0 0" mass="8.125" diaginertia="0.0655417 0.0682778 0.0682778"/>
+        <inertial pos="0 0 0" quat="0.707107 0 0.707107 0" mass="8.125" diaginertia="0.0414726 0.0414726 0.0398934"/>
         <geom name="waist" size="0.11 0.0045" quat="0.707107 0 0.707107 0" type="capsule" rgba="0.8 0.6 0.4 1"/>
         <body name="hips" pos="0 0 -0.075">
-          <inertial pos="0 0 0" mass="8.75" diaginertia="0.166055 0.219375 0.147406"/>
+          <inertial pos="0 0 -0.075" quat="0.707107 0 0.707107 0" mass="8.75" diaginertia="0.0984225 0.0984225 0.0622182"/>
           <joint name="j_waist_x" range="-1.309 0.523599" axis="1 0 0" limited="true"/>
           <joint name="j_waist_y" range="-0.523599 0.523599" axis="0 1 0" limited="true"/>
           <joint name="j_waist_z" range="-0.523599 0.523599" limited="true"/>
           <geom name="hips" size="0.127 0.0585" pos="0 0 -0.075" quat="0.707107 0 0.707107 0" type="capsule" rgba="0.8 0.6 0.4 1"/>
           <body name="right_thigh" pos="-0.092 0 -0.075">
-            <inertial pos="0 0 0" mass="6.5625" diaginertia="0.493278 0.493278 0.0262773"/>
+            <inertial pos="0 0 -0.1955" mass="6.5625" diaginertia="0.145239 0.145239 0.0188841"/>
             <joint name="j_right_hip_x" range="-2.21657 0.523599" axis="1 0 0" limited="true"/>
             <joint name="j_right_hip_y" range="-0.698132 0.785398" axis="0 1 0" limited="true"/>
             <joint name="j_right_hip_z" range="-0.785398 0.698132" limited="true"/>
             <geom name="right_thigh" size="0.0775 0.1955" pos="0 0 -0.1955" type="capsule" rgba="0.8 0.6 0.4 1"/>
             <body name="right_shin" pos="0 0 -0.391">
-              <inertial pos="0 0 0" mass="2.96875" diaginertia="0.16998 0.16998 0.00400781"/>
+              <inertial pos="0 0 -0.1835" mass="2.96875" diaginertia="0.046899 0.046899 0.00292139"/>
               <joint name="j_right_knee" range="0 2.26893" axis="1 0 0" limited="true"/>
               <geom name="right_shin" size="0.045 0.1835" pos="0 0 -0.1835" type="capsule" rgba="0.8 0.6 0.4 1"/>
               <body name="right_foot" pos="0 0 -0.3895">
-                <inertial pos="0 0 0" mass="0.875" diaginertia="0.0170953 0.00191953 0.016357"/>
+                <inertial pos="0 -0.09 -0.0225" quat="0.707107 0.707107 0 0" mass="0.875" diaginertia="0.00526042 0.00526042 0.000844246"/>
                 <joint name="j_right_ankle_x" range="-0.610865 0.663225" axis="1 0 0" limited="true"/>
                 <joint name="j_right_ankle_y" range="-0.401426 0.418879" axis="0 1 0" limited="true"/>
                 <joint name="j_right_ankle_z" range="-0.750492 0.610865" limited="true"/>
@@ -124,17 +124,17 @@
             </body>
           </body>
           <body name="left_thigh" pos="0.092 0 -0.075">
-            <inertial pos="0 0 0" mass="6.5625" diaginertia="0.493278 0.493278 0.0262773"/>
+            <inertial pos="0 0 -0.1955" mass="6.5625" diaginertia="0.145239 0.145239 0.0188841"/>
             <joint name="j_left_hip_x" range="-2.21657 0.523599" axis="1 0 0" limited="true"/>
             <joint name="j_left_hip_y" range="-0.785398 0.698132" axis="0 1 0" limited="true"/>
             <joint name="j_left_hip_z" range="-0.698132 0.785398" limited="true"/>
             <geom name="left_thigh" size="0.0775 0.1955" pos="0 0 -0.1955" type="capsule" rgba="0.8 0.6 0.4 1"/>
             <body name="left_shin" pos="0 0 -0.391">
-              <inertial pos="0 0 0" mass="2.96875" diaginertia="0.16998 0.16998 0.00400781"/>
+              <inertial pos="0 0 -0.1835" mass="2.96875" diaginertia="0.046899 0.046899 0.00292139"/>
               <joint name="j_left_knee" range="0 2.26893" axis="1 0 0" limited="true"/>
               <geom name="left_shin" size="0.045 0.1835" pos="0 0 -0.1835" type="capsule" rgba="0.8 0.6 0.4 1"/>
               <body name="left_foot" pos="0 0 -0.3895">
-                <inertial pos="0 0 0" mass="0.875" diaginertia="0.0170953 0.00191953 0.016357"/>
+                <inertial pos="0 -0.09 -0.0225" quat="0.707107 0.707107 0 0" mass="0.875" diaginertia="0.00526042 0.00526042 0.000844246"/>
                 <joint name="j_left_ankle_x" range="-0.610865 0.663225" axis="1 0 0" limited="true"/>
                 <joint name="j_left_ankle_y" range="-0.418879 0.401426" axis="0 1 0" limited="true"/>
                 <joint name="j_left_ankle_z" range="-0.610865 0.750492" limited="true"/>

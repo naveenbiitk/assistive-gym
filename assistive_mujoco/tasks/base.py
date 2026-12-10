@@ -26,12 +26,15 @@ _MODEL_CACHE: Dict[tuple, mujoco.MjModel] = {}
 class AssistiveMujocoEnv(gym.Env):
     metadata = {'render_modes': []}
 
-    # Physics. The reference steps PyBullet at 0.02 s, 5 substeps per action (0.1 s per
-    # env step). MuJoCo's soft contacts need a finer step, so the same 0.1 s control
-    # period is 20 substeps of 0.005 s.
-    TIME_STEP = 0.005
-    N_SUBSTEPS = 20
+    # Physics (card #85): upstream's 0.02 s time step, 5 substeps per action (0.1 s per env
+    # step), gravity -9.81. Bodies upstream gives zero per-body gravity (robot, human, tool)
+    # get gravcomp = 1 in the scene; nothing is made massless.
+    TIME_STEP = 0.02
+    N_SUBSTEPS = 5
     GRAVITY = -9.81
+    # Servo damping: kv = SERVO_DAMPING * M_jj / dt for each position servo, from the joint's
+    # own inertia M_jj at the episode's start (see set_servo_gains).
+    SERVO_DAMPING = 1.0
     # Action meaning (reference take_step): clip to [-1, 1], scale by 0.05 (and the robot's
     # action_multiplier), add that delta to the measured joint angles ACTION_REPEAT times
     # (the reference's frame_skip), zeroing a joint's delta when it would leave its limits.
@@ -125,8 +128,55 @@ class AssistiveMujocoEnv(gym.Env):
             q[below] = lo[below]
             q[above] = hi[above]
             q += a
-        self.sim.step(ctrl=q)
+        self.sim.data.ctrl[self.robot_actuators] = q
+        self.update_human_targets()
+        self.refresh_servo_damping()
+        self.sim.step()
         return q
+
+    def update_human_targets(self):
+        """Hook for tasks whose human moves (upstream's tremor targets); called before each control step."""
+
+    def set_servo_gains(self, actuator_ids, rate: float, force_limit):
+        """Make position servos that behave like upstream's PyBullet POSITION_CONTROL motor.
+
+        Bullet's motor is a velocity constraint: each step it drives the joint velocity to
+        ``rate * (target - q)`` with ``rate = positionGain / timestep``, with at most
+        ``force * timestep`` of impulse. A MuJoCo position actuator has
+        ``force = kp (target - q) - kv qdot`` clipped to the force limit, so ``kp = rate kv``
+        aims at the same velocity; ``kv`` (set by :meth:`refresh_servo_damping` before every
+        control step) decides how fast the velocity gets there. This sets rate and force limit."""
+        ids = np.asarray(actuator_ids, dtype=int)
+        self.servo_rate[ids] = rate
+        self.sim.model.actuator_forcerange[ids, 0] = -np.broadcast_to(force_limit, ids.shape)
+        self.sim.model.actuator_forcerange[ids, 1] = np.broadcast_to(force_limit, ids.shape)
+
+    def refresh_servo_damping(self):
+        """``kv = SERVO_DAMPING * I_j / dt`` and ``kp = rate kv`` for every servo, with ``I_j =
+        1 / (M^-1)_jj`` the inertia joint j feels with all other joints free, at the current
+        configuration.
+
+        With ``kv = I_j / dt`` the implicit integrator closes half the gap to the target
+        velocity per 0.02 s substep (97 % over a control step; Bullet's constraint closes it in
+        one), and a force-limited servo cannot overshoot its velocity target within one
+        substep: the clipped force changes the velocity by at most ``force dt / I_j``, no more
+        than the width ``2 force / kv`` of the unclipped band. Using the mass-matrix diagonal
+        instead ignores the coupling between joints, and fixing ``kv`` for an episode fails
+        near singular arm poses (joints 1 and 3 of the Jaco aligned): in both cases the
+        servos chattered at up to 12-14 rad/s (card #85 log). Needs the mass matrix of the
+        current state (after ``mj_forward``)."""
+        m, d = self.sim.model, self.sim.data
+        ids = self.servo_ids
+        if len(ids) == 0:
+            return
+        full_m = np.zeros((m.nv, m.nv))
+        mujoco.mj_fullM(m, d, full_m)
+        inertia = 1.0 / np.diag(np.linalg.inv(full_m))[self.servo_dofs]
+        kv = self.SERVO_DAMPING * inertia / self.time_step
+        kp = self.servo_rate[ids] * kv
+        m.actuator_gainprm[ids, 0] = kp
+        m.actuator_biasprm[ids, 1] = -kp
+        m.actuator_biasprm[ids, 2] = -kv
 
     def human_preferences(self, end_effector_velocity=0, total_force_on_human=0, tool_force_at_target=0,
                           food_hit_human_reward=0, food_mouth_velocities=(), dressing_forces=((),)):
@@ -158,6 +208,10 @@ class AssistiveMujocoEnv(gym.Env):
 
     # ------------------------------------------------------------------ robot state (set by subclasses)
     robot_qadr: np.ndarray
+    robot_actuators: np.ndarray
+    servo_ids: np.ndarray       # every position servo of the scene (set by the task)
+    servo_dofs: np.ndarray      # the dof each one drives
+    servo_rate: np.ndarray      # per actuator id: Bullet's positionGain / timestep
     robot_lower: np.ndarray
     robot_upper: np.ndarray
 
