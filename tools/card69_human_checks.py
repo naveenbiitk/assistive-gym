@@ -553,17 +553,20 @@ def stability_run(env, seed, steps=50):
     welded = [b for b in bodies if m.body_jntnum[b] == 0 and all(m.body_jntnum[a] == 0 for a in _ancestors(m, b))]
     x0 = d.xpos[bodies].copy()
     q0 = env.human.joint_angles() if env.live else np.zeros(0)
-    fmax, move, nan = env.total_force_on_human, 0.0, False
+    f_reset, f_end, substeps, nan = env.total_force_on_human, 0.0, [], False
+    sim.on_substep = lambda: substeps.append(env.force_on_human())   # the forces of every physics substep
     for _ in range(steps):
         env.step(np.zeros(env.action_space.shape))
-        fmax = max(fmax, env.total_force_on_human)
+        f_end = max(f_end, env.total_force_on_human)
         if not np.all(np.isfinite(d.qpos)):
             nan = True
             break
+    sim.on_substep = None
     disp = np.linalg.norm(d.xpos[bodies] - x0, axis=1)
     welded_disp = max([float(np.linalg.norm(d.xpos[b] - x0[bodies.index(b)])) for b in welded] or [0.0])
     drift = float(np.abs(env.human.joint_angles() - q0).max()) if env.live else 0.0
-    return dict(max_body_motion=float(disp.max()), welded_motion=welded_disp, live_joint_drift=drift, peak_force=fmax,
+    return dict(max_body_motion=float(disp.max()), welded_motion=welded_disp, live_joint_drift=drift,
+                reset_force=f_reset, peak_force_substep=max([0.0] + substeps), peak_force_step_ends=f_end,
                 nan=int(nan), live=len(env.live), qd_end=float(np.abs(d.qvel).max()) if m.nv else 0.0)
 
 
@@ -631,7 +634,8 @@ def passive_run(setup, gender, seconds=5.0, settled=None):
 def check_setups(out, seeds=range(4)):
     rows = []
     lines = ['Set-ups, 5 s (50 control steps of 0.1 s) with zero actions, world gravity -9.81 (human: gravcomp for '
-             'upstream\'s human gravity 0 seated/standing, -1 lying), seeds %s' % list(seeds)]
+             'upstream\'s human gravity 0 seated/standing, -1 lying), seeds %s. Force on the human: at the reset state, at '
+             'every 0.02 s physics substep, and at the 0.1 s step ends after reset' % list(seeds)]
     cases = [('seated', 'right_arm', None), ('seated', 'right_arm', 1.0), ('seated', 'head', None),
              ('lying', 'right_arm', None), ('standing', 'right_arm', None)]
     for setup, group, reactive in cases:
@@ -645,17 +649,18 @@ def check_setups(out, seeds=range(4)):
                     rows.append(r)
                 env.close()
     keys = ['setup', 'group', 'reactive', 'gender', 'impairment', 'seed', 'live', 'max_body_motion', 'welded_motion',
-            'live_joint_drift', 'peak_force', 'qd_end', 'nan']
+            'live_joint_drift', 'reset_force', 'peak_force_substep', 'peak_force_step_ends', 'qd_end', 'nan']
     _csv(out, 'setups.csv', [{k: r[k] for k in keys} for r in rows])
     for setup, group, reactive in cases:
         sel = [r for r in rows if (r['setup'], r['group'], r['reactive']) == (setup, group, reactive)]
         for imp in ('none', 'limits', 'weakness', 'tremor'):
             s2 = [r for r in sel if r['impairment'] == imp]
             lines.append('%-8s %-9s reactive %-4s %-8s live %2d: welded bodies moved <= %.1e m, any body <= %.4f m, '
-                         'live joints drift <= %.4f rad, peak force %.2f N, NaN %d'
+                         'live joints drift <= %.4f rad, peak force at reset %.2f / substeps %.2f / step ends %.2f N, NaN %d'
                          % (setup, group, reactive, imp, s2[0]['live'], max(r['welded_motion'] for r in s2),
                             max(r['max_body_motion'] for r in s2), max(r['live_joint_drift'] for r in s2),
-                            max(r['peak_force'] for r in s2), sum(r['nan'] for r in s2)))
+                            max(r['reset_force'] for r in s2), max(r['peak_force_substep'] for r in s2),
+                            max(r['peak_force_step_ends'] for r in s2), sum(r['nan'] for r in s2)))
     lines += ['', 'Passive human under real gravity (no gravcomp, joints free and unactuated; beyond upstream), 5 s. '
               'Lying: every joint and the chest free on the bed, from the settled pose (settle noise of '
               'RandomState(noise seed), seeds 0-4). Seated: chest fixed, arms, neck and head free, waist and legs '

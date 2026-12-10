@@ -1,6 +1,7 @@
-"""Card #69: a tremor human trembles without the solver diverging (the card #44 failure): 100 seeds x
-200 steps, forces bounded at every physics substep, no NaN (``tools/card69_human_checks.py``
-``tremor`` has every case with 100 seeds, and upstream's step-end numbers).
+"""Card #69: a tremor human trembles without the solver diverging (the card #44 failure): 200 steps,
+forces bounded at every physics substep, no NaN, over 100 seeds for the seated right arm and head and
+25 for the seated left and lying right arms (``tools/card69_human_checks.py`` ``tremor`` runs every
+case with 100 seeds, beside upstream's step-end numbers).
 
 The force bound holds for the non-controllable cases only. A controllable tremor arm with random
 actions does NOT meet it, in the port or upstream (card #69 excludes that case; card #124)."""
