@@ -1,7 +1,7 @@
 # Moving Assistive Gym from PyBullet to MuJoCo
 
 Card #67 (research hub `naveenbiitk/research-hub`), first migration step; card #85, the
-switch to upstream physics. Owner decision of 2026-12-09: the project moves to MuJoCo. The
+switch to upstream physics; card #68, the other five robots (section 9). Owner decision of 2026-12-09: the project moves to MuJoCo. The
 PyBullet package `assistive_gym/` stays untouched as the reference until parity is shown;
 the port lives beside it in `assistive_mujoco/`. Task definitions stay Assistive Gym's, so
 results stay comparable.
@@ -21,7 +21,7 @@ simulator sits behind one small wrapper (`core/sim.py`) so a GPU backend can be 
 
 ```
 assistive_mujoco/
-  __init__.py          registers assistive_mujoco/ScratchItchJaco-v0
+  __init__.py          registers assistive_mujoco/ScratchItch{Jaco,PR2,Baxter,Sawyer,Stretch,Panda}-v0
   config.ini           task weights (copied; a test fails if they drift from assistive_gym/config.ini)
   core/sim.py          Simulator: the only code that steps MuJoCo; owns timestep, gravity, substeps
   core/contact.py      contact settings (solref, solimp, friction) for every colliding geom but the floor
@@ -31,30 +31,37 @@ assistive_mujoco/
   core/transforms.py   quaternion and Euler helpers (PyBullet conventions where the reference uses them)
   core/render.py       rgb_array frames and the human-mode viewer (card #82, docs/mujoco-rendering.md)
   robots/jaco.py       Jaco constants (copied), servo settings, add_to_scene
+  robots/base.py       URDFRobot: one class for the robots generated from URDFs (card #68): frozen
+                       joints, servos, gravcomp, self-collision rule, base frame, free base
+  robots/<pr2|baxter|sawyer|panda|stretch>.py  each robot's upstream constants (copied)
   human/params.py      body dimensions and joint table of the capsule human (copied numbers)
   human/builder.py     capsule human as an MjSpec (with joints)
   human/human.py       attach the human (static bodies welded, live joints with servos), upstream's
                        self-collision rules, SeatedPoser (upstream's clipped seated pose per reset)
   tools/scratcher.py   the scratch tool, welded to the end effector
   tasks/base.py        AssistiveMujocoEnv: seeding, take_step, human_preferences, close
-  tasks/scratch_itch.py ScratchItchEnv, ScratchItchJacoEnv
+  tasks/scratch_itch.py ScratchItchEnv and one env per robot; placements: wheelchair-mount IK,
+                       upstream's TOC base search, the Stretch's random mobile base (card #68)
   env_viewer.py        python -m assistive_mujoco.env_viewer: random actions in the viewer (card #82)
   assets/build.py      generates every MJCF and mesh under assets/ from the PyBullet assets
-  assets/<jaco|wheelchair|scratcher|human>/  generated, committed, never edited by hand
+  assets/<jaco|wheelchair|scratcher|human|pr2|baxter|sawyer|panda|stretch>/  generated, committed,
+                       never edited by hand
   training/            notes and config lookup; training itself runs through assistive_gym/train_sb3.py
 tests/mujoco/          pytest suite (parity tests marked `parity`, skipped without pybullet)
 tools/card67_mujoco_checks.py  numbers for the card #67 experiment note (fork physics; its servo
                                check no longer runs against the card #85 robot settings)
 tools/card85_checks.py         numbers for the card #85 experiment note (upstream physics)
 tools/card81_contact_checks.py contact probe and force comparisons for card #81 (docs/mujoco-contact.md)
+tools/card68_checks.py         FK parity in the scene, joint limits, resets and rollouts of all six robots
+tools/card68_upstream_self_contact.py  upstream's Sawyer self-contact at reset (runs in the upstream env)
 ```
 
 | PyBullet reference (`assistive_gym/envs/`) | MuJoCo port (`assistive_mujoco/`) |
 | --- | --- |
 | `env.py` `AssistiveEnv` (connect, reset, `take_step`, `human_preferences`, `init_robot_pose`) | `tasks/base.py` `AssistiveMujocoEnv`; physics in `core/sim.py`; pose search in `tasks/<task>.py` with `core/ik.py` |
 | `agents/agent.py` `Agent` (per-body wrapper around a PyBullet body id) | no per-body wrapper: ids resolved once per model (`ScratchItchEnv._resolve_ids`), queries on `Simulator` |
-| `agents/robot.py` `Robot` (IK, TOC base placement) | `core/ik.py` `SiteIK` (`ik_random_restarts`); TOC base placement not ported yet (mobile robots, card #68) |
-| `agents/jaco.py` and the other robots | `robots/jaco.py`; others in card #68 |
+| `agents/robot.py` `Robot` (IK, TOC base placement) | `core/ik.py` `SiteIK` (`ik_random_restarts`); `position_robot_toc` and JLWKI in `tasks/scratch_itch.py` (`_toc_search`, card #68) |
+| `agents/jaco.py` and the other robots | `robots/jaco.py`; `robots/base.py` with `robots/<robot>.py` (card #68) |
 | `agents/human.py`, `human_creation.py` | `human/params.py`, `human/builder.py`, `human/human.py` |
 | `agents/tool.py` | `tools/<tool>.py` (`tools/scratcher.py` now) |
 | `agents/furniture.py` | `assets/build.py` (`build_wheelchair`) + `scene.attach_asset` |
@@ -125,6 +132,21 @@ tools/card81_contact_checks.py contact probe and force comparisons for card #81 
   `human_creation.py` per body; inertia from the body's collision shapes as uniform solids,
   scaled to that mass (`builder.set_inertia_from_geometry`). Joint limits are written to 6
   significant digits (at most 5e-6 rad from the reference's degrees).
+
+* **PR2, Baxter, Sawyer, Panda, Stretch** (`<robot>/<robot>.xml`, card #68,
+  `build.build_robot`): the URDFs upstream loads (`build.ROBOT_URDFS`) read with the same
+  importer settings as the Jaco. Before the import the build drops `<visual>`,
+  `<transmission>`, `<gazebo>` and `<mimic>` (Bullet ignores mimic), replaces every collision
+  mesh (STL, OBJ or DAE) by its convex hull as an OBJ (Bullet collides with the hull; scale
+  baked in), drops meshes thinner than 1e-5 m (the Stretch's flat ArUco markers, which cannot
+  be hulled), and keeps `<dynamics damping>` (Zackory's bullet3 applies it). Inertia: massless
+  links get none; a tensor that is not positive definite, breaks the triangle inequality or is
+  a placeholder (radius of gyration at least 0.3 m on a link under 5 kg, the Panda's
+  1 kg m² entries) is replaced by the inertia of the link's collision hulls as uniform solids at
+  the URDF mass and centre of mass (a 1 cm ball without hulls). Sites: `base_frame` (the root
+  link's inertial frame, which PyBullet's base pose reports), `tool_mount` (the tool link's
+  inertial frame, the parent frame of upstream's tool constraint) and `end_effector`. No
+  visual geoms: the robots render with their collision hulls.
 
 Provenance: all source assets come from the fork's `assistive_gym/envs/assets/`
 (Assistive Gym, MIT). The Jaco description was generated from Kinova's
@@ -611,7 +633,9 @@ regression bound, not a parity claim (difference 2).
 
 ## 7. Not ported, and why
 
-* Other robots (PR2, Baxter, Sawyer, Stretch, Panda), mobile-base TOC placement: card #68.
+* The robots' second arm (PR2 and Baxter use the left arm, as upstream's ScratchItch does; the
+  other arm is frozen in upstream's pose), the Stretch's gripper and head, and the placements
+  of the other tasks (their offsets are copied but untested): with those tasks.
 * Other tasks (Feeding, Drinking: #70; BedBathing, ArmManipulation: #71; Dressing on
   MuJoCo flex: #72); food particles and cloth with them.
 * Cooperative `*Human` envs and the controllable human: #69 (SB3 is single-agent anyway).
@@ -644,3 +668,99 @@ New, filed from card #85 into the inbox:
 * #102, exact emulation of Bullet's position motors in MuJoCo: solve the bounded joint-velocity
   problem of all servos together every step (difference 2), then rerun the arm-response
   parity test with a parity tolerance.
+
+## 9. The other five robots (card #68)
+
+`ScratchItch{PR2,Baxter,Sawyer,Stretch,Panda}-v0` beside `ScratchItchJaco-v0`. Every robot
+is upstream `fb799c3`'s `agents/<robot>.py` in ScratchItch: the same URDF, arm, gripper
+opening, tool offsets, base offsets, gains, forces and action multipliers (copied into
+`robots/<robot>.py`, one docstring per robot naming the PyBullet joint and link indices).
+`robots/base.py` `URDFRobot` holds what they share; the Jaco keeps card #67's
+`robots/jaco.py`.
+
+**Same as upstream.**
+
+* **Arm and joints.** PR2 and Baxter drive the left arm (upstream ScratchItch's
+  `Robot.left` choice; the right arm is frozen in upstream's pose), Sawyer `right_j0`–`j6`,
+  Panda joints 1–7. Every joint no servo drives is welded at upstream's value
+  (`URDFRobot.frozen_pose`: the robot's reset pose, the task's gripper opening, else 0,
+  clipped to the limits), as `freeze_joints` does for the Jaco's fingers. Joint limits come
+  from the URDF; continuous joints (PR2 forearm and wrist roll, Stretch wheels) have no
+  limit and no control range (upstream: ±1e10).
+* **Servos.** One position servo per driven joint with card #85's Bullet-motor emulation
+  (`kp = rate kv`, `kv = I_j/dt`, `rate = gain/0.02 s`), upstream's gains and force limits.
+* **Gravity.** Upstream zeroes the per-body gravity of every robot that is not mobile:
+  `gravcomp = 1` on PR2, Baxter, Sawyer and Panda bodies (and every tool). The Stretch keeps
+  gravity; its servos get a gravity feed-forward at reset (`biasprm[0]` = the gravity torque
+  of the reset pose), because Bullet's motor holds a joint against gravity with no position
+  error and a MuJoCo position servo would sag until the error pays for the weight.
+* **The Stretch.** Free base on two wheels. Upstream's mass overrides (`agents/stretch.py`
+  lines 72–80: base and wheels 10 kg, every other link with mass 0.1 kg; 32.5 kg in all in the
+  port's model, hub `…card68-checks/stretch_mass.txt`), with inertia scaled by the same ratio.
+  Five actions (right wheel, left wheel, lift, arm extension, wrist yaw) drive eight servos:
+  the arm's target goes to the four telescoping joints (`action_duplication` [1, 1, 1, 4,
+  1]), so the action space has 5 values and the observation the 3 non-wheel joints (26 in
+  all). Base friction 0 (it slides on its caster), wheels 0.5 × the floor's friction draw
+  (Bullet multiplies the pair's frictions, MuJoCo takes the larger: the base and wheel geoms
+  get `priority = 1` and these values).
+* **Placement.** Panda: wheelchair-mounted like the Jaco (base at the wheelchair + offset, yaw
+  −π/2, initial arm pose by IK). PR2, Baxter, Sawyer: upstream's TOC base search
+  (`Robot.position_robot_toc`, ported as `ScratchItchEnv._toc_search`): 50 base poses at
+  (−0.85, −0.4, 0) + offset + (U(−0.5, 0), U(−0.5, 0.5), 0), yaw U(−30°, 30°); per pose one IK
+  of 100 iterations per goal (end-effector pose, then the person's shoulder, elbow, wrist;
+  threshold 0.03); a pose counts if the end-effector goal is reached; the best has most goals,
+  then the largest summed JLWKI. Stretch: base at offset ± 0.1 m in x and y, yaw π/2 ± 30°,
+  lift 0.75 ± 0.1 m. The wheelchair's arm-mount post and bar exist only for mounted robots.
+* **Self-collision.** Sawyer and Panda collide with themselves (`URDF_USE_SELF_COLLISION`;
+  parent-child pairs skipped in both simulators; Sawyer's upstream filter as excludes); PR2,
+  Baxter and Stretch do not (robot geoms `contype 2`, `conaffinity 1`).
+* **Observation frame.** Upstream's `convert_to_realworld` uses the base pose PyBullet
+  reports, the base link's centre-of-mass frame; the port reads the `base_frame` site there.
+
+**Different, and why.**
+
+* **Initial-pose rules (the fork's).** As for the Jaco: up to 20 placements until the robot and
+  tool keep 5 cm from the person and touch nothing of the wheelchair, else `InitialPoseError`
+  (upstream: 3, then keeps the last). The TOC search stops after 100 base poses when none
+  counts (upstream loops on). New on this card: a TOC start pose where the robot penetrates
+  itself does not count, and the initial-pose test rejects one. Without the rule the Sawyer
+  started with its wrist in its pedestal on 10 of 20 seeds (up to 15.9 cm); MuJoCo pushed the
+  arm out at up to 5.3 rad/s in five zero-action steps, and seed 2 went unstable
+  (`self_penetration.txt`). Upstream starts in self-contact about as often (9 of its 20 seeds
+  after one step, up to 6.5 cm; `tools/card68_upstream_self_contact.py`), but Bullet moves the
+  arm out at most at 0.72 rad/s. With the rule
+  every Sawyer reset of seeds 0–19 needs one search (about 1 s); the Panda never started in
+  self-contact.
+* **The Stretch's frictionless base contact uses `condim = 1`.** Friction 0 in the scene's
+  pyramidal cone (four identical pyramid edges) let the solver feed energy into the free
+  wheels and the base yaw: in 200 zero-action steps the robot tipped over on all 6 seeds
+  tried (60–168°), drifting up to 11.6 m, and one seed went unstable. With `condim = 1` the
+  base moves under 7 mm, tilts under 0.3° and the lift holds (`stretch_contact.txt`).
+* **Visuals and meshes.** No visual geoms (rendering shows the collision hulls); flat
+  marker meshes dropped (section 3).
+* **Inertia.** Bullet computes every robot's inertia but the PR2's from the collision shapes
+  (bounding boxes); the port keeps the URDF tensors and replaces only invalid or placeholder
+  ones with the hulls' solid inertia. The arm responses therefore differ from upstream's.
+  They were not compared for these robots (card #84 recorded the Jaco only); by the owner's
+  2026-12-10 decision such a difference gets a card only if it would change #73's result.
+* **IK solver.** The port's damped least squares (`core/ik.py`) instead of PyBullet's
+  `calculateInverseKinematics`, with upstream's thresholds and iteration counts.
+
+**Checks** (hub `experiments/2026-12-10-card68-five-robots.md`, `tools/card68_checks.py`,
+`tests/mujoco/test_robots.py`):
+
+* FK in the ScratchItch scene, 20 random settings of the driven joints, every link, the base
+  frame and the tool pose vs PyBullet: worst 5.1e-6 m and 2.7e-6 rad (PR2, Stretch).
+* Joint limits of the 43 driven joints: same limited flag as PyBullet, values within 4.7e-6 rad
+  (6-digit rounding).
+* Resets, seeds 0–19: TOC robots reach the end-effector goal and all 4 goals on every seed
+  (end effector within 0.03 m of its target), mean reset 1.0–1.4 s; Panda IK reaches every
+  target; Stretch 0.02 s.
+* 200 random-action steps, seeds 0–4, all six robots: no instability, no non-finite value,
+  peak force on the person 6.8 N (Panda; the 1000 N bound), joints at most 0.0067 rad past a
+  limit (Sawyer; soft limits), fixed bases unmoved, the Stretch's base within 2.2 mm of its
+  height, 645–853 steps/s single-process on the jetson.
+* `tests/mujoco/test_robots.py` (44 tests): physics settings,
+  gravcomp, spaces, seeding, joint limits, reward terms, two 200-step episodes per robot
+  (finite, under 1000 N, fixed base unmoved, Stretch upright), placement ranges, the Stretch's
+  action mapping and hold, the Sawyer's reset without self-penetration, FK parity (`parity`).

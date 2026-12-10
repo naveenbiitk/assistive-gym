@@ -73,7 +73,7 @@ def subtree_bodies(spec: mujoco.MjSpec, root: mujoco.MjsBody):
 
 
 def freeze_joints(spec: mujoco.MjSpec, values: Dict[str, float], joint_names: Iterable[str]):
-    """Replace hinge joints by the fixed pose they have at the given angles.
+    """Replace hinge or slide joints by the fixed pose they have at the given values.
 
     ``joint_names`` are removed from the spec; each body whose joints are removed gets the
     parent-relative pose it had with the joints at ``values`` (0 for names not in
@@ -88,8 +88,8 @@ def freeze_joints(spec: mujoco.MjSpec, values: Dict[str, float], joint_names: It
         jid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, name)
         if jid < 0:
             raise KeyError(name)
-        if model.jnt_type[jid] != mujoco.mjtJoint.mjJNT_HINGE:
-            raise ValueError('only hinge joints can be frozen: %s' % name)
+        if int(model.jnt_type[jid]) not in (int(mujoco.mjtJoint.mjJNT_HINGE), int(mujoco.mjtJoint.mjJNT_SLIDE)):
+            raise ValueError('only hinge and slide joints can be frozen: %s' % name)
         data.qpos[model.jnt_qposadr[jid]] = values.get(name, 0.0)
     mujoco.mj_kinematics(model, data)
     affected = set()
