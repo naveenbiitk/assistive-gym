@@ -1,6 +1,6 @@
 """Build the capsule human as an MjSpec from :mod:`assistive_mujoco.human.params`.
 
-The spec has all 40 hinge joints of the reference (the reference's link 24 is a
+The spec has all 41 hinge joints of the reference (the reference's link 24 is a
 fixed joint and has no counterpart here), at the zero pose. A task that wants a
 static human freezes a pose with :func:`assistive_mujoco.core.scene.freeze_joints`,
 which is what the PyBullet reference does with mass-0 links.

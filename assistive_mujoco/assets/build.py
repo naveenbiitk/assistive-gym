@@ -25,6 +25,10 @@ What it does
 * Capsule human (``human/human_{male,female}.xml``): from ``human/params.py`` (the numbers
   of ``human_creation.py``), with joints, zero pose, the reference's link masses with
   centre of mass and inertia from the shapes. The head's VHACD mesh is split as above.
+* Bed (``bed/bed.xml``, card #69): ``bed/bed.urdf`` (mass 0, static). The VHACD collision OBJ
+  split into convex parts as for the wheelchair, the visual OBJ copied, both at the URDF's scale
+  1.1 and rpy (pi/2, 0, 0). Upstream ``Furniture.init('bed')`` places it at (-0.1, 0, 0); the
+  scene does that, not the asset.
 """
 import argparse
 import filecmp
@@ -48,6 +52,7 @@ REF_ASSETS = os.path.join(REPO, 'assistive_gym', 'envs', 'assets')
 
 JACO_URDF = os.path.join(REF_ASSETS, 'jaco', 'j2s7s300_gym.urdf')
 WHEELCHAIR_DIR = os.path.join(REF_ASSETS, 'wheelchair')
+BED_DIR = os.path.join(REF_ASSETS, 'bed')
 HEAD_DIR = os.path.join(REF_ASSETS, 'head_female_male')
 HEAD_FILES = {
     'male': ('BaseHeadMeshes_v5_male_cropped_reduced_compressed.obj',
@@ -216,6 +221,29 @@ def build_scratcher(out_dir: str):
                'assistive_gym/envs/assets/scratcher/tool_scratch.urdf')
 
 
+# --------------------------------------------------------------------------- bed
+def build_bed(out_dir: str):
+    meshdir = os.path.join(out_dir, 'bed', 'meshes')
+    os.makedirs(meshdir, exist_ok=True)
+    parts = write_parts(os.path.join(BED_DIR, 'bed_single_reduced_vhacd.obj'), meshdir, 'bed_collision')
+    copy_obj_geometry(os.path.join(BED_DIR, 'bed_single_reduced.obj'), os.path.join(meshdir, 'bed_visual.obj'))
+    spec = mujoco.MjSpec()
+    spec.modelname = 'bed'
+    spec.meshdir = meshdir
+    white = [1, 1, 1, 1]
+    # bed.urdf, link "root": mesh frame rpy (pi/2, 0, 0), scale 1.1, mass 0 (static)
+    body = spec.worldbody.add_body(name='bed')
+    q_mesh = quat_from_euler([np.pi / 2.0, 0, 0])
+    for k, fname in enumerate(parts):
+        spec.add_mesh(name='bed_collision_%d' % k, file=fname, scale=[1.1] * 3)
+        body.add_geom(name='bed_collision_%d' % k, type=mujoco.mjtGeom.mjGEOM_MESH, meshname='bed_collision_%d' % k,
+                      quat=list(q_mesh), group=3, rgba=white)
+    spec.add_mesh(name='bed_visual', file='bed_visual.obj', scale=[1.1] * 3)
+    body.add_geom(name='bed_visual', type=mujoco.mjtGeom.mjGEOM_MESH, meshname='bed_visual', quat=list(q_mesh),
+                  contype=0, conaffinity=0, group=1, rgba=white)
+    _write_xml(spec, os.path.join(out_dir, 'bed', 'bed.xml'), 'assistive_gym/envs/assets/bed/bed.urdf')
+
+
 # --------------------------------------------------------------------------- human
 def build_humans(out_dir: str):
     meshdir = os.path.join(out_dir, 'human', 'meshes')
@@ -233,9 +261,10 @@ def build_all(out_dir: str = HERE):
     build_wheelchair(out_dir)
     build_scratcher(out_dir)
     build_humans(out_dir)
+    build_bed(out_dir)
 
 
-GENERATED = ('jaco', 'wheelchair', 'scratcher', 'human')
+GENERATED = ('jaco', 'wheelchair', 'scratcher', 'human', 'bed')
 
 
 def check(out_dir: str = HERE) -> int:
