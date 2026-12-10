@@ -66,8 +66,9 @@ class Simulator:
     # past the limit freely, its child joints would get no reaction force from the limit, and
     # the clamp would then stop only the joint itself. That adds energy: in a card #85 run 4
     # probe (the live arm under gravity, gravcomp off) the hand rose 0.73 m above its start.
-    # With this margin the constraint stays active while the joint rests on its limit (as
-    # Bullet's limit constraint does), the solver holds the joint and its children together,
+    # With this margin the constraint stays active while the joint rests on its limit (meant to
+    # act like Bullet's limit constraint inside its solver; Bullet was not measured), the solver
+    # holds the joint and its children together,
     # and the clamp removes only what the soft constraint lets through. The constraint then aims
     # at 1e-6 rad inside the limit, which is negligible.
     CLAMP_LIMIT_MARGIN = 1e-6

@@ -217,8 +217,9 @@ rest are choices.
    mass-matrix diagonal `M_jj` at reset (30,840 robot reversals, up to 14 rad/s) and from
    `1/(M⁻¹)_jj` fixed at reset (185, up to 5 rad/s; run 2, with other initial poses, saw
    385 and 12.3 rad/s near singular poses, Jaco joints 1 and 3 aligned); the per-step rule
-   gives 6 robot and 4 human reversals, robot joints at most 2.26 rad/s (run 4 numbers, with
-   the human joint clamp of difference 3; run 3: 4 and 3).
+   gives 6 robot and 4 human reversals, robot joints at most 2.26 rad/s (run 4 numbers, after
+   the human joint clamp of difference 3; run 3: 4 and 3; the cause of the change was not
+   measured).
    **What remains** (section 5, `checks/response.txt`): from upstream's seed-0 pose, with
    card #84's action sequences, the port reaches upstream's free-space joint speeds (peak
    0.542 rad/s in both on the single-joint steps, `checks/response_steps.csv`) and holds
@@ -246,21 +247,25 @@ rest are choices.
    force from the limit. That clamp added energy: with the arm under gravity (`gravcomp`
    off on the arm) the hand rose up to 0.73 m above its start. The clamped joints therefore
    get a limit margin of 1e-6 rad (`Simulator.CLAMP_LIMIT_MARGIN`), which keeps the limit
-   constraint active while a joint rests on its limit, as Bullet's limit constraint is. The
-   solver then holds the joint and its children together, and the clamp removes only what
-   the soft constraint lets through. The same arm then sinks and never rises more than
-   3 mm (`test_clamped_arm_under_gravity_sinks_and_never_rises`). Before run 4 the port had
+   constraint active while a joint rests on its limit (meant to act like Bullet's limit
+   constraint, which is part of its solver; Bullet's behaviour was not measured). The solver
+   then holds the joint and its children together, and the clamp removes only what the soft
+   constraint lets through. In that gravity test the arm then sinks and never rises more than
+   3 mm (`test_clamped_arm_under_gravity_sinks_and_never_rises`, which fails with margin 0;
+   energy was checked in this setup only). Before run 4 the port had
    only the soft limits. Under contact the robot pushed the right elbow up to 0.050 rad past
    its limit: 64 of 1000 seeds went past a limit, and 17 of them were more than 0.02 rad past at
    a control-step end. Seed 152 ended step 1 0.037 rad past it (Codex review 2). Now,
    after every substep and at every step end, each live joint is within its limits
    exactly on all 1000 seeds. Within a substep a joint can still pass its limit before the clamp
-   (up to 0.021 rad, seed 610), as upstream's can within a Bullet step. The cost is
-   in the touching resets (difference 8): their elbow rests exactly on its clipped
-   limit, and the limit now holds it from the reset on. Their reset-state force rises by
-   0.3–32.4 N (median 6.2 N), with a largest first-substep force of 310.9 N instead of 300.3 N. On the
-   other seeds the peak force changes by less than 0.6 N, except for one that fell from
-   11.0 to 8.4 N. No seed is unstable or over 1000 N
+   (up to 0.021 rad, seed 610); whether upstream's joints pass their limits within a Bullet
+   step was not measured. The forces change mainly in the 53 touching resets (difference 8).
+   There the elbow starts exactly on its clipped limit (all 53), and the limit constraint now
+   holds it from the reset on. Their reset-state force rises by 0.3–32.4 N (median 6.2 N),
+   with a largest first-substep force of 310.9 N instead of 300.3 N. This is consistent with
+   the arm yielding less to link 1, which was not measured separately. Their peak force rises
+   on 52 of the 53 and falls on one (seed 227, from 11.0 to 8.4 N). On the other 947 seeds the
+   peak force is unchanged on 941 and at most 0.57 N higher on 6. No seed is unstable or over 1000 N
    (hub `experiments/files/2026-12-09-card85-run4-probes/`, `README.md`).
    `enforce_realistic_joint_limits` (the learned arm-pose model) applies only to a
    controllable human, so not here (card #69). **Robot:** upstream does not clamp the robot's joints; the
@@ -334,7 +339,7 @@ rest are choices.
    the 53). No later substep in 200 random steps exceeds 21.4 N (run 4 at fork `a2b4ad9`,
    hub probe `2026-12-09-card85-run3-probes/reset_transient.py`, output
    `2026-12-09-card85-run4-probes/reset_transient.csv`). Before run 4's joint clamp
-   (difference 3) the elbow could yield past its limit: 299.5 N in the reset state, 300.3 N
+   (difference 3) the elbow was not held at its limit: 299.5 N in the reset state, 300.3 N
    in the first substep, 0.58 N after step 1 (run 3).
    The moving links and tool keep at least 8.4 cm. Reset time: mean 0.439 s, and 0.965 s on the
    resets within 5 cm, which use all 100 restarts (run 4, machine shared with card #81's runs;
@@ -494,7 +499,10 @@ regression bound, not a parity claim (difference 2).
   it with velocity 0 and leaves the others alone (`test_clamp_sets_joints_past_a_limit_back_with_zero_velocity`);
   on seeds 152, 0 and 16 under 200 random steps each live joint is within its limits exactly
   after every substep and at every step end, and seed 152 clamps while the robot touches the
-  person (`test_live_arm_stays_within_its_limits_under_contact`).
+  person (`test_live_arm_stays_within_its_limits_under_contact`). With `gravcomp` off on the arm
+  (`limit_scale` 1 and 0.6, 5 s), the hand sinks more than 0.1 m and never rises more than 1 cm
+  above its start (`test_clamped_arm_under_gravity_sinks_and_never_rises`; with the limit margin
+  set to 0 it fails, +0.73 and +0.62 m).
 * **`close()`** and **vec-env seeds**: as card #67.
 
 ## 6. Human model plan
