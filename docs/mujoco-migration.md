@@ -793,7 +793,8 @@ opening, tool offsets, base offsets, gains, forces and action multipliers (copie
   Baxter on 18 (3 goals on 2), the end-effector goal on all.
 * Stretch reach (`mobile_reach`: position only, within 0.03 m), seeds 0–19: with the base where
   reset put it, the start goal 20 of 20, the person's shoulder 11, elbow 16, wrist 6; with the
-  base's planar pose free, all four goals 20 of 20. The path of the base is not checked.
+  base's planar pose free, all four goals 20 of 20. Kinematics only: neither the base's path nor
+  the end pose is collision-checked.
 * 200 random-action steps, seeds 0–4, all six robots and the two right arms: no instability, no
   non-finite value, joints at most 0.0067 rad past a limit (Sawyer; soft limits), fixed bases
   unmoved, the Stretch's base within 2.2 mm of its height. Force on the person (1000 N bound):
