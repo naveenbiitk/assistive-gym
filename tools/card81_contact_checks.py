@@ -606,23 +606,32 @@ def summarize_touch(out, variant):
     with open_text(os.path.join(out, 'touch_%s.csv' % variant)) as f:
         rows = list(csv.DictReader(f))
     lines = ['# card #84 touch: upstream actions replayed in the port from upstream reset states, variant %s' % variant,
-             '# per seed: port / upstream. hold = mean of the 20 hold steps (env read)']
+             '# per seed: port / upstream. hold = mean of the 20 hold steps (env read). Steps with force: in any physics '
+             'substep and in the last substep, the same rule in both (run 4; upstream_contact.py writes upstream\'s env '
+             'read, which is its last substep, as up_env_force_on_human; run 3 printed the env reads here, and the '
+             'port\'s is mj_forward after the step)']
+    tot = [0, 0, 0, 0]
     for s in sorted(set(int(r['seed']) for r in rows)):
         rs = [r for r in rows if int(r['seed']) == s]
         g = lambda k: [float(r[k]) for r in rs]
         hold = [r for r in rs if r['phase'] == 'hold']
+        cnt = [sum(1 for x in g(k) if x > 0) for k in ('max_substep_force', 'up_max_substep_force', 'last_substep_force',
+                                                        'up_env_force_on_human')]
+        tot = [a + b for a, b in zip(tot, cnt)]
         lines.append('seed %d: peak env read %.2f / %.2f N; peak substep %.2f / %.2f N; hold %.2f / %.2f N; '
-                     'deepest tool tip %.4f / %.4f m; steps with force %d / %d; joint angles differ up to %.3f rad' % (
+                     'deepest tool tip %.4f / %.4f m; steps with force in any substep %d / %d, in the last substep '
+                     '%d / %d; joint angles differ up to %.3f rad' % (
                          s, max(g('env_force_on_human')), max(g('up_env_force_on_human')), max(g('max_substep_force')),
                          max(g('up_max_substep_force')), np.mean([float(r['env_force_on_human']) for r in hold]),
                          np.mean([float(r['up_env_force_on_human']) for r in hold]), max(g('depth_along_normal_m')),
-                         max(g('up_depth_along_normal_m')), sum(1 for x in g('env_force_on_human') if x > 0),
-                         sum(1 for x in g('up_env_force_on_human') if x > 0), max(g('max_abs_q_minus_upstream'))))
+                         max(g('up_depth_along_normal_m')), cnt[0], cnt[1], cnt[2], cnt[3],
+                         max(g('max_abs_q_minus_upstream'))))
     pk = [max(float(r['max_substep_force']) for r in rows if int(r['seed']) == s) for s in sorted(set(int(r['seed']) for r in rows))]
     upk = [max(float(r['up_max_substep_force']) for r in rows if int(r['seed']) == s) for s in sorted(set(int(r['seed']) for r in rows))]
     lines.append('all seeds: peak substep force %.2f / %.2f N; median over seeds of the peak %.2f / %.2f N; '
                  'median ratio port/upstream %.2f' % (max(pk), max(upk), np.median(pk), np.median(upk),
                                                      np.median([a / b for a, b in zip(pk, upk) if b > 0])))
+    lines.append('all seeds, steps with force in any substep %d / %d, in the last substep %d / %d' % tuple(tot))
     with open(os.path.join(out, 'touch_summary_%s.txt' % variant), 'w') as f:
         f.write('\n'.join(lines) + '\n')
     print('\n'.join(lines))
