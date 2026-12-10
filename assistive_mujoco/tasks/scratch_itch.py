@@ -199,9 +199,10 @@ class ScratchItchEnv(AssistiveMujocoEnv):
         The base's frictionless contact is ``condim=1`` (normal force only; the priority makes
         the pair use it), not friction 0 in a 3-D cone: with the scene's pyramidal cone a
         zero-friction pyramid has four identical edges, and the solver then fed energy into
-        the free wheels and the base yaw until the robot tipped and flew off (card #68 log:
-        2 m to 11 m drift in 200 zero-action steps on 4 of 6 seeds; with ``condim=1`` the base
-        moves under 1 cm on all 6)."""
+        the free wheels and the base yaw: in 200 zero-action steps the robot tipped over on all
+        6 seeds tried, drifting up to 11.6 m, one seed unstable; with ``condim=1`` the base
+        moves under 7 mm and tilts under 0.3 degrees (card #68, ``tools/card68_checks.py
+        --only stretch_contact``)."""
         for bname in robot.base_friction_bodies + robot.wheel_bodies:
             bid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, robot.n(bname))
             for g in geoms_of_bodies(model, [bid]):
@@ -469,8 +470,9 @@ class ScratchItchEnv(AssistiveMujocoEnv):
         """Whether two robot geoms that collide under upstream's self-collision rule (Sawyer, Panda:
         ``URDF_USE_SELF_COLLISION`` and their filters) overlap. Upstream does not test this. On the
         Sawyer the TOC search's IK solution put the forearm and wrist 2-16 cm into the pedestal on
-        10 of 20 reset seeds, and MuJoCo's contacts then threw the arm at up to 45 rad/s in the
-        first step (card #68 log); the fork rejects such a pose like one touching the person.
+        10 of 20 reset seeds; MuJoCo's contacts then pushed the arm out at up to 5.3 rad/s in five
+        zero-action steps, and one seed went unstable (card #68, ``tools/card68_checks.py --only
+        self_penetration``). The fork rejects such a pose like one touching the person.
         Robots without self-collision (and the Jaco, whose port keeps #67's rule): never. Needs
         the kinematics of the pose; overwrites the contact list (``reset`` recomputes it)."""
         if not getattr(self.robot, 'self_collision', False):

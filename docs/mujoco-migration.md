@@ -722,17 +722,19 @@ opening, tool offsets, base offsets, gains, forces and action multipliers (copie
   tool keep 5 cm from the person and touch nothing of the wheelchair, else `InitialPoseError`
   (upstream: 3, then keeps the last). The TOC search stops after 100 base poses when none
   counts (upstream loops on). New on this card: a TOC start pose where the robot penetrates
-  itself does not count, and the initial-pose test rejects one. Upstream's search put the
-  Sawyer's wrist into its pedestal on about half the seeds (port: 10 of 20 seeds, up to
-  16 cm; upstream: 9 of 20 seeds with self-contact after the first step, up to 6.5 cm,
-  `tools/card68_upstream_self_contact.py`). Bullet pushes the arm out at up to 0.72 rad/s,
-  MuJoCo threw it at up to 45 rad/s and once past its joint limits by 4.5 rad. With the rule
-  every Sawyer reset of seeds 0–19 needs one search (about 1 s).
+  itself does not count, and the initial-pose test rejects one. Without the rule the Sawyer
+  started with its wrist in its pedestal on 10 of 20 seeds (up to 15.9 cm); MuJoCo pushed the
+  arm out at up to 5.3 rad/s in five zero-action steps, and seed 2 went unstable
+  (`self_penetration.txt`). Upstream starts in self-contact about as often (9 of its 20 seeds
+  after one step, up to 6.5 cm; `tools/card68_upstream_self_contact.py`), but Bullet moves the
+  arm out at most at 0.72 rad/s. With the rule
+  every Sawyer reset of seeds 0–19 needs one search (about 1 s); the Panda never started in
+  self-contact.
 * **The Stretch's frictionless base contact uses `condim = 1`.** Friction 0 in the scene's
   pyramidal cone (four identical pyramid edges) let the solver feed energy into the free
-  wheels and the base yaw: under zero actions the robot tipped over and flew off on 4 of 6
-  seeds (2–11 m in 200 steps). With `condim = 1` the base moves under 1 cm on all 6 and the
-  lift holds.
+  wheels and the base yaw: in 200 zero-action steps the robot tipped over on all 6 seeds
+  tried (60–168°), drifting up to 11.6 m, and one seed went unstable. With `condim = 1` the
+  base moves under 7 mm, tilts under 0.3° and the lift holds (`stretch_contact.txt`).
 * **Visuals and meshes.** No visual geoms (rendering shows the collision hulls); flat
   marker meshes dropped (section 3).
 * **Inertia.** Bullet computes every robot's inertia but the PR2's from the collision shapes

@@ -222,8 +222,9 @@ def test_stretch_base_contact_is_frictionless_condim1():
 
 
 def test_sawyer_reset_pose_is_free_of_self_penetration():
-    """The TOC search drops start poses inside the robot (card #68: upstream's search put the Sawyer's
-    wrist into its pedestal on about half the seeds, and MuJoCo threw the arm out at up to 45 rad/s)."""
+    """The TOC search drops start poses inside the robot (card #68: without the rule the Sawyer's wrist
+    started inside its pedestal on 10 of 20 seeds, and MuJoCo pushed it out at up to 5.3 rad/s or went
+    unstable)."""
     env = si.ScratchItchSawyerEnv()
     try:
         for seed in range(5):
