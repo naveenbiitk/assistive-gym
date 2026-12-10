@@ -4,7 +4,7 @@
         [--reference DIR] [--upstream DIR]
 
 --reference: card #84's output folder (resets.jsonl), default $ASSISTIVE_UPSTREAM_REFERENCE.
---upstream:  the output folder of the hub's experiments/files/2026-12-10-card81-contact/upstream_contact.py
+--upstream:  the output folder(s), comma-separated, of the hub's experiments/files/2026-12-10-card81-contact/upstream_contact.py
              (up_touch.csv for the touch replay).
 
 Parts (files written into --out; an existing file is never overwritten):
@@ -69,6 +69,14 @@ except ImportError:  # before the chosen settings existed
 
 REFERENCE = os.environ.get('ASSISTIVE_UPSTREAM_REFERENCE')
 UPSTREAM = None
+
+
+def upstream_file(name):
+    """Path of an upstream_contact.py output file in one of the --upstream folders, or None."""
+    for folder in (UPSTREAM or '').split(','):
+        if folder and os.path.exists(os.path.join(folder, name)):
+            return os.path.join(folder, name)
+    return None
 
 # probe protocol: identical to upstream_contact.py
 SPEEDS = (0.05, 0.2, 0.5)          # m/s
@@ -139,8 +147,8 @@ def apply_variant(model, name, geoms):
         elif part == 'hlock':            # human right arm locked: armature 1e6 on its joints
             for a in geoms[2] if len(geoms) > 2 else ():
                 model.dof_armature[a] = 1e6
-        elif part == 'multiccd':
-            model.opt.enableflags |= mujoco.mjtEnableBit.mjENBL_MULTICCD
+        elif part == 'nomulticcd':       # one contact per convex pair (MuJoCo 3.17 has multi-contact CCD on)
+            model.opt.disableflags |= mujoco.mjtDisableBit.mjDSBL_MULTICCD
         elif part == 'elliptic':
             model.opt.cone = mujoco.mjtCone.mjCONE_ELLIPTIC
         else:
@@ -323,8 +331,8 @@ def check_replay(out, variant, seeds=range(20)):
 def summarize_replay(out, variant):
     rows = list(csv.DictReader(open(os.path.join(out, 'replay_%s.csv' % variant))))
     up = {}
-    if UPSTREAM and os.path.exists(os.path.join(UPSTREAM, 'up_forces.csv')):
-        up = {r['seed']: r for r in csv.DictReader(open(os.path.join(UPSTREAM, 'up_forces.csv')))}
+    if upstream_file('up_forces.csv'):
+        up = {r['seed']: r for r in csv.DictReader(open(upstream_file('up_forces.csv')))}
     lines = ['# random actions (RandomState(s)) from upstream reset states, port variant %s / upstream; per seed:' % variant,
              '# peak env read, peak any substep, steps with contact (env read), peak tool force (env read); '
              'start clearance of the port robot from the person']
@@ -440,8 +448,8 @@ def surface_normal(env):
 # --------------------------------------------------------------------------- touch (replay of upstream's actions)
 def check_touch(out, variant, seeds=range(10)):
     refs = reference_resets()
-    path = os.path.join(UPSTREAM or '', 'up_touch.csv')
-    if not UPSTREAM or not os.path.exists(path):
+    path = upstream_file('up_touch.csv')
+    if path is None:
         raise SystemExit('needs upstream_contact.py touch output (--upstream)')
     with open(path) as f:
         up = list(csv.DictReader(f))
@@ -704,8 +712,8 @@ def check_probe(out, variant, **_):
 def summarize_probe(out, variant):
     rows = list(csv.DictReader(open(os.path.join(out, 'probe_%s.csv' % variant))))
     up = []
-    if UPSTREAM and os.path.exists(os.path.join(UPSTREAM, 'up_probe.csv')):
-        up = list(csv.DictReader(open(os.path.join(UPSTREAM, 'up_probe.csv'))))
+    if upstream_file('up_probe.csv'):
+        up = list(csv.DictReader(open(upstream_file('up_probe.csv'))))
     key = lambda r: (r['probe'], r['arm'], r['mode'], r['speed'], r['depth'])
     keys = sorted(set(key(r) for r in rows), key=lambda k: (k[2], k[0], k[1], float(k[3]), float(k[4])))
     f = lambda rs, ph=None: [float(r['force_on_human']) for r in rs if ph is None or r['phase'] in ph]
@@ -748,7 +756,7 @@ def main():
     ap.add_argument('--variant', default='default', help='comma-separated variants, each run in turn')
     ap.add_argument('--seeds', type=int, default=None, help="number of seeds (default: each part's own)")
     ap.add_argument('--reference', default=REFERENCE, help="card #84's output folder")
-    ap.add_argument('--upstream', default=None, help="upstream_contact.py's output folder")
+    ap.add_argument('--upstream', default=None, help="upstream_contact.py's output folder(s), comma-separated")
     args = ap.parse_args()
     REFERENCE, UPSTREAM = args.reference, args.upstream
     os.makedirs(args.out, exist_ok=True)
