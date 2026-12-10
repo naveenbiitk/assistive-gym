@@ -363,19 +363,22 @@ def check_forces(out, variant, seeds=range(100), steps=200, prefix='forces', ref
         summarize_replay(out, variant)
 
 
+def geom_type_name(m, g):
+    return mujoco.mjtGeom(int(m.geom_type[g])).name.replace('mjGEOM_', '').lower()
+
+
 def check_pairs(out, variant, seeds=range(100), steps=200):
     """Contacts per geom pair on the human by geom type: the forces protocol (random actions, every substep), counting
     for each robot/tool-human geom pair in contact how many contacts MuJoCo made for it. Shows which colliders give
     more than one contact with and without multi-contact CCD (review finding 3)."""
     env = ScratchItchJacoEnv()
-    m = env.sim.model
-    tname = lambda g: mujoco.mjtGeom(int(m.geom_type[g])).name.replace('mjGEOM_', '').lower()
-    human = set(env.human_geoms)
     hist = Counter()        # (robot/tool geom type, human geom type, contacts in the pair) -> pair-substeps
     multi = Counter()       # (robot/tool geom, human geom) with 2 or more contacts -> pair-substeps
     for s in seeds:
         env.reset(seed=s)
         after_reset(env, variant)
+        m = env.sim.model          # one model per gender
+        human = set(env.human_geoms)
         actions = np.random.RandomState(s).uniform(-1, 1, size=(steps, 7)).astype(np.float32)
         try:
             for k in range(steps):
@@ -384,7 +387,7 @@ def check_pairs(out, variant, seeds=range(100), steps=200):
                 for sub in env.sim._card81_substeps:
                     for (g1, g2), cnt in sub['pairs'].items():
                         hg, og = (g1, g2) if g1 in human else (g2, g1)
-                        hist[(tname(og), tname(hg), cnt)] += 1
+                        hist[(geom_type_name(m, og), geom_type_name(m, hg), cnt)] += 1
                         if cnt >= 2:
                             multi[(m.geom(og).name or m.body(int(m.geom_bodyid[og])).name,
                                    m.geom(hg).name or m.body(int(m.geom_bodyid[hg])).name)] += 1
