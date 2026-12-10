@@ -21,10 +21,12 @@ reference:
   static. ``limit_scale`` shrinks the arm, neck and head joint limits and the seated pose is
   clipped to them;
 * reset: random gender and impairment, seated pose, end effector sent by IK to
-  (-0.6, 0, 0.8) +- 5 cm with 5 cm clearance from the human, random target on the
-  right upper arm or forearm. When the IK target is out of reach the arm starts at the
-  closest pose that keeps the clearance; no pose without it is ever used
-  (:class:`InitialPoseError`).
+  (-0.6, 0, 0.8) +- 5 cm, random target on the right upper arm or forearm. Of the IK
+  restarts' solutions the reset prefers one without contact with the person, then one that
+  reaches the target, then one that keeps the whole robot 5 cm from the person, then the
+  closest to the target (:meth:`ScratchItchEnv._initial_pose`). The moving arm and the tool
+  always keep 5 cm and nothing touches the wheelchair; with no such solution the reset
+  raises :class:`InitialPoseError`.
 
 Differences are listed in docs/mujoco-migration.md.
 """
@@ -192,21 +194,58 @@ class ScratchItchEnv(AssistiveMujocoEnv):
         return dict(floor_friction=float(floor_friction), gender=str(gender), impairment=str(impairment),
                     limit_scale=float(limit_scale), strength=float(strength), tremors=tremors, skin_value=float(value))
 
-    def _clear_of_scene(self, q) -> bool:
-        """Collision test for an initial pose (the fork's card #44 rule): robot and tool keep
-        ``human_clearance`` from the human and do not touch the furniture.
+    def _initial_pose_clearance(self, q):
+        """Collision test for an initial pose. ``None``: the pose is never used. Otherwise the
+        whole robot's and tool's clearance from the person, up to ``human_clearance`` (negative:
+        penetration depth), for :meth:`_initial_pose`'s ranking.
 
-        The robot's mount, base, link 1 and link 2 (``Jaco.mount_bodies``) are left out of
-        the human clearance: they only turn about the base's vertical axis, so no pose moves
-        them away from the person. With upstream's seated pose clipped by ``limit_scale``
-        below 90/128 (the elbow cannot bend to 90 degrees), the right hand can sit within
-        5 cm of (or inside) them whatever the arm does (card #85; 6 of seeds 0-39); those
-        resets start that way, as upstream's do (its check is contact only and keeps the last
-        pose), and report the whole robot's clearance in ``info['human_clearance']``."""
-        geoms = self.robot_moving_geoms + self.tool_geoms
-        if self.sim.min_distance(geoms, self.human_geoms, self.human_clearance) < self.human_clearance:
-            return False
-        return self.sim.min_distance(self.robot_geoms + self.tool_geoms, self.furniture_geoms, 1e-3) > 0.0
+        Never used: the moving arm (links 3-7, gripper) or the tool within ``human_clearance``
+        (5 cm, the fork's card #44 rule) of the person, or any part of the robot or tool
+        touching the furniture. The clearance includes the mount, base, link 1 and link 2
+        (``Jaco.mount_bodies``); above 0 the robot is clear of the person, upstream's own test
+        (``get_closest_points(human, distance=0)`` on every robot link). Needs the kinematics
+        of ``q`` (the IK solver leaves them)."""
+        if self.sim.min_distance(self.robot_moving_geoms + self.tool_geoms, self.human_geoms,
+                                 self.human_clearance) < self.human_clearance:
+            return None
+        if self.sim.min_distance(self.robot_geoms + self.tool_geoms, self.furniture_geoms, 1e-3) <= 0.0:
+            return None
+        # the moving arm keeps >= human_clearance here, so this is the whole robot's clearance up to it
+        return self.sim.min_distance(self.robot_mount_geoms, self.human_geoms, self.human_clearance)
+
+    def _initial_pose(self, target_pos, target_quat):
+        """Upstream's ``ik_random_restarts`` with the fork's clearance (card #85 review, finding 1).
+
+        Every IK restart's solution that :meth:`_initial_pose_clearance` allows is ranked by,
+        in order: no contact with the person (upstream counts an IK success only without any
+        contact), target reached, the whole robot's clearance from the person up to 5 cm (with
+        contact: the smallest penetration), closeness to the target. The search stops at the
+        first solution that reaches the target with the whole robot 5 cm away. With upstream's
+        seated pose clipped by ``limit_scale`` below 90/128 (the elbow cannot bend to 90
+        degrees) the right hand rests next to the Jaco's link 1 and link 2; link 2 turns about
+        joint 2, whose axis is horizontal, so many arm poses move it away, but on some seeds
+        none that reaches the target keeps it 5 cm away, and on a few the hand is inside link 1
+        (which only turns about the vertical joint-1 axis) whatever the arm does. Those resets
+        start closer, and ``info['human_clearance']`` reports the whole robot's clearance.
+
+        Returns (reached, q or None, restarts used); the model holds q's kinematics (or the
+        entry pose when q is None)."""
+        q_entry = self.sim.data.qpos[self.robot_qadr].copy()
+        best_key, best_q, best_reached, used = None, None, False, 0
+        for used, q, reached, err in self.ik.solutions(self.np_random, target_pos, target_quat,
+                                                       max_restarts=self.ik_max_restarts,
+                                                       success_threshold=self.ik_success_threshold):
+            clearance = self._initial_pose_clearance(q)
+            if clearance is None:
+                continue
+            key = (clearance > 0.0, reached, min(clearance, self.human_clearance), -err)
+            if best_key is None or key > best_key:
+                best_key, best_q, best_reached = key, q.copy(), reached
+            if reached and clearance >= self.human_clearance:
+                break
+        self.sim.data.qpos[self.robot_qadr] = q_entry if best_q is None else best_q
+        mujoco.mj_kinematics(self.sim.model, self.sim.data)
+        return best_reached, best_q, used
 
     def reset(self, *, seed=None, options=None):
         super().reset(seed=seed, options=options)
@@ -238,21 +277,19 @@ class ScratchItchEnv(AssistiveMujocoEnv):
         # initial robot pose (ScratchItchEnv.reset -> init_robot_pose -> ik_random_restarts)
         target_ee_pos = np.array([-0.6, 0, 0.8]) + self.np_random.uniform(-0.05, 0.05, size=3)
         target_ee_quat = quat_from_euler(self.robot.toc_ee_orient_rpy[self.task])
-        self.ik_success, q, self.ik_restarts = self.ik.random_restarts(
-            self.np_random, target_ee_pos, target_ee_quat, max_restarts=self.ik_max_restarts,
-            success_threshold=self.ik_success_threshold, accept=self._clear_of_scene)
+        self.ik_success, q, self.ik_restarts = self._initial_pose(target_ee_pos, target_ee_quat)
         if q is None:
-            # Every restart's solution touched the wheelchair or came within human_clearance of
-            # the person. Never start in (or next to) contact. Not expected: on the 125 targets
-            # of seeds 0-999 the arm cannot reach, 98-100 of 100 restart solutions pass this
-            # test (card #67 run 4).
+            # Every restart's solution touched the wheelchair or brought the moving arm or the
+            # tool within human_clearance of the person. Not expected: on the 125 targets of
+            # seeds 0-999 the arm cannot reach, 98-100 of 100 restart solutions pass this test
+            # (card #67 run 4).
             raise InitialPoseError('reset: no initial arm pose out of %d IK restarts keeps %.2f m from the '
                                    'person and clear of the wheelchair (target %s)'
                                    % (self.ik_max_restarts, self.human_clearance, np.round(target_ee_pos, 4)))
         self.target_ee_pos = target_ee_pos
         d.qpos[self.robot_qadr] = q
         mujoco.mj_kinematics(m, d)
-        # clearance of the whole robot and tool, mount included (see _clear_of_scene)
+        # clearance of the whole robot and tool, mount included (see _initial_pose)
         self.init_human_clearance = self.sim.min_distance(self.robot_geoms + self.tool_geoms, self.human_geoms, 1.0)
         d.qvel[:] = 0
         d.ctrl[self.robot_actuators] = q  # servos hold the initial pose

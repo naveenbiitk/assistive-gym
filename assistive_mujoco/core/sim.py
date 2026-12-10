@@ -8,7 +8,7 @@ object and the unit tests read them back from the model.
 
 A GPU backend (MJX, Warp) can later implement the same small interface.
 """
-from typing import Iterable, List, Optional, Sequence, Tuple
+from typing import Callable, Iterable, List, Optional, Sequence, Tuple
 
 import numpy as np
 import mujoco
@@ -31,6 +31,9 @@ class Simulator:
         self.n_substeps = int(n_substeps)
         self._closed = False
         self._force = np.zeros(6)
+        # optional, for measurements: called after every physics substep, when data.contact and
+        # data.efc_force hold the contacts and forces that acted during that substep
+        self.on_substep: Optional[Callable[[], None]] = None
         self.apply_settings()
 
     # ------------------------------------------------------------------ settings
@@ -63,7 +66,9 @@ class Simulator:
 
     def step(self, ctrl: Optional[np.ndarray] = None):
         """One control step: hold ``ctrl`` for ``n_substeps`` physics steps, then recompute
-        positions, velocities, contacts and contact forces for the new state."""
+        positions, velocities, contacts and contact forces for the new state. Contact forces
+        read after this are those of the new state (the ones the next substep applies), not
+        the ones that acted during the substeps; :attr:`on_substep` sees those."""
         self._assert_open()
         self.check_settings()
         if ctrl is not None:
@@ -71,6 +76,8 @@ class Simulator:
         bad = self.data.warning[mujoco.mjtWarning.mjWARN_BADQACC].number
         for _ in range(self.n_substeps):
             mujoco.mj_step(self.model, self.data)
+            if self.on_substep is not None:
+                self.on_substep()
         if self.data.warning[mujoco.mjtWarning.mjWARN_BADQACC].number != bad:
             # MuJoCo has already reset the state; continuing would hide a physics failure
             raise SimulationUnstable('MuJoCo reported unstable accelerations at time %.4f' % self.data.time)
