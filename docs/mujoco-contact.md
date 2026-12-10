@@ -220,23 +220,23 @@ python tools/card81_contact_checks.py --out runs/<new> --only forces,replay,touc
 first folder that has each file: run 3's upstream forces and touch, run 2's upstream probe. The
 upstream side, with the exact commands, is in the hub folder's `README.md`.
 
-## 7. Known issue: card #85's clamp test fails with this card's friction
+## 7. The joint clamp under contact
 
-On fork `main` `56f43c5` (card #81 run 2 and card #85 run 4 merged) one test fails:
+On fork `main` `56f43c5` (card #81 run 2 and card #85 run 4 merged) one test failed:
 `tests/mujoco/test_upstream_physics.py::test_clamped_arm_under_gravity_sinks_and_never_rises[0.6]`.
-The hand rises 11.5 mm above its start against the test's 10 mm bound. Card #85 run 4 wrote the
-test on a branch that still had friction 1.0, where the rise is 2.9 mm.
+* The hand rose 11.5 mm above its start against the test's 10 mm bound; with friction 1.0 it rises 2.9 mm.
+* Card #85 fixed the test on `main` (`fd7b02d`): it now switches contacts off and checks the clamp
+  alone, and it passes.
 
-Card #81 run 3 found where the rise comes from. The script and its output are in the hub's
-`port-r3/clamp-contact-rise/`.
-* The arm, with gravity on, falls onto Jaco links 1 and 2 at the mount (14–31 N).
-* The clamp holds a joint at its limit while the contact pushes the arm, and the arm springs up.
-* Without the clamp there is no rise, at either friction. Without the robot's contacts there is
-  none either.
+Card #81 run 3 looked at the same rise from the other side. The script and its output are in the
+hub's `port-r3/clamp-contact-rise/`.
+* The arm, with gravity on, falls onto Jaco links 1 and 2 at the mount (14–31 N). It springs up
+  while the clamp holds a joint at its limit.
+* With the clamp off and contacts on there is no rise, at either friction. With contacts off
+  there is none either (card #85's finding).
 
-So the clamp adds energy when a contact pushes a clamped joint, and the lower friction makes
-that larger. Upstream's `enforce_joint_limits` resets the joint the same way, with zero
-velocity. Whether upstream's arm also rises in this setup was not measured.
-
-The friction stays at upstream's 0.25, and card #85's test is left as it is. The fix is a
-follow-up card, #109 in the research hub.
+So the rise needs both: a contact pushing a clamped joint. The lower friction makes it larger.
+Upstream's `enforce_joint_limits` resets the joint the same way, with zero velocity. Whether
+upstream's arm also rises in this setup was not measured. The test with contacts off no longer
+covers this case, so it is a follow-up: card #109 in the research hub. The friction stays at
+upstream's 0.25.
