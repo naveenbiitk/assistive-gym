@@ -143,6 +143,7 @@ class ScratchItchEnv(AssistiveMujocoEnv):
         self.servo_ids = np.concatenate([self.robot_actuators, self.human_actuators])
         self.servo_dofs = np.array([m.jnt_dofadr[m.actuator_trnid[a, 0]] for a in self.servo_ids])
         self.servo_rate = np.zeros(m.nu)
+        self._servo_unit = None
         if self.gender not in self._posers:
             self._posers[self.gender] = human_mod.SeatedPoser(self.gender, m, RIGHT_ARM_JOINTS)
         self.poser = self._posers[self.gender]

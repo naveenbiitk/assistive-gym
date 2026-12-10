@@ -70,6 +70,7 @@ class AssistiveMujocoEnv(gym.Env):
         self._sims: Dict[str, Simulator] = {}
         self.sim: Optional[Simulator] = None
         self.ik = None  # a task's IK solver; it refers to the current simulator's model and data
+        self._servo_unit = None
         self.iteration = 0
         self.task_success = 0
         self._closed = False
@@ -169,9 +170,15 @@ class AssistiveMujocoEnv(gym.Env):
         ids = self.servo_ids
         if len(ids) == 0:
             return
-        full_m = np.zeros((m.nv, m.nv))
-        mujoco.mj_fullM(m, d, full_m)
-        inertia = 1.0 / np.diag(np.linalg.inv(full_m))[self.servo_dofs]
+        # (M^-1)_jj from MuJoCo's own factorisation of M (mj_solveM on unit vectors). Not
+        # numpy.linalg.inv: its multithreaded BLAS made SubprocVecEnv workers 25x slower (card #85 log).
+        unit = self._servo_unit
+        if unit is None or unit.shape[1] != m.nv:
+            unit = self._servo_unit = np.zeros((len(ids), m.nv))
+            unit[np.arange(len(ids)), self.servo_dofs] = 1.0
+        solved = np.zeros_like(unit)
+        mujoco.mj_solveM(m, d, solved, unit)
+        inertia = 1.0 / solved[np.arange(len(ids)), self.servo_dofs]
         kv = self.SERVO_DAMPING * inertia / self.time_step
         kp = self.servo_rate[ids] * kv
         m.actuator_gainprm[ids, 0] = kp
