@@ -15,6 +15,8 @@ Writes into --out:
   resets.csv     per seed (0-999): draws, IK success, whole-robot, moving-arm, link 1 and link 2 clearance from the
                  person, force in the reset state, reset time
   resets_summary.txt
+  friction.txt   geom frictions, the friction of the reset state's hand-robot contacts, and upstream's per-link
+                 friction from card #84's bodies.csv (needs --reference)
   speed.txt      single-process steps per second, random actions incl. resets (same protocol as card #67)
   response.txt   free-space arm response vs upstream (card #84's arm_response.csv, --reference or
                  $ASSISTIVE_UPSTREAM_REFERENCE) for the port, the port with Bullet's robot inertias,
@@ -408,6 +410,49 @@ def check_resets(out, seeds=range(1000)):
     _w(out, 'resets_summary.txt', lines)
 
 
+# --------------------------------------------------------------------------- friction
+def check_friction(out, seed=0):
+    """Sliding friction of the port's geoms, of a compiled hand-robot contact (seed 0 starts
+    with the hand touching link 1), and upstream's per-link lateral friction from card #84's
+    bodies.csv (Bullet combines a pair as the product, btManifoldResult::calculateCombinedFriction)."""
+    env = ScratchItchJacoEnv()
+    env.reset(seed=seed)
+    m, d = env.sim.model, env.sim.data
+    groups = dict(robot=env.robot_geoms, tool=env.tool_geoms, human=env.human_geoms, furniture=env.furniture_geoms,
+                  floor=[env.floor_geom])
+    lines = ['# port (MuJoCo %s): geom friction (sliding, torsional, rolling), condim; seed %d reset' % (
+        mujoco.__version__, seed)]
+    for name, geoms in groups.items():
+        vals = sorted({(tuple(np.round(m.geom_friction[g], 6)), int(m.geom_condim[g]), int(m.geom_priority[g]))
+                       for g in geoms})
+        lines.append('%s (%d geoms): %s' % (name, len(geoms), '; '.join('friction %s condim %d priority %d' % v
+                                                                         for v in vals)))
+    pairs = []
+    for i in range(d.ncon):
+        c = d.contact[i]
+        g1, g2 = int(c.geom1), int(c.geom2)
+        if (g1 in env.human_geoms) != (g2 in env.human_geoms) and ({g1, g2} & set(env.robot_geoms + env.tool_geoms)):
+            name = lambda g: mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_BODY, m.geom_bodyid[g])
+            pairs.append('%s - %s: contact friction %s, dist %.4f m' % (name(g1), name(g2), np.round(c.friction[:3], 6),
+                                                                       c.dist))
+    lines.append('contacts between the person and the robot or tool in the reset state: %d' % len(pairs))
+    lines += ['  ' + p for p in pairs]
+    env.close()
+    ref = os.path.join(REFERENCE or '', 'bodies.csv')
+    if REFERENCE and os.path.exists(ref):
+        with open(ref) as f:
+            rows = [r for r in csv.DictReader(f) if r['seed'] == '0']
+        lines.append('# upstream fb799c3 (card #84 bodies.csv, seed 0): lateral, rolling, spinning friction per body')
+        for body in sorted({r['body'] for r in rows}):
+            vals = sorted({(r['lateral_friction'], r['rolling_friction'], r['spinning_friction']) for r in rows
+                           if r['body'] == body})
+            lines.append('%s: %s' % (body, '; '.join('lateral %s rolling %s spinning %s' % v for v in vals)))
+        lines.append('# Bullet pair friction = product of the two (Zackory bullet3 0e932fd, '
+                     'src/BulletCollision/CollisionDispatch/btManifoldResult.cpp:56-66, used at line 139): '
+                     'robot, tool or human pairs 0.5 x 0.5 = 0.25')
+    _w(out, 'friction.txt', lines)
+
+
 # --------------------------------------------------------------------------- speed
 def check_speed(out, n_steps=2000):
     env = ScratchItchJacoEnv()
@@ -629,6 +674,7 @@ def check_upstream_forces(out):
 
 CHECKS = dict(masses=check_masses, inertia=check_inertia, gravity=check_gravity, servo=check_servo, chatter=check_chatter,
               forces=check_forces, resets=check_resets, speed=check_speed, response=check_response,
+              friction=check_friction,
               upstream_forces=check_upstream_forces)
 
 

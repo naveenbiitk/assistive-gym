@@ -43,10 +43,13 @@ REQUIRED_REACHED = set(IK_SEEDS) - REFERENCE_UNREACHED     # 36 targets
 
 # Upstream's seated pose is clipped to the joint limits that limit_scale shrinks (card #85). Below a
 # limit_scale of 90/128 (elbow range -128 s degrees) the right elbow cannot bend to 90 degrees and the
-# hand can sit within 5 cm of, or inside, the robot's mount and first two links, which no arm pose
-# moves away. On seeds 0-39: seeds 0, 16, 20, 27, 30 (limit_scale 0.52-0.56, hand 1.6-4.0 cm inside)
-# and 6 (0.685, 4.9 cm away).
-MOUNT_CONFLICT_SEEDS = {0, 6, 16, 20, 27, 30}
+# hand rests next to the Jaco's link 1 and link 2. The reset then ranks the IK solutions (no contact,
+# target reached, whole-robot clearance; card #85 review, finding 1). On seeds 0-39 the whole robot
+# still comes within 5 cm of the hand on MOUNT_CONFLICT_SEEDS, and the hand touches link 1 on
+# MOUNT_CONTACT_SEEDS: no restart's solution is contact-free there. (Run 2's rule, without the
+# ranking, also left seed 6 at 4.9 cm.)
+MOUNT_CONFLICT_SEEDS = {0, 16, 20, 27, 30}
+MOUNT_CONTACT_SEEDS = {0, 16, 20, 27, 30}
 ELBOW_CLIP_SCALE = 90.0 / 128.0
 
 
@@ -54,14 +57,15 @@ def test_initial_pose_ik_reaches_target_and_keeps_clearance(shared_env):
     """Every reset, whether the IK reached its target or not, keeps 5 cm between the moving
     part of the robot (links 3-7, gripper, tool) and the person, and does not touch the
     wheelchair. The whole robot keeps the clearance, and nothing touches the person, except
-    on the seeds where the seated pose itself puts the hand at the robot's mount
-    (MOUNT_CONFLICT_SEEDS, all 'limits' with limit_scale < 90/128; reported in info). The IK
-    reaches (position and orientation within the 1 cm / 0.01 success threshold) every target
-    in REQUIRED_REACHED."""
+    on the seeds where the seated pose puts the hand next to the robot's shoulder
+    (MOUNT_CONFLICT_SEEDS, all 'limits' with limit_scale < 90/128; reported in info), where
+    only link 1 or link 2 come closer. The IK reaches (position and orientation within the
+    1 cm / 0.01 success threshold) every target in REQUIRED_REACHED."""
     env = shared_env
     target_quat = quat_from_euler(env.robot.toc_ee_orient_rpy['scratch_itch'])
     reached = set()
     conflicts = set()
+    contacts = set()
     for seed in IK_SEEDS:
         _, info = env.reset(seed=seed)
         assert np.all(np.abs(env.target_ee_pos - [-0.6, 0, 0.8]) <= 0.05)
@@ -74,6 +78,8 @@ def test_initial_pose_ik_reaches_target_and_keeps_clearance(shared_env):
             conflicts.add(seed)
             assert info['impairment'] == 'limits' and info['limit_scale'] < ELBOW_CLIP_SCALE, (seed, info)
             assert env.sim.min_distance(env.robot_mount_geoms, env.human_geoms, 1.0) == pytest.approx(whole)
+            if whole <= 0:
+                contacts.add(seed)
         else:
             assert env.total_force_on_human == 0.0 and env.tool_force == 0.0, seed
         pos, quat = env.sim.site_pose(env.ee_site)
@@ -84,6 +90,43 @@ def test_initial_pose_ik_reaches_target_and_keeps_clearance(shared_env):
             reached.add(seed)
     assert REQUIRED_REACHED <= reached, 'required targets not reached: %s' % sorted(REQUIRED_REACHED - reached)
     assert conflicts == MOUNT_CONFLICT_SEEDS
+    assert contacts == MOUNT_CONTACT_SEEDS
+
+
+def test_initial_pose_prefers_contact_free_then_reached_then_clearance(env, monkeypatch):
+    """The ranking of ScratchItchEnv._initial_pose on made-up IK solutions: a contact-free pose
+    beats one that reaches the target with contact; among those that touch, the smallest
+    penetration wins; the search stops at the first solution that reaches the target with
+    the whole robot 5 cm away; a rejected pose (None) is never used."""
+    env.reset(seed=1)
+
+    def run(candidates):
+        # candidates: (reached, error, clearance or None); q encodes the index
+        def solutions(rng, target_pos, target_quat, max_restarts, success_threshold):
+            for i, (reached, err, _) in enumerate(candidates):
+                yield i + 1, np.full(7, float(i)), reached, err
+        monkeypatch.setattr(env.ik, 'solutions', solutions)
+        monkeypatch.setattr(env, '_initial_pose_clearance', lambda q: candidates[int(q[0])][2])
+        reached, q, used = env._initial_pose(np.zeros(3), np.array([1.0, 0, 0, 0]))
+        return reached, (None if q is None else int(q[0])), used
+
+    assert run([(True, 0.001, -0.01), (False, 0.2, 0.001)]) == (False, 1, 2)       # contact-free first
+    assert run([(True, 0.001, 0.01), (False, 0.001, 0.06)]) == (True, 0, 2)        # then reached
+    assert run([(True, 0.002, -0.03), (True, 0.001, -0.04)]) == (True, 0, 2)       # least penetration
+    assert run([(True, 0.002, 0.02), (True, 0.009, 0.05), (True, 0.0, 0.05)]) == (True, 1, 2)   # stop at 5 cm
+    assert run([(True, 0.0, None), (False, 0.3, 0.05)]) == (False, 1, 2)          # None is never used
+    assert run([(True, 0.0, None)]) == (False, None, 1)
+
+
+def test_reset_avoids_contact_when_an_ik_solution_allows_it(shared_env):
+    """Seed 874 (limits, limit_scale 0.60): card #85 run 2's rule took the first reaching
+    solution that kept the moving arm 5 cm away, with link 2 0.4 mm inside the hand (Codex
+    review, finding 1). A contact-free solution that reaches the target exists and is used."""
+    env = shared_env
+    _, info = env.reset(seed=874)
+    assert info['impairment'] == 'limits' and info['ik_success']
+    assert info['human_clearance'] > 0.0
+    assert env.total_force_on_human == 0.0
 
 
 def test_ik_fallback_is_the_closest_accepted_pose(shared_env):
@@ -126,7 +169,7 @@ def test_ik_without_an_accepted_pose_returns_none(shared_env):
 
 def test_reset_refuses_to_start_without_clearance(env, monkeypatch):
     """If no IK solution keeps the clearance, reset() raises instead of starting near the person."""
-    monkeypatch.setattr(env, '_clear_of_scene', lambda q: False)
+    monkeypatch.setattr(env, '_initial_pose_clearance', lambda q: None)
     with pytest.raises(InitialPoseError):
         env.reset(seed=0)
 
@@ -170,3 +213,23 @@ def test_1000_random_steps(env):
             env.reset()
             episodes += 1
     assert episodes == 5
+
+
+def test_substep_hook_sees_the_forces_of_every_substep(shared_env):
+    """Simulator.on_substep runs once per physics substep (5 per control step). Seed 0 starts
+    with the hand touching link 1 (MOUNT_CONTACT_SEEDS): the first substep applies the reset
+    state's force, and the contact is pushed apart within the first control step, so the
+    end-of-step sample alone would miss it (card #85 review, finding 2)."""
+    env = shared_env
+    env.reset(seed=0)
+    reset_force = env.total_force_on_human
+    assert reset_force > 0
+    seen = []
+    env.sim.on_substep = lambda: seen.append(env.get_total_force()[0])
+    try:
+        env.step(np.zeros(env.action_robot_len))
+    finally:
+        env.sim.on_substep = None
+    assert len(seen) == env.n_substeps == 5
+    assert seen[0] == pytest.approx(reset_force, rel=0.05)
+    assert max(seen) > env.total_force_on_human
