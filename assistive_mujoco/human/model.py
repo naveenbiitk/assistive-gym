@@ -1,0 +1,471 @@
+"""The full capsule human of upstream Assistive Gym (card #69): sizes, impairments, control.
+
+Upstream (``Healthcare-Robotics/assistive-gym`` ``fb799c3``) splits its human into
+``human_creation.py`` (the body, from gender, mass, radius and height scales and the joint-limit
+scale), ``agents/human.py`` (``Human``: the draws of ``init``, ``setup_joints``, the realistic arm
+limits) and the human's branch of ``env.py`` ``AssistiveEnv.take_step``. This module is the MuJoCo
+side of all three for any task; ``human/human.py`` attaches the body to a scene and poses it.
+
+* Body: :class:`BodySize` (upstream ``create_human``'s ``mass``, ``radius_scale``,
+  ``height_scale``) and :func:`human_spec`, which builds the jointed human in code from
+  :mod:`assistive_mujoco.human.params` (the numbers of ``human_creation.py``). The default size is
+  the committed asset ``assets/human/human_<gender>.xml`` (a test checks they are the same model).
+* Draws: :func:`draw_human` makes ``Human.init``'s draws (gender, impairment, ``limit_scale``,
+  ``strength``, tremors) and ``create_human``'s skin colour in upstream's order, from any NumPy
+  generator. With ``np.random.RandomState(seed)`` it reproduces upstream's values exactly (test
+  against card #69's upstream record).
+* Static joints: :func:`static_joint_indices` is ``Human.setup_joints``'s rule for which joints
+  become static (mass 0 upstream; welded in the port, see ``human/human.py``).
+* Control: :class:`HumanController` drives the live joints as upstream does: position servos
+  (Bullet's position motor, emulated as in ``tasks/base.py``), the tremor's alternating targets,
+  the action rule of ``take_step`` for a controllable human and its action space, upstream's joint
+  clamp after every physics substep, and ``Human.enforce_realistic_joint_limits`` with the fork's
+  NumPy evaluation of ``realistic_arm_limits_model.h5`` (``assistive_gym/envs/arm_limits_model.py``,
+  loaded by file path so the PyBullet package is not imported). Torque control is an addition the
+  card asked for; upstream has position control only.
+"""
+import colorsys
+import importlib.util
+import os
+from dataclasses import dataclass, field
+from typing import Dict, Iterable, List, Optional, Sequence, Tuple
+
+import numpy as np
+import mujoco
+from gymnasium import spaces
+
+from ..core.scene import ASSET_DIR
+from .builder import DEFAULT_SKIN_RGBA, build_human_spec
+from .params import HumanParams, human_params
+
+PREFIX = 'human/'
+GENDERS = ('male', 'female')
+IMPAIRMENTS = ('none', 'limits', 'weakness', 'tremor')
+DEFAULT_MASS = {'male': 78.4, 'female': 62.5}   # config.ini [human_male] / [human_female]
+
+# upstream agents/human.py index lists (PyBullet joint indices of the reference human)
+JOINT_GROUP_INDICES: Dict[str, Tuple[int, ...]] = {
+    'right_arm': tuple(range(0, 10)),
+    'left_arm': tuple(range(10, 20)),
+    'head': (20, 21, 22, 23),
+    'right_leg': tuple(range(28, 35)),
+    'left_leg': tuple(range(35, 42)),
+}
+HEAD_LINK = 23                 # upstream Human.head; a tremor of a human whose controllable joints
+                               # include index 23 is drawn in +-20 degrees, otherwise +-10
+ALL_JOINT_INDICES = tuple(j for j in range(42) if j != 24)   # 24 is upstream's fixed joint (stomach)
+
+# upstream Human defaults (agents/human.py): take_step's gain and force for a human in env.agents
+MOTOR_GAIN = 0.05
+MOTOR_FORCE = 1.0
+PYBULLET_TIMESTEP = 0.02       # Bullet position gain is per physics step (see tasks/base.py set_servo_gains)
+ACTION_MULTIPLIER = 0.05       # env.take_step's action_multiplier (a Human has no extra multiplier)
+FRAME_SKIP = 5
+
+ARM_LIMITS_MODEL_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+                                     'assistive_gym', 'envs', 'arm_limits_model.py')
+ARM_LIMITS_WEIGHTS = os.path.join(os.path.dirname(ARM_LIMITS_MODEL_FILE), 'assets', 'realistic_arm_limits_model.h5')
+
+
+# --------------------------------------------------------------------------- joints
+def joint_names_by_index() -> Dict[int, str]:
+    """Upstream joint index -> joint name (``j_right_elbow`` and so on); the same for both genders."""
+    return {j.pybullet_index: j.name for b in human_params('male').bodies for j in b.joints}
+
+
+def joint_index_by_name() -> Dict[str, int]:
+    return {v: k for k, v in joint_names_by_index().items()}
+
+
+def group_joints(*groups: str) -> Tuple[str, ...]:
+    """Joint names of upstream's index lists, in upstream's order, e.g. ``group_joints('right_arm')``."""
+    names = joint_names_by_index()
+    return tuple(names[i] for g in groups for i in JOINT_GROUP_INDICES[g])
+
+
+def static_joint_indices(controllable_joint_indices: Iterable[int], impairment: str, controllable: bool,
+                         reactive_force: Optional[float], use_static_joints: bool = True) -> List[int]:
+    """Joints ``Human.setup_joints`` makes static (``changeDynamics(mass=0)``), as upstream decides:
+    none without ``use_static_joints``; otherwise every joint outside the controllable ones, and the
+    controllable ones too when the human has no tremor, no reactive force and is not controllable
+    (nothing would drive them)."""
+    if not use_static_joints:
+        return []
+    ctrl = set(controllable_joint_indices)
+    nothing_drives = impairment != 'tremor' and reactive_force is None and not controllable
+    return [j for j in ALL_JOINT_INDICES if j not in ctrl or nothing_drives]
+
+
+def live_joints(controllable_joints: Sequence[str], impairment: str, controllable: bool,
+                reactive_force: Optional[float], use_static_joints: bool = True) -> Tuple[str, ...]:
+    """Names of the joints that stay live after ``setup_joints`` (the complement of
+    :func:`static_joint_indices`), in upstream index order. A task builds its model with these live
+    and the others welded; where the answer depends on the impairment (Feeding and Drinking keep the
+    head live only with a tremor) it needs one model per case."""
+    idx = joint_index_by_name()
+    names = joint_names_by_index()
+    static = set(static_joint_indices([idx[n] for n in controllable_joints], impairment, controllable,
+                                      reactive_force, use_static_joints))
+    return tuple(names[j] for j in ALL_JOINT_INDICES if j not in static)
+
+
+# --------------------------------------------------------------------------- body
+@dataclass(frozen=True)
+class BodySize:
+    """Upstream ``create_human(mass, radius_scale, height_scale)``. ``mass`` None is the gender's
+    default (78.4 kg male, 62.5 kg female, config.ini). Upstream applies ``radius_scale`` to every
+    capsule and sphere radius and to the radius-dependent offsets, ``height_scale`` to lengths and
+    heights; the head mesh keeps its 0.89 scale."""
+    mass: Optional[float] = None
+    radius_scale: float = 1.0
+    height_scale: float = 1.0
+
+    def resolved_mass(self, gender: str) -> float:
+        return float(self.mass) if self.mass is not None else DEFAULT_MASS[gender]
+
+    def is_default(self, gender: str) -> bool:
+        return (self.resolved_mass(gender) == DEFAULT_MASS[gender] and self.radius_scale == 1.0
+                and self.height_scale == 1.0)
+
+    def key(self, gender: str) -> tuple:
+        return (self.resolved_mass(gender), float(self.radius_scale), float(self.height_scale))
+
+
+DEFAULT_SIZE = BodySize()
+HEAD_MESHDIR = os.path.join(ASSET_DIR, 'human', 'meshes')
+
+
+def head_mesh_files(gender: str) -> Tuple[List[str], str]:
+    """The generated head meshes (convex collision parts in order, visual mesh), file names in
+    :data:`HEAD_MESHDIR`."""
+    stem = 'head_%s_collision_' % gender
+    parts = sorted((f for f in os.listdir(HEAD_MESHDIR) if f.startswith(stem) and f.endswith('.obj')),
+                   key=lambda f: int(f[len(stem):-4]))
+    if not parts:
+        raise FileNotFoundError('no head meshes for %s in %s (run python -m assistive_mujoco.assets.build)'
+                                % (gender, HEAD_MESHDIR))
+    return parts, 'head_%s.obj' % gender
+
+
+def params_for(gender: str, size: Optional[BodySize] = None) -> HumanParams:
+    size = DEFAULT_SIZE if size is None else size
+    if gender not in GENDERS:
+        raise ValueError("gender must be 'male' or 'female', got %r" % (gender,))
+    return human_params(gender, mass=size.resolved_mass(gender), radius_scale=size.radius_scale,
+                        height_scale=size.height_scale)
+
+
+def human_spec(gender: str, size: Optional[BodySize] = None, limit_scale: float = 1.0,
+               rgba=DEFAULT_SKIN_RGBA) -> mujoco.MjSpec:
+    """The jointed human of this size at the zero pose, built in code (``human/builder.py``), with
+    absolute mesh paths so it can be attached to any scene. The chest is at upstream ``Human.init``'s
+    seated base position (0, 0.03, 0.89 male / 0.86 female)."""
+    parts, visual = head_mesh_files(gender)
+    spec = build_human_spec(params_for(gender, size), parts, visual, limit_scale=limit_scale, rgba=rgba,
+                            meshdir=HEAD_MESHDIR)
+    for m in spec.meshes:
+        if m.file and not os.path.isabs(m.file):
+            m.file = os.path.join(HEAD_MESHDIR, m.file)
+    spec.meshdir = ''
+    return spec
+
+
+# --------------------------------------------------------------------------- draws
+@dataclass
+class HumanDraws:
+    """What upstream ``Human.init`` and ``create_human`` draw for one reset."""
+    gender: str
+    impairment: str
+    limit_scale: float
+    strength: float
+    tremors: np.ndarray
+    skin_value: float = 0.6
+
+    def skin_rgb(self) -> Tuple[float, float, float]:
+        """``create_human``'s random skin colour: the HSV value of (0.8, 0.6, 0.4) replaced."""
+        h, s, _ = colorsys.rgb_to_hsv(0.8, 0.6, 0.4)
+        return colorsys.hsv_to_rgb(h, s, self.skin_value)
+
+
+def draw_human(rng, controllable_joint_indices: Sequence[int], gender: str = 'random',
+               impairment: str = 'random', skin_color: bool = True) -> HumanDraws:
+    """``Human.init`` (gender, impairment, limit_scale, strength, tremors), then ``create_human``'s
+    skin colour (``skin_color='random'``), in upstream's order and with upstream's distributions.
+    ``rng`` is any NumPy generator with ``choice`` and ``uniform`` (``self.np_random`` in a task;
+    ``np.random.RandomState(seed)`` reproduces upstream's draws for that seed). ``impairment`` is
+    'random', 'no_tremor' or one of :data:`IMPAIRMENTS`; ``gender`` 'random', 'male' or 'female'."""
+    if gender not in GENDERS:
+        if gender != 'random':
+            raise ValueError("gender must be 'random', 'male' or 'female', got %r" % (gender,))
+        gender = rng.choice(['male', 'female'])
+    if impairment == 'random':
+        impairment = rng.choice(['none', 'limits', 'weakness', 'tremor'])
+    elif impairment == 'no_tremor':
+        impairment = rng.choice(['none', 'limits', 'weakness'])
+    elif impairment not in IMPAIRMENTS:
+        raise ValueError('impairment must be random, no_tremor or one of %s, got %r' % (IMPAIRMENTS, impairment))
+    limit_scale = 1.0 if impairment != 'limits' else rng.uniform(0.5, 1.0)
+    strength = 1.0 if impairment != 'weakness' else rng.uniform(0.25, 1.0)
+    n = len(controllable_joint_indices)
+    if impairment != 'tremor':
+        tremors = np.zeros(n)
+    elif HEAD_LINK in controllable_joint_indices:
+        tremors = rng.uniform(np.deg2rad(-20), np.deg2rad(20), size=n)
+    else:
+        tremors = rng.uniform(np.deg2rad(-10), np.deg2rad(10), size=n)
+    value = rng.uniform(0.4, 0.8) if skin_color else 0.6
+    return HumanDraws(gender=str(gender), impairment=str(impairment), limit_scale=float(limit_scale),
+                      strength=float(strength), tremors=np.asarray(tremors, dtype=np.float64), skin_value=float(value))
+
+
+# --------------------------------------------------------------------------- realistic arm limits
+_ARM_LIMITS = None
+
+
+def arm_limits_model():
+    """The fork's NumPy evaluation of upstream's ``realistic_arm_limits_model.h5`` (a 4-64-64-64-1
+    MLP), loaded once per process. ``assistive_gym/envs/arm_limits_model.py`` is loaded by its file
+    path: importing it as a module of ``assistive_gym.envs`` would import the PyBullet envs."""
+    global _ARM_LIMITS
+    if _ARM_LIMITS is None:
+        spec = importlib.util.spec_from_file_location('_assistive_gym_arm_limits_model', ARM_LIMITS_MODEL_FILE)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _ARM_LIMITS = module.ArmLimitsModel(ARM_LIMITS_WEIGHTS)
+    return _ARM_LIMITS
+
+
+def arm_pose_features(shoulder_x: float, shoulder_y: float, shoulder_z: float, elbow: float, right: bool) -> np.ndarray:
+    """Upstream ``enforce_realistic_joint_limits``'s transform of (shoulder x, y, z, elbow) to the
+    model's input (the Matlab data's angles): ``tz, tx, ty, qe`` in upstream's names."""
+    s = -1.0 if right else 1.0
+    tz2 = (s * shoulder_x + 2 * np.pi) % (2 * np.pi)
+    tx2 = (shoulder_y + 2 * np.pi) % (2 * np.pi)
+    ty2 = s * shoulder_z
+    qe2 = (-elbow + 2 * np.pi) % (2 * np.pi)
+    return np.array([[tz2, tx2, ty2, qe2]])
+
+
+def arm_pose_valid(shoulder_x, shoulder_y, shoulder_z, elbow, right: bool) -> bool:
+    """Keras ``Sequential.predict_classes`` on the model: class 1 (valid pose) when the sigmoid
+    output is above 0.5 (Keras 2.3.0 source, card #84 ``keras_2.3.0_predict_classes.txt``)."""
+    proba = arm_limits_model().predict(arm_pose_features(shoulder_x, shoulder_y, shoulder_z, elbow, right))
+    return bool(proba[0, 0] > 0.5)
+
+
+# --------------------------------------------------------------------------- controller
+class HumanController:
+    """Runtime part of upstream ``agents/human.py`` ``Human`` for a scene built with
+    :func:`assistive_mujoco.human.human.add_human`: the live joints' servos, targets, limits.
+
+    ``controllable_joints`` are upstream's ``controllable_joint_indices`` (by name); every one must
+    be live in the model. ``controllable`` makes the human take actions (cooperative envs and
+    ``HumanTesting``). ``control`` is ``'position'`` (upstream: ``take_step`` adds ``0.05 x action``
+    to the measured angles five times, with upstream's limit rule, and position motors drive the
+    joints there) or ``'torque'`` (not upstream: the action times the force limit is the joint
+    torque).
+
+    Per reset, :meth:`reset` applies upstream's rules:
+
+    The servos are position actuators whose damping the env refreshes every control step as for the
+    robot (``AssistiveMujocoEnv.refresh_servo_damping``, Bullet's position motor emulated, card #85):
+    the env puts :attr:`actuator_ids` and :attr:`servo_rates` into its servo lists (position control
+    only; with torque control the actuators are plain motors).
+
+    * upstream adds the human to ``env.agents`` when it is controllable or has a tremor
+      (``env.py:130``); then ``take_step`` drives its motors with the human's ``motor_gains`` and
+      ``motor_forces`` (0.05, 1 by default; tasks change them) and ``enforce_joint_limits`` runs
+      after every physics substep (``Simulator.set_joint_clamp``);
+    * otherwise ``setup_joints``' reactive servos hold the start pose (gain ``reactive_gain``, force
+      ``reactive_force x strength``), or, without a reactive force, the joints are free (upstream
+      disables the motors);
+    * a controllable human with a shoulder among its controllable joints also gets
+      ``enforce_realistic_joint_limits`` after every substep (after the clamp, as upstream).
+    """
+
+    POSITION = 'position'
+    TORQUE = 'torque'
+
+    def __init__(self, model: mujoco.MjModel, controllable_joints: Sequence[str], controllable: bool = False,
+                 control: str = POSITION, prefix: str = PREFIX):
+        if control not in (self.POSITION, self.TORQUE):
+            raise ValueError("control must be 'position' or 'torque', got %r" % (control,))
+        self.controllable_joints = tuple(controllable_joints)
+        self.controllable = bool(controllable)
+        self.control = control
+        self.prefix = prefix
+        idx = joint_index_by_name()
+        self.controllable_indices = [idx[j] for j in self.controllable_joints]
+        self.model = model
+        name2id = lambda t, n: mujoco.mj_name2id(model, t, n)
+        J, A = mujoco.mjtObj.mjOBJ_JOINT, mujoco.mjtObj.mjOBJ_ACTUATOR
+        self.joint_ids = np.array([name2id(J, prefix + j) for j in self.controllable_joints], dtype=int)
+        missing = [j for j, i in zip(self.controllable_joints, self.joint_ids) if i < 0]
+        if missing:
+            raise KeyError('controllable joints not live in the model: %s' % missing)
+        self.actuator_ids = np.array([name2id(A, prefix + 'servo_' + j) for j in self.controllable_joints], dtype=int)
+        if np.any(self.actuator_ids < 0):
+            raise KeyError('live joints without a servo: %s'
+                           % [j for j, a in zip(self.controllable_joints, self.actuator_ids) if a < 0])
+        self.qadr = model.jnt_qposadr[self.joint_ids].copy()
+        self.dofadr = model.jnt_dofadr[self.joint_ids].copy()
+        # the realistic arm limit acts on one arm: the right one if its shoulder is controllable
+        self.arm_side = None
+        if 'j_right_shoulder_x' in self.controllable_joints:
+            self.arm_side = 'right'
+        elif 'j_left_shoulder_x' in self.controllable_joints:
+            self.arm_side = 'left'
+        if self.arm_side is not None:
+            names = ['j_%s_shoulder_x', 'j_%s_shoulder_y', 'j_%s_shoulder_z', 'j_%s_elbow']
+            arm = [name2id(J, prefix + (n % self.arm_side)) for n in names]
+            if min(arm) < 0:
+                raise KeyError('the %s shoulder is controllable but its elbow or shoulder joints are not live'
+                               % self.arm_side)
+            self.arm_qadr = model.jnt_qposadr[arm].copy()
+            self.arm_dofadr = model.jnt_dofadr[arm].copy()
+            self.arm_ids = np.array(arm)
+        self.sim = None
+        self.draws: Optional[HumanDraws] = None
+        self.in_agents = False
+        self.target_joint_angles = np.zeros(len(self.joint_ids))
+        self.lower = np.zeros(len(self.joint_ids))
+        self.upper = np.zeros(len(self.joint_ids))
+        self.servo_rates = np.zeros(len(self.joint_ids))
+        self.force_limit = np.zeros(len(self.joint_ids))
+        self.arm_previous_valid_pose = None
+        self.realistic_limit_resets = 0
+        self._hook = None
+
+    # ------------------------------------------------------------------ spaces
+    @property
+    def action_len(self) -> int:
+        return len(self.joint_ids) if self.controllable else 0
+
+    @property
+    def action_space(self) -> spaces.Box:
+        """Upstream ``action_space_human``: ``[-1, 1]`` per controllable joint, float32; empty when
+        the human is not controllable."""
+        return spaces.Box(low=-1.0, high=1.0, shape=(self.action_len,), dtype=np.float32)
+
+    # ------------------------------------------------------------------ reset
+    def reset(self, sim, draws: HumanDraws, start_angles: np.ndarray, reactive_force: Optional[float] = None,
+              reactive_gain: float = 0.05, motor_gain: float = MOTOR_GAIN, motor_force: float = MOTOR_FORCE):
+        """Set the live joints up after the task has posed the human (``qpos`` of the controllable
+        joints = ``start_angles``, ranges already scaled by ``limit_scale``). The joints' ranges in the
+        model are upstream's ``controllable_joint_lower_limits`` / ``upper_limits``."""
+        if sim.model is not self.model:
+            raise ValueError('the simulator does not run the model this controller was made for')
+        if self.control == self.TORQUE and self.controllable and draws.impairment == 'tremor':
+            raise ValueError("a tremor needs position control (upstream's tremor is alternating position "
+                             "targets); draw with impairment='no_tremor' for torque control")
+        self.sim = sim
+        self.draws = draws
+        m, d = sim.model, sim.data
+        self.lower = m.jnt_range[self.joint_ids, 0].copy()
+        self.upper = m.jnt_range[self.joint_ids, 1].copy()
+        q = np.clip(np.asarray(start_angles, dtype=np.float64), self.lower, self.upper)
+        d.qpos[self.qadr] = q
+        d.qvel[self.dofadr] = 0.0
+        self.target_joint_angles = q.copy()
+        self.in_agents = self.controllable or draws.impairment == 'tremor'
+        if self.in_agents:
+            # env.py:225-229, agents/agent.py:240 enforce_joint_limits after every stepSimulation
+            sim.set_joint_clamp(self.joint_ids)
+        torque = self.control == self.TORQUE and self.controllable
+        if torque:
+            rate, force = 0.0, motor_force * draws.strength
+        elif self.in_agents:
+            rate, force = motor_gain / PYBULLET_TIMESTEP, motor_force
+        elif reactive_force is not None:
+            rate, force = reactive_gain / PYBULLET_TIMESTEP, reactive_force * draws.strength
+        else:
+            rate, force = 0.0, 0.0   # setup_joints disabled the motors (velocity control, force 0)
+        self.servo_rates[:] = rate
+        self.force_limit[:] = force
+        m.actuator_forcerange[self.actuator_ids, 0] = -force
+        m.actuator_forcerange[self.actuator_ids, 1] = force
+        if torque:
+            m.actuator_gainprm[self.actuator_ids, 0] = 1.0
+            m.actuator_biasprm[self.actuator_ids, :3] = 0.0
+            d.ctrl[self.actuator_ids] = 0.0
+        else:
+            d.ctrl[self.actuator_ids] = self.target_joint_angles
+        self.arm_previous_valid_pose = {True: None, False: None}
+        self.realistic_limit_resets = 0
+        if self.controllable and self.arm_side is not None:
+            self._hook = self.enforce_realistic_joint_limits
+            sim.substep_hooks.append(self._hook)
+        else:
+            self._hook = None
+
+    def detach(self):
+        """Remove the per-substep hook from the simulator (before a reset on another model)."""
+        if self.sim is not None and self._hook is not None and self._hook in self.sim.substep_hooks:
+            self.sim.substep_hooks.remove(self._hook)
+        self._hook = None
+
+    # ------------------------------------------------------------------ stepping
+    def apply_action(self, action: Optional[np.ndarray], iteration: int) -> np.ndarray:
+        """The human's branch of upstream ``take_step`` for one control step (``iteration`` is the
+        env's step counter, already advanced). Writes and returns the servo targets (position) or
+        torques (torque). A human outside ``env.agents`` keeps its targets."""
+        m, d = self.sim.model, self.sim.data
+        if self.control == self.TORQUE and self.controllable:
+            a = np.clip(np.asarray(action, dtype=np.float64).ravel(), -1.0, 1.0)
+            if a.shape[0] != self.action_len:
+                raise ValueError('human action length %d, expected %d' % (a.shape[0], self.action_len))
+            torques = a * self.force_limit
+            d.ctrl[self.actuator_ids] = torques
+            return torques
+        if not self.in_agents:
+            return d.ctrl[self.actuator_ids].copy()
+        needs_action = self.controllable
+        if needs_action:
+            a = np.asarray(action, dtype=np.float64).ravel()
+            if a.shape[0] != self.action_len:
+                raise ValueError('human action length %d, expected %d' % (a.shape[0], self.action_len))
+            a = np.clip(a, -1.0, 1.0) * ACTION_MULTIPLIER
+        q = d.qpos[self.qadr].copy()
+        tremor = self.draws.impairment == 'tremor'
+        sign = 1.0 if iteration % 2 == 0 else -1.0
+        for _ in range(FRAME_SKIP):
+            if needs_action:
+                below = q + a < self.lower
+                above = q + a > self.upper
+                a[below] = 0
+                a[above] = 0
+                q[below] = self.lower[below]
+                q[above] = self.upper[above]
+            if tremor:
+                if needs_action:
+                    self.target_joint_angles += a
+                q = self.target_joint_angles + self.draws.tremors * sign
+            else:
+                q += a
+        d.ctrl[self.actuator_ids] = q
+        return q
+
+    def enforce_realistic_joint_limits(self) -> bool:
+        """Upstream ``Human.enforce_realistic_joint_limits``: classify the arm's (shoulder x, y, z,
+        elbow) with the realistic-limit model; remember a valid pose, and move an invalid one back to
+        the last valid pose (angles clipped to the joint ranges, velocities 0, as upstream's
+        ``set_joint_angles``). Returns True when it moved the arm."""
+        d = self.sim.data
+        right = self.arm_side == 'right'
+        q = d.qpos[self.arm_qadr].copy()
+        valid = arm_pose_valid(q[0], q[1], q[2], q[3], right)
+        if valid:
+            self.arm_previous_valid_pose[right] = q
+            return False
+        prev = self.arm_previous_valid_pose[right]
+        if prev is None:
+            return False
+        rng = self.sim.model.jnt_range[self.arm_ids]
+        d.qpos[self.arm_qadr] = np.clip(prev, rng[:, 0], rng[:, 1])
+        d.qvel[self.arm_dofadr] = 0.0
+        self.realistic_limit_resets += 1
+        return True
+
+    # ------------------------------------------------------------------ queries
+    def joint_angles(self) -> np.ndarray:
+        return self.sim.data.qpos[self.qadr].copy()

@@ -22,8 +22,10 @@ simulator sits behind one small wrapper (`core/sim.py`) so a GPU backend can be 
 ```
 assistive_mujoco/
   __init__.py          registers assistive_mujoco/ScratchItch{Jaco,PR2,Baxter,Sawyer,Stretch,Panda}-v0
+                       and HumanTesting-v0 (card #69)
   config.ini           task weights (copied; a test fails if they drift from assistive_gym/config.ini)
-  core/sim.py          Simulator: the only code that steps MuJoCo; owns timestep, gravity, substeps
+  core/sim.py          Simulator: the only code that steps MuJoCo; owns timestep, gravity, substeps,
+                       the joint clamp and per-substep hooks (card #69)
   core/contact.py      contact settings (solref, solimp, friction) for every colliding geom but the floor
                        (card #81, docs/mujoco-contact.md)
   core/scene.py        MjSpec scene building: load generated assets, attach, freeze poses, excludes
@@ -38,14 +40,18 @@ assistive_mujoco/
   human/builder.py     capsule human as an MjSpec (with joints)
   human/human.py       attach the human (static bodies welded, live joints with servos), upstream's
                        self-collision rules, SeatedPoser (upstream's clipped seated pose per reset)
+  human/model.py       card #69: joint tables, body sizes, Human.init's draws, HumanController
+                       (take_step's human branch, impairments, realistic arm limits); docs/mujoco-human.md
+  human/setups.py      card #69: standing, seated and lying scenes, BedSettler (upstream's bed settle)
   tools/scratcher.py   the scratch tool, welded to the end effector
   tasks/base.py        AssistiveMujocoEnv: seeding, take_step, human_preferences, close
   tasks/scratch_itch.py ScratchItchEnv and one env per robot; placements: wheelchair-mount IK,
                        upstream's TOC base search, the Stretch's random mobile base (card #68)
+  tasks/human_testing.py HumanSceneEnv (a human in a set-up), HumanTestingEnv (card #69)
   env_viewer.py        python -m assistive_mujoco.env_viewer: random actions in the viewer (card #82)
   assets/build.py      generates every MJCF and mesh under assets/ from the PyBullet assets
-  assets/<jaco|wheelchair|scratcher|human|pr2|baxter|sawyer|panda|stretch>/  generated, committed,
-                       never edited by hand
+  assets/<jaco|wheelchair|bed|scratcher|human|pr2|baxter|sawyer|panda|stretch>/  generated,
+                       committed, never edited by hand
   training/            notes and config lookup; training itself runs through assistive_gym/train_sb3.py
 tests/mujoco/          pytest suite (parity tests marked `parity`, skipped without pybullet)
 tools/card67_mujoco_checks.py  numbers for the card #67 experiment note (fork physics; its servo
@@ -54,6 +60,7 @@ tools/card85_checks.py         numbers for the card #85 experiment note (upstrea
 tools/card81_contact_checks.py contact probe and force comparisons for card #81 (docs/mujoco-contact.md)
 tools/card68_checks.py         FK parity in the scene, joint limits, resets and rollouts of all six robots
 tools/card68_upstream_self_contact.py  upstream's Sawyer self-contact at reset (runs in the upstream env)
+tools/card69_human_checks.py   numbers for card #69 (the human against upstream's; docs/mujoco-human.md)
 ```
 
 | PyBullet reference (`assistive_gym/envs/`) | MuJoCo port (`assistive_mujoco/`) |
@@ -62,9 +69,10 @@ tools/card68_upstream_self_contact.py  upstream's Sawyer self-contact at reset (
 | `agents/agent.py` `Agent` (per-body wrapper around a PyBullet body id) | no per-body wrapper: ids resolved once per model (`ScratchItchEnv._resolve_ids`), queries on `Simulator` |
 | `agents/robot.py` `Robot` (IK, TOC base placement) | `core/ik.py` `SiteIK` (`ik_random_restarts`); `position_robot_toc` and JLWKI in `tasks/scratch_itch.py` (`_toc_search`, card #68) |
 | `agents/jaco.py` and the other robots | `robots/jaco.py`; `robots/base.py` with `robots/<robot>.py` (card #68) |
-| `agents/human.py`, `human_creation.py` | `human/params.py`, `human/builder.py`, `human/human.py` |
+| `agents/human.py`, `human_creation.py` | `human/params.py`, `human/builder.py`, `human/human.py`, `human/model.py` (`HumanController`, `draw_human`), `human/setups.py` (card #69, `docs/mujoco-human.md`) |
+| `human_testing.py` `HumanTestingEnv` | `tasks/human_testing.py` |
 | `agents/tool.py` | `tools/<tool>.py` (`tools/scratcher.py` now) |
-| `agents/furniture.py` | `assets/build.py` (`build_wheelchair`) + `scene.attach_asset` |
+| `agents/furniture.py` | `assets/build.py` (`build_wheelchair`, `build_bed`) + `scene.attach_asset`; bed friction in `human/setups.py` |
 | `scratch_itch.py`, `scratch_itch_envs.py` | `tasks/scratch_itch.py` |
 | `util.py` (`point_on_capsule` and others) | inlined where used (`_point_on_capsule`); the rest when a task needs it |
 | `assistive_gym/__init__.py` (registration) | `assistive_mujoco/__init__.py` (namespace `assistive_mujoco/`, version `-v0`) |
@@ -125,7 +133,8 @@ tools/card68_upstream_self_contact.py  upstream's Sawyer self-contact at reset (
   which holds the numbers of `human_creation.py` (50th-percentile male 78.4 kg and female
   62.5 kg, `radius_scale = height_scale = 1`). PyBullet needs one link per joint (42
   links, 23 of them massless helpers); MuJoCo bodies carry several joints, so the model has
-  the 19 links with a shape and all 40 hinge joints, with joint anchors placed so every
+  the 19 links with a shape and all 41 hinge joints (upstream's 42 joints but the fixed joint 24; earlier
+  versions of this document said 40), with joint anchors placed so every
   body frame equals the matching reference link frame (`params.LINK_ALIASES` maps the
   reference names, e.g. `right_shoulder` → `right_upperarm`). Head: the VHACD mesh split
   into convex parts (8 male, 9 female), scale 0.89. Masses: `m × fraction` of
@@ -133,6 +142,10 @@ tools/card68_upstream_self_contact.py  upstream's Sawyer self-contact at reset (
   scaled to that mass (`builder.set_inertia_from_geometry`). Joint limits are written to 6
   significant digits (at most 5e-6 rad from the reference's degrees).
 
+* **Bed** (`bed/bed.xml`, card #69): `bed/bed.urdf` (scale 1.1, rpy (π/2, 0, 0)). The VHACD
+  file `bed_single_reduced_vhacd.obj` is split into one OBJ per convex part (58 parts, collision group 3); the
+  visual `bed_single_reduced.obj` copied without material lines. Friction is a scene setting
+  (`human/setups.py`: Bullet's bed 5 × human 0.5 = 2.5 on the bed geoms).
 * **PR2, Baxter, Sawyer, Panda, Stretch** (`<robot>/<robot>.xml`, card #68,
   `build.build_robot`): the URDFs upstream loads (`build.ROBOT_URDFS`) read with the same
   importer settings as the Jaco. Before the import the build drops `<visual>`,
@@ -617,7 +630,7 @@ regression bound, not a parity claim (difference 2).
 
 ## 6. Human model plan
 
-* Card #67: capsule human from the reference's numbers, 40 joints in the asset, frozen in
+* Card #67: capsule human from the reference's numbers, 41 joints in the asset, frozen in
   the task's pose at build time.
 * Card #85 (now): masses `m × fraction` with inertia from the shapes; the ScratchItch human
   keeps its 10 right-arm joints live with upstream's reactive or tremor servos and
@@ -625,9 +638,12 @@ regression bound, not a parity claim (difference 2).
   clipped seated pose for the drawn `limit_scale`. Two compiled models per task (male,
   female), cached per process and deep-copied per env, so a reset only switches models
   and rewrites the frozen bodies' poses.
-* Card #69, full human model: a controllable human (cooperative `*Human` envs), the
-  realistic arm-limit model (`arm_limits_model.py`, NumPy) as a check on the arm pose,
-  dressing.
+* Card #69, full human model (`docs/mujoco-human.md`): any body size built in code
+  (`human/model.py` `human_spec`); `Human.init`'s draws; the controllable human with position
+  control (upstream's `take_step`) or torque control (not upstream), its action space; the
+  impairments; the realistic arm-limit model (`arm_limits_model.py`, NumPy) after every
+  substep; seated, lying (upstream's settle on the bed) and standing set-ups;
+  `HumanTesting-v0`. Dressing's human stays with #72.
 * SMPL-X mesh humans (`*Mesh` envs) stay out of scope until the SMPL registration
   question is answered by the owner.
 
@@ -638,7 +654,8 @@ regression bound, not a parity claim (difference 2).
   of the other tasks (their offsets are copied but untested): with those tasks.
 * Other tasks (Feeding, Drinking: #70; BedBathing, ArmManipulation: #71; Dressing on
   MuJoCo flex: #72); food particles and cloth with them.
-* Cooperative `*Human` envs and the controllable human: #69 (SB3 is single-agent anyway).
+* Cooperative `*Human` envs: the controllable human exists (#69), the cooperative envs and
+  their training do not (SB3 is single-agent anyway).
 * Rendering is ported (card #82, `docs/mujoco-rendering.md`); camera observations and depth
   images (the reference's `setup_camera`, `get_camera_image_depth`) are not.
 * GPU backends (MJX, Warp): later, behind `core/sim.py`.
@@ -668,6 +685,13 @@ New, filed from card #85 into the inbox:
 * #102, exact emulation of Bullet's position motors in MuJoCo: solve the bounded joint-velocity
   problem of all servos together every step (difference 2), then rerun the arm-response
   parity test with a parity tolerance.
+
+New, filed from card #69 into the inbox (`docs/mujoco-human.md` section 6):
+
+* #123, the bed settle's arm and head joints against upstream's (difference 7; the chest agrees
+  within 17 mm, the arm and head joints differ by up to 2 rad, cause open), before #71.
+* #124, force spikes after a controllable arm's realistic-limit reset (difference 8: 219 kN in
+  the port against 7.6 kN upstream at most, over 100 paired seeds), before any cooperative env.
 
 ## 9. The other five robots (card #68)
 
