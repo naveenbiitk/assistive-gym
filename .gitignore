@@ -119,3 +119,4 @@ MUJOCO_LOG.TXT
 
 # card #85: upstream reference values for the parity tests (card #84)
 !tests/mujoco/reference/upstream_fb799c3/*.json
+!tests/mujoco/reference/upstream_fb799c3/card69/*.json

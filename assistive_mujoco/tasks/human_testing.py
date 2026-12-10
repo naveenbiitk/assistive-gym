@@ -180,6 +180,10 @@ class HumanSceneEnv(AssistiveMujocoEnv):
                                                     root_quat=self.settled.root_quat)
         mujoco.mj_kinematics(m, d)
         if self.live:
+            # the poser's angles come in upstream index order (``self.live``); the controller keeps the
+            # caller's order of ``controllable_joints``, so match them by joint name
+            by_name = dict(zip(self.live, q_live))
+            q_live = np.array([by_name[j] for j in self.human.controllable_joints])
             self.human.reset(self.sim, draws, q_live, reactive_force=self.reactive_force,
                              reactive_gain=self.reactive_gain, motor_gain=self.motor_gain, motor_force=self.motor_force)
             torque = self.control == HumanController.TORQUE and self.controllable

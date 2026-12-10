@@ -248,3 +248,29 @@ def test_controller_rejects_joints_that_are_not_live(testing_env):
         HumanController(testing_env.sim.model, ('j_right_knee',))
     with pytest.raises(ValueError):
         HumanController(testing_env.sim.model, group_joints('right_arm'), control='velocity')
+
+
+@pytest.mark.parametrize('setup', ['standing', 'seated', 'lying'])
+def test_joint_order_does_not_change_the_pose(setup):
+    """``controllable_joints`` in any order: the same reset pose, and the same motion when the action
+    is permuted with it (card #69 review 1: a reversed right arm started with the seated elbow at 0)."""
+    arm = group_joints('right_arm')
+    shuffled = tuple(arm[i] for i in np.random.RandomState(0).permutation(len(arm)))
+    action = dict(zip(arm, np.linspace(-1, 1, len(arm))))
+    runs = []
+    for joints in (arm, arm[::-1], shuffled):
+        env = HumanSceneEnv(setup=setup, controllable_joints=joints, controllable=True, gender='male',
+                            human_impairment='none')
+        try:
+            env.reset(seed=3)
+            start = dict(zip(joints, env.human.joint_angles()))
+            for _ in range(5):
+                env.step(np.array([action[j] for j in joints]))
+            runs.append((start, env.sim.data.qpos.copy()))
+        finally:
+            env.close()
+    if setup == 'seated':
+        assert runs[0][0]['j_right_elbow'] == pytest.approx(np.deg2rad(-90))
+    for start, qpos in runs[1:]:
+        assert start == pytest.approx(runs[0][0], abs=1e-12)
+        np.testing.assert_allclose(qpos, runs[0][1], atol=1e-10)

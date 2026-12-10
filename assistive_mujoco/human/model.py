@@ -351,8 +351,10 @@ class HumanController:
     def reset(self, sim, draws: HumanDraws, start_angles: np.ndarray, reactive_force: Optional[float] = None,
               reactive_gain: float = 0.05, motor_gain: float = MOTOR_GAIN, motor_force: float = MOTOR_FORCE):
         """Set the live joints up after the task has posed the human (``qpos`` of the controllable
-        joints = ``start_angles``, ranges already scaled by ``limit_scale``). The joints' ranges in the
-        model are upstream's ``controllable_joint_lower_limits`` / ``upper_limits``."""
+        joints = ``start_angles``, ranges already scaled by ``limit_scale``). ``start_angles`` is in the
+        order of ``controllable_joints`` (``SeatedPoser`` returns its angles in the order of the live
+        joints it was given). The joints' ranges in the model are upstream's
+        ``controllable_joint_lower_limits`` / ``upper_limits``."""
         if sim.model is not self.model:
             raise ValueError('the simulator does not run the model this controller was made for')
         if self.control == self.TORQUE and self.controllable and draws.impairment == 'tremor':
