@@ -9,7 +9,8 @@ Importing this package registers the Gymnasium environments:
 ScratchItch with each of upstream's six robots (card #68): Jaco, PR2, Baxter, Sawyer, Stretch, Panda;
 Feeding and Drinking with the six robots, each also with a person who moves the head
 (``...Human-v0``, card #70); BedBathing with the six robots and ArmManipulation with five (card #71:
-upstream's own ArmManipulation fails on the Stretch, see docs/mujoco-migration.md); HumanTesting-v0,
+upstream's own ArmManipulation fails on the Stretch, see docs/mujoco-migration.md); Dressing with the
+six robots, the gown's sleeve as a MuJoCo flex (card #72); HumanTesting-v0,
 upstream's controllable human alone (card #69).
 The PyBullet reference stays in ``assistive_gym`` until parity is shown.
 See docs/mujoco-migration.md.
@@ -25,8 +26,9 @@ DRINKING_HUMAN_IDS = tuple('assistive_mujoco/Drinking%sHuman-v0' % r for r in RO
 BED_BATHING_IDS = tuple('assistive_mujoco/BedBathing%s-v0' % r for r in ROBOTS)
 ARM_MANIPULATION_ROBOTS = tuple(r for r in ROBOTS if r != 'Stretch')
 ARM_MANIPULATION_IDS = tuple('assistive_mujoco/ArmManipulation%s-v0' % r for r in ARM_MANIPULATION_ROBOTS)
+DRESSING_IDS = tuple('assistive_mujoco/Dressing%s-v0' % r for r in ROBOTS)
 ENV_IDS = (SCRATCH_ITCH_IDS + FEEDING_IDS + DRINKING_IDS + FEEDING_HUMAN_IDS + DRINKING_HUMAN_IDS
-           + BED_BATHING_IDS + ARM_MANIPULATION_IDS + ('assistive_mujoco/HumanTesting-v0',))
+           + BED_BATHING_IDS + ARM_MANIPULATION_IDS + DRESSING_IDS + ('assistive_mujoco/HumanTesting-v0',))
 
 for _robot, _env_id in zip(ROBOTS, SCRATCH_ITCH_IDS):
     if _env_id not in registry:
@@ -48,7 +50,8 @@ for _task, _suffix, _ids in (('Feeding', '', FEEDING_IDS), ('Drinking', '', DRIN
 
 for _task, _module, _robots, _ids in (('BedBathing', 'bed_bathing', ROBOTS, BED_BATHING_IDS),
                                       ('ArmManipulation', 'arm_manipulation', ARM_MANIPULATION_ROBOTS,
-                                       ARM_MANIPULATION_IDS)):
+                                       ARM_MANIPULATION_IDS),
+                                      ('Dressing', 'dressing', ROBOTS, DRESSING_IDS)):
     for _robot, _env_id in zip(_robots, _ids):
         if _env_id not in registry:
             register(

@@ -345,6 +345,25 @@ class Simulator:
             mujoco.mj_contactForce(self.model, d, i, self._force)
             yield ga, gb, c.pos + side * c.dist * c.frame[:3], float(self._force[0]), float(c.dist)
 
+    def flex_contacts(self, flex_id: int, geoms: Iterable[int]):
+        """Contacts between flex ``flex_id`` and a geom of ``geoms``: (geom, contact point, force,
+        signed distance). ``force`` is the contact's full force (normal and friction) on the geom, in
+        N, in world coordinates; ``dist`` is negative in penetration."""
+        geoms = set(geoms)
+        d = self.data
+        for i in range(d.ncon):
+            c = d.contact[i]
+            side = 0 if c.flex[0] == flex_id else 1 if c.flex[1] == flex_id else None
+            if side is None:
+                continue
+            geom = int(c.geom[1 - side])
+            if geom not in geoms or c.efc_address < 0:
+                continue
+            mujoco.mj_contactForce(self.model, d, i, self._force)
+            # the force in the contact frame acts on the second object, along +normal
+            force = c.frame.reshape(3, 3).T @ self._force[:3]
+            yield geom, c.pos.copy(), force if side == 0 else -force, float(c.dist)
+
     def min_distance(self, geoms_a: Iterable[int], geoms_b: Iterable[int], distmax: float) -> float:
         """Smallest signed distance between the two geom sets, capped at ``distmax``.
         Needs current positions (call :meth:`kinematics` after changing qpos)."""

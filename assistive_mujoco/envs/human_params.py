@@ -246,6 +246,14 @@ SITTING_POSE: Dict[str, float] = {
     'j_left_knee': float(np.deg2rad(80)),
 }
 
+# DressingEnv's ``joints_positions`` (dressing.py): the left arm held out, elbow bent.
+DRESSING_POSE: Dict[str, float] = {
+    'j_right_elbow': float(np.deg2rad(-90)), 'j_left_shoulder_x': float(np.deg2rad(-45)),
+    'j_left_elbow': float(np.deg2rad(-90)), 'j_right_hip_x': float(np.deg2rad(-90)),
+    'j_right_knee': float(np.deg2rad(80)), 'j_left_hip_x': float(np.deg2rad(-90)),
+    'j_left_knee': float(np.deg2rad(80)),
+}
+
 # Upstream human.right_arm_joints (indices 0..9): the joints a non-controllable ScratchItch
 # human keeps (Human.setup_joints makes every other joint static).
 RIGHT_ARM_JOINTS: Tuple[str, ...] = (

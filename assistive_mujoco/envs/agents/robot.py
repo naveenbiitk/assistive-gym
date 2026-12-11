@@ -350,9 +350,9 @@ class Robot(Agent):
                     model.geom_condim[g] = 1
 
     # ------------------------------------------------------------------ ids in a compiled scene
-    def bind(self, sim, tool, *more_tools):
-        """Look up the robot's joints, servos, sites and geoms in ``sim``'s model. ``tool`` and
-        ``more_tools`` (bound already) are welded to the arms; their bodies do not count as the robot's."""
+    def bind(self, sim, *tools):
+        """Look up the robot's joints, servos, sites and geoms in ``sim``'s model. ``tools`` (bound
+        already; Dressing has none) are welded to the arms; their bodies do not count as the robot's."""
         super().bind(sim)
         m = sim.model
         J, B, S = mujoco.mjtObj.mjOBJ_JOINT, mujoco.mjtObj.mjOBJ_BODY, mujoco.mjtObj.mjOBJ_SITE
@@ -379,7 +379,7 @@ class Robot(Agent):
             self.wheel_geoms = geoms_of_bodies(m, [self.name2id(B, b) for b in self.wheel_bodies])
         self.ee_sites = [self.name2id(S, hand.end_effector_site) for hand in self.hands]
         self.ee_site = self.name2id(S, self.end_effector_site)
-        tool_bodies = {b for t in (tool,) + more_tools for b in t.bodies}
+        tool_bodies = {b for t in tools for b in t.bodies}
         robot_bodies = [b for b in subtree_body_ids(m, self.base_id) if b not in tool_bodies]
         self.geoms = geoms_of_bodies(m, robot_bodies)
         self.geom_set = set(self.geoms)
@@ -489,7 +489,7 @@ class Robot(Agent):
         q = self.sim.data.qpos[self.qadr[arm]]
         return jlwki(jac, joint_limited_weighting(q, self.jlw_lower[arm], self.jlw_upper[arm]))
 
-    def position_robot_toc(self, rng, task: str, ik, goals, n_start: int = 1):
+    def position_robot_toc(self, rng, task: str, ik, goals, n_start: int = 1, right_side: bool = True):
         """Upstream ``Robot.position_robot_toc`` (``init_robot_pose``'s arguments: attempts 50, one IK
         solve of 100 iterations per goal, success threshold 0.03, right_side, base yaw 0 +- 30
         degrees). Each attempt draws a base pose around the task's offset, solves IK for the start
@@ -504,7 +504,10 @@ class Robot(Agent):
 
         Two arms (ArmManipulation): ``ik`` is a list of solvers, one per :attr:`hands`, and ``goals`` a
         list of that many goal lists; the arms are taken in turn, their goals and JLWKI summed, and a
-        base pose counts only if every arm reaches its start goal."""
+        base pose counts only if every arm reaches its start goal.
+
+        ``right_side`` False (Dressing): the person's left, so x is drawn from [0, 0.5] and the base
+        yaws about pi, as upstream's ``right_side=False`` with ``base_euler_orient=[0, 0, pi]``."""
         iks, goal_sets = (list(ik), goals) if isinstance(ik, (list, tuple)) else ([ik], [goals])
         n = len(self.qadr) // len(iks)
         arms = [slice(i * n, (i + 1) * n) for i in range(len(iks))]
@@ -512,8 +515,9 @@ class Robot(Agent):
         best, attempts = None, 0
         while attempts < TOC_ATTEMPTS or (best is None and attempts < TOC_ATTEMPTS + TOC_EXTRA_ATTEMPTS):
             attempts += 1
-            random_pos = np.array([rng.uniform(-TOC_RANDOM_POSITION, 0), rng.uniform(-TOC_RANDOM_POSITION, TOC_RANDOM_POSITION), 0])
-            yaw = np.deg2rad(rng.uniform(-TOC_RANDOM_ROTATION, TOC_RANDOM_ROTATION))
+            x_range = (-TOC_RANDOM_POSITION, 0) if right_side else (0, TOC_RANDOM_POSITION)
+            random_pos = np.array([rng.uniform(*x_range), rng.uniform(-TOC_RANDOM_POSITION, TOC_RANDOM_POSITION), 0])
+            yaw = np.deg2rad(rng.uniform(-TOC_RANDOM_ROTATION, TOC_RANDOM_ROTATION)) + (0.0 if right_side else np.pi)
             base_pos, base_quat = TOC_BASE_ORIGIN + offset + random_pos, quat_from_euler([0, 0, yaw])
             self.set_base_pos_orient(base_pos, base_quat)
             reached, manipulability, q_start = 0, 0.0, [None] * len(iks)
@@ -541,14 +545,14 @@ class Robot(Agent):
         return best[0], best[1], best[2], best[3], attempts
 
     def toc_initial_pose(self, rng, task: str, ik, goals, clearance_fn, max_samples: int, clearance: float,
-                         n_start: int = 1):
+                         n_start: int = 1, right_side: bool = True):
         """``init_robot_pose`` for the PR2, Baxter and Sawyer: the TOC base search, then the clearance
         test; up to ``max_samples`` searches (the fork's card #44 rule; upstream 3 and then keeps the
         last), else :class:`InitialPoseError`. Returns (samples, goals reached, attempts of the
         search). ``clearance`` is only for the message."""
         m, d = self.sim.model, self.sim.data
         for sample in range(1, max_samples + 1):
-            found = self.position_robot_toc(rng, task, ik, goals, n_start)
+            found = self.position_robot_toc(rng, task, ik, goals, n_start, right_side)
             if found is None:
                 continue
             base_pos, base_quat, q, reached, attempts = found
@@ -565,7 +569,8 @@ class Robot(Agent):
         from ``toc_ee_orient_rpy`` +- 30 degrees, lift from ``randomize_init_joint_angles``; every
         other driven joint at 0. Up to ``max_samples`` draws until the clearance test passes
         (upstream: 3, then keeps the last), else :class:`InitialPoseError`. Returns the number of
-        draws. ``clearance`` is only for the message."""
+        draws. ``clearance`` is only for the message. Dressing's ``toc_ee_orient_rpy`` is a list of
+        orientations: upstream takes the first and draws no yaw for it."""
         m, d = self.sim.model, self.sim.data
         lift = self.lift_joint
         lift_id = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, self.n(lift))
@@ -573,7 +578,10 @@ class Robot(Agent):
             pos = np.array(self.toc_base_pos_offset[task], dtype=np.float64)
             pos[:2] += rng.uniform(-0.1, 0.1, size=2)
             rpy = np.array(self.toc_ee_orient_rpy[task], dtype=np.float64)
-            rpy[2] += rng.uniform(-np.deg2rad(30), np.deg2rad(30))
+            if rpy.ndim == 2:
+                rpy = rpy[0]
+            else:
+                rpy[2] += rng.uniform(-np.deg2rad(30), np.deg2rad(30))
             self.set_base_pos_orient(pos, quat_from_euler(rpy))
             d.qpos[self.qadr] = 0.0
             d.qpos[self.lift_qadr] = np.clip(self.init_lift(rng, task), *m.jnt_range[lift_id])
