@@ -5,7 +5,8 @@
 
 --reference  output folder of the hub's experiments/files/2026-12-10-card70-upstream-ref/make_reference.py
              (resets.jsonl; paired and parity use its seeds), default $ASSISTIVE_UPSTREAM_REFERENCE_CARD70.
---out        files are written here; an existing file is never overwritten.
+--out        files are written here; an existing file is never overwritten. Each run also writes
+             provenance_<parts>.txt: commit, uncommitted files, MuJoCo version and the command.
 --time-step  Feeding's physics step in s (the control step stays 0.1 s): why it is not upstream's 0.02.
 --water-friction  Drinking's water as free bodies with upstream's friction: what the frictionless water of
              the port changes, in speed and in behaviour.
@@ -24,12 +25,18 @@ import argparse
 import csv
 import json
 import os
+import subprocess
+import sys
 import time
 
 import numpy as np
 import gymnasium as gym
+import mujoco
 
-import assistive_mujoco
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, REPO)
+
+import assistive_mujoco  # noqa: F401  (registers the ids)
 from assistive_mujoco.core.transforms import multiply_transforms, xyzw_to_wxyz
 from assistive_mujoco.envs.drinking import DrinkingEnv
 from assistive_mujoco.envs.feeding import FeedingEnv
@@ -202,6 +209,10 @@ def main():
     if args.water_friction:                              # before the first model is built
         DrinkingEnv.FRICTIONLESS_PARTICLES = False
     os.makedirs(args.out, exist_ok=True)
+    git = lambda *a: subprocess.run(['git', '-C', REPO] + list(a), capture_output=True, text=True).stdout.strip()
+    with open_new(args.out, 'provenance_%s.txt' % '_'.join(names)) as fh:
+        fh.write('commit %s\nstatus %r\nmujoco %s\nargs %s\n'
+                 % (git('rev-parse', 'HEAD'), git('status', '--short'), mujoco.__version__, ' '.join(sys.argv[1:])))
     for name in names:
         print('==', name, flush=True)
         PARTS[name](args)
