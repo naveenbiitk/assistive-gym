@@ -31,9 +31,9 @@ import dressing_checks  # noqa: E402  (the scripted paths)
 ROBOTS = ('Jaco', 'PR2', 'Baxter', 'Sawyer', 'Stretch', 'Panda')
 FORCE_LIMIT = 1000.0         # N, the card #44 threshold, on every contact force in newtons
 CLOTH_FORCE_LIMIT = 100.0    # N of cloth on the person; with a rigid anchor random actions gave over 300 N
-# rollouts of the default run: PR2's and Baxter's seed 2 and the Stretch's 0 gave the largest cloth
-# forces while the cloth's anchor was rigid; with Baxter's 4 the cloth flew apart while it also
-# collided with the robot's torso
+# rollouts of the default run: PR2's and Baxter's seed 2 and the Stretch's 0 gave large cloth forces
+# while the cloth's anchor was rigid; with Baxter's 4 the cloth flew apart while it also collided with
+# the robot
 ROLLOUTS = (('Jaco', 0), ('PR2', 2), ('Baxter', 2), ('Baxter', 4), ('Sawyer', 0), ('Stretch', 0), ('Panda', 0))
 REFERENCE = os.environ.get('ASSISTIVE_UPSTREAM_REFERENCE_CARD72',
                            os.path.join(REPO, 'tests', 'mujoco', 'reference', 'upstream_fb799c3', 'card72'))
@@ -132,15 +132,10 @@ def test_sleeve_after_the_settle(envs, first_base, robot):
     # the fabric's mass, and the grip points' own
     masses = m.body_mass[sleeve.bodies]
     assert masses.sum() == pytest.approx(sleeve.mass * (len(masses) - 3) / len(masses) + 3 * Sleeve.HOLD_MASS)
-    # it collides with the person and the links of the arm, not with the hand that holds it or the
-    # robot's body
+    # it collides with the person and the wheelchair, not with the robot
     assert np.all(m.geom_contype[u.human_geoms] & CLOTH_CONTACT_BIT)
-    wrist = int(m.body_parentid[m.site_bodyid[u.ee_site]])
-    in_hand = [g for g in u.robot_geoms if m.geom_bodyid[g] == wrist]
-    assert not np.any(m.geom_contype[in_hand] & CLOTH_CONTACT_BIT)
-    met = {m.body(m.geom_bodyid[g]).name for g in u.robot_geoms if m.geom_contype[g] & CLOTH_CONTACT_BIT}
-    assert len(met) >= 4 and not any(part in name for name in met
-                                     for part in ('pedestal', 'torso', 'base', 'mount', 'gripper', 'finger', 'hand_'))
+    assert np.any(m.geom_contype[u.furniture_geoms] & CLOTH_CONTACT_BIT)
+    assert not np.any(m.geom_contype[u.robot_geoms] & CLOTH_CONTACT_BIT)
     # settled: full gravity again, the anchor by the end effector, the held vertices at the anchor
     np.testing.assert_array_equal(m.body_gravcomp[sleeve.bodies], 0.0)
     np.testing.assert_allclose(d.mocap_pos[sleeve.anchor_mocap], d.site_xpos[u.ee_site] + Sleeve.HOLD_OFFSET,
@@ -295,6 +290,15 @@ def test_success_is_the_best_progress_so_far(envs, first_base):
     assert info['task_success'] == 0 and info['reward_terms']['dressing'] < 0
     u.task_success = 0.45
     assert env.step(np.zeros(7, dtype=np.float32))[4]['task_success'] == 1
+
+
+def test_the_sleeve_settles_where_the_grip_is_inside_the_robots_arm(envs, first_base):
+    """Panda, seed 35: while the sleeve also collided with the robot, it was squeezed inside the
+    arm's fourth link and shook at over 6 m/s."""
+    env = envs('Panda')
+    u = env.unwrapped
+    env.reset(seed=35)
+    assert np.abs(u.sim.data.qvel[u.sleeve.dofadr]).max() < 1.0 and dressing_checks.edge_stretch(u) < 0.2
 
 
 @pytest.mark.parametrize('seed', range(8))

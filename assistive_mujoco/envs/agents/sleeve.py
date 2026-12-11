@@ -15,8 +15,7 @@ models that sleeve alone, as a truncated cone about the size of the gown's left 
   it off the anchor instead of pressing with the force of an immovable body;
 * two triangles of vertices on the middle ring say where the sleeve is on the arm
   (:func:`envs.util.sleeve_on_arm`), as upstream's two triangles do;
-* it collides with the person, the wheelchair and the links of the arm that holds it, not with
-  that arm's hand, the rest of the robot, or itself.
+* it collides with the person and the wheelchair, not with the robot or itself.
 
 The geometry is generated here, not in ``envs/assets``: it is a few numbers, and the tests read
 them. A flex is not a geom, so contacts are read with :meth:`core.sim.Simulator.flex_contacts`.
@@ -66,8 +65,9 @@ class Sleeve(Agent):
     FRICTION = 0.39                    # upstream clothParams kDF
     SOLREF = (0.02, 1.0)               # contacts: the fastest a 0.01 s step allows
     EDGE_SOLREF = (0.02, 1.0)
-    # impedance of the edge constraints, between two that dress less often: the robot-driven script
-    # succeeded 7 of 8 times, with MuJoCo's default 0.9 4 of 8 and with 0.995 2 of 8
+    # impedance of the edge constraints: at 0.995 the sleeve mostly no longer goes on the arm; between
+    # MuJoCo's default 0.9 and 0.98 the success counts differ by less than their noise, and 0.98
+    # stretches less (migration doc, section 12)
     EDGE_SOLIMP = (0.98, 0.99, 0.001, 0.5, 2.0)
     BEND_STIFFNESS, BEND_DAMPING = 0.5, 0.004     # N/m, N s/m of each bending tendon
     RGBA = (139 / 256.0, 195 / 256.0, 74 / 256.0, 0.8)             # upstream's gown colour
@@ -79,7 +79,8 @@ class Sleeve(Agent):
     # constraint: held back against the person, one gives way, with about 1.3 N per mm (MuJoCo scales
     # a constraint's stiffness with the mass it moves). Upstream's anchor is rigid; None gives that
     # (the vertices are then part of the anchor body). A contact beside such an immovable vertex has
-    # no give either: random actions then reached 326 N of cloth force, against 53 N with this grip.
+    # no give either: random actions then reached hundreds of newtons of cloth force (migration doc,
+    # section 12).
     HOLD_MASS = 0.005
     RING = 4                           # the ring of the two triangles
     TRIANGLES = ((0, 4, 8), (2, 6, 10))

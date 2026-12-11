@@ -1179,20 +1179,20 @@ success rule, which cloth forces count (below the end effector less 5 cm, under 
 steps. The seated person with the left arm live, gravity -1 on the body, the impairments; motor gain
 0.01 under `numSubSteps` 8; the robot at the person's left (wheelchair mount turned +90 degrees, or
 the base search there); the end effector's start near (0.45, -0.3, 1.0); 1 s of settling under half
-gravity; the cloth's anchor at the end effector's position with the world's orientation, so the cloth
-does not load the robot; the cloth's friction 0.39 and its colour.
+gravity; the cloth's anchor moving with the end effector's position and keeping the world's
+orientation, so the cloth does not load the robot; the cloth's friction 0.39 and its colour.
 
 **The sleeve.**
 
 | Choice | Value | Why |
 | --- | --- | --- |
 | Shape | the gown's left sleeve alone: a truncated cone, 12 x 9 vertices, 0.22 m long, radius 0.11 to 0.075 m, 19 g (the gown's mass per area) | the task's observation and reward read only this sleeve; the whole gown is 3966 vertices |
-| Length | the flex's edge equality, impedance 0.98-0.99 | with MuJoCo's default an edge of this light a mesh stretched to 2.8 times its length |
-| Bending | spatial tendons across every second vertex, 0.5 N/m | without them the openings fall flat and the sleeve does not go on |
+| Length | the flex's edge equality, impedance 0.98-0.99 | MuJoCo's default (0.9) and a stiffer 0.995 both dressed less often (Checks) |
+| Bending | spatial tendons across every second vertex, 0.5 N/m | stand in for the fabric's bending stiffness; without them it dressed less often (Checks) |
 | Why not MuJoCo's elasticity | | 3.17.0 refuses it with a mocap attachment ("flex elasticity does not support mocap attachments") |
-| Physics step | 0.01 s, 10 per control step | at the port's 0.02 s the sleeve passed through the arm |
+| Physics step | 0.01 s, 10 per control step | at the port's 0.02 s the dressing mostly failed (Checks) |
 | Grip | three armhole vertices, 5 g each, tied to a mocap body by `connect` constraints | see difference 3 |
-| Contacts | person, wheelchair, the links of the holding arm; priority over the other geom | see difference 6 |
+| Contacts | person and wheelchair; priority over the other geom | see difference 6 |
 
 **Differences, with the reason.**
 
@@ -1201,9 +1201,10 @@ does not load the robot; the cloth's friction 0.39 and its colour.
    is not the gown's either: the bending tendons hold its openings round, while upstream's sleeve
    hangs nearly flat (the six points 4-5 cm apart across at reset in upstream, 14-19 cm in the
    port; seeds 0-7). Getting the hand in is easier here than upstream.
-2. **The hand can start inside.** The sleeve hangs a few cm nearer the hand than upstream's, and
-   with some (male) people the forearm already counts as in the sleeve at reset, giving a small
-   positive reward from the first step; none of 8 recorded upstream resets does. TODO_ON_ARM
+2. **The grip point is 7.5 cm from the end effector,** towards the hand's end, where upstream's gown
+   holds its sleeve (mean of 40 upstream resets: the sleeve's centre 0.076 m in y and 0.175 m below
+   the end effector). Held at the end effector itself, 10 of 23 male resets began with the forearm
+   already in the sleeve; upstream had none in 40, and the port now has none (Checks).
 3. **The grip gives.** Upstream's anchor is rigid. Here it was too at first, and random actions then
    put up to 330 N of cloth force on the person: a contact beside an immovable vertex has no give.
    With the 5 g grip points (about 1.3 N per mm a vertex is held back) the largest seen was TODO_F,
@@ -1214,11 +1215,13 @@ does not load the robot; the cloth's friction 0.39 and its colour.
    and the observation's last value are not comparable between the two. The robot's own force on the
    person is divided by 8, as Bullet reads it under `numSubSteps`.
 5. **The Stretch's servo rate** is not multiplied by 8 (upstream divides its gains by 8 here).
-6. **What the cloth meets.** The person, the wheelchair and the arm that holds it, not the hand (the
-   end effector's parent link and all on it), not the rest of the robot, not itself. With the whole
-   robot, a Baxter without self-collision pushed its wrist into its own torso with the sleeve in
-   between, and the cloth flew apart (edges 19 times their length, 46 m/s). The hand is not the
-   robot's `gripper_bodies`: those are the links a tool ignores, on the Stretch nearly all of it.
+6. **What the cloth meets: the person and the wheelchair, not the robot** and not itself.
+   Upstream's soft body meets the robot too. Here the grip can lie inside the robot's own arm (a
+   Panda reset: the sleeve then shook at over 6 m/s), and a Baxter without self-collision pushed its
+   wrist into its own torso with the sleeve in between, where it flew apart (edges 19 times their
+   length, 46 m/s). In the scripted dressing the robot's own links made no difference to success.
+   So the sleeve can pass through the robot's arm. Only contacts with the person count as cloth
+   force; upstream sums every contact of the cloth below the gripper, the wheelchair's too.
 7. **Not ported:** `DressingPR2Human` and the other cooperative envs, and the `*Mesh` human.
 8. **More in `info`:** `forearm_in_sleeve`, `upperarm_in_sleeve`, `cloth_force_on_human_newtons`,
    `total_force_on_human_newtons`, `reward_terms`.
