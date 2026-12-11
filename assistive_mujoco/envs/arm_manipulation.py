@@ -56,6 +56,9 @@ class ArmManipulationEnv(BedTaskEnv):
     NIGHTSTAND_POS = (-1.2, 0.7, 0.0)
     ARM_ALWAYS_LIVE = True
     HUMAN_IMPAIRMENTS = ('none', 'limits', 'weakness')
+    # a start pose is rejected only if the robot or a scooper is in the person, upstream's test (and the
+    # fork's for this task): not the 5 cm of the other tasks
+    human_clearance = 0.0
 
     def __init__(self, **kwargs):
         if self.make_robot().mobile:

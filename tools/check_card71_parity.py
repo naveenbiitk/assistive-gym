@@ -1,6 +1,6 @@
 """Card #71: the port beside upstream Assistive Gym ``fb799c3`` on its recorded states.
 
-    python tools/check_card71_parity.py [resets] [armfall] [wiping] [tremor] [episode] [tools]
+    python tools/check_card71_parity.py [resets] [armfall] [wiping] [tremor] [episode] [tools] [starts] [motion] [hover] [stroke] [points]
 
 Reference: ``tests/mujoco/reference/upstream_fb799c3/card71/``. All parts by default.
 
@@ -22,6 +22,13 @@ Reference: ``tests/mujoco/reference/upstream_fb799c3/card71/``. All parts by def
   friction alone on the bed.
 * ``tools``: the tool's position at upstream's recorded robot states, welded (port) against upstream's
   constraint (mm).
+* ``starts``: upstream's start poses (seeds 0-9) put into the port: how many the port's own tests would
+  reject (the arm or tool within 5 cm of the person, in the person, in the bed or in itself).
+* ``motion``: upstream's recorded random actions applied from upstream's reset states: the largest
+  difference of a robot joint angle (rad) after the first step and over all ten.
+* ``hover``, ``stroke``, ``points``: upstream's contact recordings (``make_contacts.py`` in the hub)
+  replayed with the tool at the recorded poses: points the wiper would clear at heights above and into
+  the arm, points cleared by a stroke along the arm, and the scooper's pressure-point count.
 """
 import gzip
 import json
@@ -144,8 +151,11 @@ def armfall():
         print('  median / max: ' + ', '.join('%s %.1f / %.1f' % (k, np.median(v), max(v)) for k, v in errors.items()))
 
 
-def place_tool(u, pos, quat):
-    tool = u.sim.site_pose(mujoco.mj_name2id(u.sim.model, mujoco.mjtObj.mjOBJ_SITE, 'tool/tool_base'))
+def place_tool(u, pos, quat, site=None):
+    """Move the welded tool's ``site`` (its base) to a world pose by moving the robot's base."""
+    if site is None:
+        site = mujoco.mj_name2id(u.sim.model, mujoco.mjtObj.mjOBJ_SITE, 'tool/tool_base')
+    tool = u.sim.site_pose(site)
     in_base = multiply_transforms(*invert_transform(*u.robot.base_pose()), *tool)
     u.robot.set_base_pos_orient(*multiply_transforms(pos, quat, *invert_transform(*in_base)))
     u.sim.forward()
@@ -269,9 +279,109 @@ def tools():
         print('%-18s tool positions %d | median %.2f | max %.2f' % (task, len(gaps), np.median(gaps), max(gaps)))
 
 
+def bed_bathing_at(seed):
+    """BedBathingJaco in upstream's reset state of ``seed`` (the recordings start from it)."""
+    return replay(next(r for r in read('resets.jsonl.gz')
+                       if (r['task'], r['robot'], r['seed']) == ('BedBathing', 'Jaco', seed)))
+
+
+def hover():
+    print("## hover: points the wiper would clear, placed at a height above (negative: into) wiping points")
+    rows, u, seed = read('hover.jsonl.gz'), None, None
+    found = {}
+    for row in rows:
+        if row['seed'] != seed:
+            seed = row['seed']
+            u = bed_bathing_at(seed)
+        place_tool(u, np.array(row['cloth_pos']), xyzw_to_wxyz(row['cloth_quat']), u.tool.tip_site)
+        u.target_remaining = np.ones(len(u.target_site_ids), dtype=bool)
+        found.setdefault(row['height_mm'], []).append((row['would_wipe'], u.get_total_force()[3]))
+    for height, pairs in sorted(found.items()):
+        theirs, ours = np.array(pairs).T
+        print('%3d mm | %d placements | upstream %3d | port %3d' % (height, len(pairs), theirs.sum(), ours.sum()))
+
+
+def stroke():
+    print("## stroke: points cleared moving the wiper along the arm in 1 cm moves, 2 mm into it")
+    rows, u, seed = read('stroke.jsonl.gz'), None, None
+    totals = {}
+    for row in rows:
+        if row['seed'] != seed:
+            seed = row['seed']
+            u = bed_bathing_at(seed)
+        place_tool(u, np.array(row['cloth_pos']), xyzw_to_wxyz(row['cloth_quat']), u.tool.tip_site)
+        total = totals.setdefault(seed, [0, 0, 0])
+        total[0] += 1
+        total[1] += row['new']
+        total[2] += u.get_total_force()[3]
+    for seed, (moves, theirs, ours) in totals.items():
+        print('seed %d | %d moves | upstream %d | port %d' % (seed, moves, theirs, ours))
+
+
+def points():
+    print("## points: pairs within 1 cm of the right scooper and the person (the pressure term's count)")
+    rows, u, key = read('points.jsonl.gz'), None, None
+    resets_by = {(r['robot'], r['seed']): r for r in read('resets.jsonl.gz') if r['task'] == 'ArmManipulation'}
+    found = {}
+    for row in rows:
+        if (row['robot'], row['seed']) != key:
+            key = (row['robot'], row['seed'])
+            u = replay(resets_by[key])
+        place_tool(u, np.array(row['tool_pos']), xyzw_to_wxyz(row['tool_quat']), u.tool.tip_site)
+        found.setdefault(row['robot'], []).append((row['count'], u.tool_points(u.tool)))
+    for robot, pairs in found.items():
+        theirs, ours = np.array(pairs).T
+        print('%-5s %d poses | upstream median %.0f mean %.2f | port median %.0f mean %.2f | equal %d | within 1 %d '
+              '| port finds none %d' % (robot, len(pairs), np.median(theirs), theirs.mean(), np.median(ours), ours.mean(),
+                                         (theirs == ours).sum(), (np.abs(theirs - ours) <= 1).sum(), (ours == 0).sum()))
+
+
+def starts():
+    print("## starts: upstream's start poses (seeds 0-9) in the port: how many the port's tests would reject")
+    found = {}
+    for r in read('resets.jsonl.gz'):
+        if r['task'] == 'ArmManipulation' and r['robot'] == 'Stretch':
+            continue
+        u = replay(r)
+        u.place_nightstand()
+        u.sim.forward()
+        person = u.sim.min_distance(u.robot_moving_geoms + u.tool_geoms, u.human_geoms, 1.0)
+        bed = u.sim.min_distance(u.robot_geoms + u.tool_geoms, u.furniture_geoms, 1.0)
+        found.setdefault((r['task'], r['robot']), []).append((person, bed, u.robot.self_penetration()))
+    for (task, robot), rows in found.items():
+        person, bed, inside = (np.array(column) for column in zip(*rows))
+        print('%-24s poses %2d | within 5 cm of the person %2d | in the person %d | in the bed %d | in itself %d '
+              '| closest to the person %.3f m'
+              % (task + robot, len(rows), (person < 0.05).sum(), (person < 0).sum(), (bed <= 0).sum(), inside.sum(),
+                 person.min()))
+
+
+def motion():
+    print("## motion: robot joint angles under upstream's recorded actions, largest difference (rad)")
+    steps = read('steps.jsonl.gz')
+    for r in read('resets.jsonl.gz'):
+        records = [x for x in steps if (x['task'], x['robot'], x['seed']) == (r['task'], r['robot'], r['seed'])]
+        if not records:
+            continue
+        u = replay(r)
+        u.place_nightstand()
+        u.sim.forward()
+        n = len(u.robot.joint_ids)
+        gaps, moved = [], []
+        for x in records:
+            u.step(np.array(x['action'], np.float32))
+            gaps.append(np.abs(u.sim.data.qpos[u.robot.qadr] - x['robot_state']['q'][-n:]))
+        moved = np.abs(np.subtract(records[-1]['robot_state']['q'][-n:], r['robot_state']['q'][-n:]))
+        gaps = np.array(gaps)
+        worst = int(gaps.max(0).argmax())
+        print('%-24s seed %d | step 1 %.3f | 10 steps %.3f (joint %d) | median joint %.3f | upstream moved up to %.2f'
+              % (r['task'] + r['robot'], r['seed'], gaps[0].max(), gaps.max(), worst,
+                 np.median(gaps.max(0)), moved.max()))
+
+
 def main():
     every = {'resets': resets, 'armfall': armfall, 'wiping': wiping, 'tremor': tremor, 'episode': episode,
-             'tools': tools}
+             'tools': tools, 'starts': starts, 'motion': motion, 'hover': hover, 'stroke': stroke, 'points': points}
     for part in sys.argv[1:] or every:
         every[part]()
     for env in ENVS.values():

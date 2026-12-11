@@ -132,6 +132,8 @@ class BedTaskEnv(AssistiveMujocoEnv):
         robot.finalize(model)
         contact.apply(model)
         Bed.set_friction(model)
+        if robot.wheelchair_mounted:
+            Nightstand.set_contacts(model)
         robot.contact_settings(model)
         cls.finalize_task_model(model)
         return model
@@ -213,7 +215,9 @@ class BedTaskEnv(AssistiveMujocoEnv):
         self.init_robot_pose(target_pos, target_quat, goals)
         self.target_ee_pos = target_pos
         self.place_nightstand()
-        self.hold_initial_pose()
+        falling = self.sim.data.qvel[self.human_dofadr].copy()
+        self.hold_initial_pose()                          # zeroes every velocity
+        self.sim.data.qvel[self.human_dofadr] = falling   # upstream's arm keeps what the fall gave it
         mujoco.mj_kinematics(self.sim.model, self.sim.data)
         self.reset_targets()
         self.start_servos(draws['strength'])

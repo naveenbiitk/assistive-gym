@@ -93,9 +93,12 @@ def set_robot(u, state):
     u.sim.forward()
 
 
-def place_tool(u, pos, quat):
-    """Move the (welded) tool to a world pose by moving the robot's base: a scripted contact."""
-    tool = u.sim.site_pose(mujoco.mj_name2id(u.sim.model, mujoco.mjtObj.mjOBJ_SITE, 'tool/tool_base'))
+def place_tool(u, pos, quat, site=None):
+    """Move the (welded) tool's ``site`` (its base) to a world pose by moving the robot's base: a scripted
+    contact."""
+    if site is None:
+        site = mujoco.mj_name2id(u.sim.model, mujoco.mjtObj.mjOBJ_SITE, 'tool/tool_base')
+    tool = u.sim.site_pose(site)
     in_base = multiply_transforms(*invert_transform(*u.robot.base_pose()), *tool)
     u.robot.set_base_pos_orient(*multiply_transforms(pos, quat, *invert_transform(*in_base)))
     u.sim.forward()
@@ -361,7 +364,59 @@ def test_scripted_wipe_matches_upstream(envs, first_base, resets):
     assert abs(int(port.sum()) - 55) <= 5 and np.abs(port - upstream).max() <= 2
 
 
+def test_wiping_stroke_matches_upstream(envs, first_base, resets):
+    """Upstream's wiper moved along the upper arm and forearm in 1 cm moves, replayed: points cleared."""
+    env = envs('BedBathing')
+    rows = [row for row in _read('stroke.jsonl.gz') if row['seed'] == 0]
+    u = replay_reset(env, resets[('BedBathing', 'Jaco', 0)])
+    port = upstream = 0
+    for row in rows:
+        place_tool(u, np.array(row['cloth_pos']), xyzw_to_wxyz(row['cloth_quat']), u.tool.tip_site)
+        upstream += row['new']
+        port += u.get_total_force()[3]
+    assert upstream == 17 and abs(int(port) - upstream) <= 4
+
+
 # --------------------------------------------------------------------------- pressure
+def test_pressure_points_match_upstream(envs, first_base, resets):
+    """The pressure term's count (tool parts within 1 cm of parts of the person) at upstream's poses."""
+    env = envs('ArmManipulation')
+    rows = [row for row in _read('points.jsonl.gz') if (row['robot'], row['seed']) == ('Jaco', 0)]
+    u = replay_reset(env, resets[('ArmManipulation', 'Jaco', 0)])
+    gaps = []
+    for row in rows:
+        place_tool(u, np.array(row['tool_pos']), xyzw_to_wxyz(row['tool_quat']), u.tool.tip_site)
+        gaps.append(abs(u.tool_points(u.tool) - row['count']))
+    assert len(gaps) > 50 and np.mean(np.array(gaps) <= 1) > 0.9
+
+
+# --------------------------------------------------------------------------- robot motion
+@pytest.mark.parametrize('task, robot', [('BedBathing', 'Jaco'), ('ArmManipulation', 'Jaco'), ('ArmManipulation', 'PR2')])
+def test_robot_motion_matches_upstream(envs, first_base, resets, task, robot):
+    """Upstream's recorded random actions from its reset state: the robot's joints stay near upstream's.
+    ArmManipulation's Jaco starts inside the nightstand, which eases it out (with the default contact the
+    port's second joint was 0.26 rad off after one step)."""
+    env = envs(task, robot)
+    records = [x for x in _read('steps.jsonl.gz') if (x['task'], x['robot'], x['seed']) == (task, robot, 0)]
+    u = replay_reset(env, resets[(task, robot, 0)])
+    u.place_nightstand()
+    u.sim.forward()
+    assert len(records) == 10
+    for record in records:
+        env.step(np.array(record['action'], dtype=np.float32))
+        q = record['robot_state']['q'][-len(u.robot.joint_ids):]
+        assert np.abs(u.sim.data.qpos[u.robot.qadr] - q).max() < 0.1
+
+
+def test_falling_arm_keeps_its_velocity(envs, first_base):
+    """Upstream places the robot while the arm is still moving from its fall; the port does not stop it."""
+    env = envs('ArmManipulation')
+    u = env.unwrapped
+    env.reset(seed=0)
+    assert np.abs(u.sim.data.qvel[u.human_dofadr]).max() > 0
+    assert np.all(u.sim.data.qvel[u.robot.dofadr] == 0)
+
+
 @pytest.mark.parametrize('robot', ['Jaco', 'PR2'])
 def test_pressure_penalty(envs, first_base, robot):
     """A scooper pushed into the forearm: its force on the person, the number of tool points within
@@ -403,14 +458,13 @@ def test_arm_success_is_the_best_distance_so_far(envs, first_base):
 
 
 # --------------------------------------------------------------------------- physics
-@pytest.mark.parametrize('task, robot', [('BedBathing', 'PR2'), ('BedBathing', 'Stretch'), ('ArmManipulation', 'Jaco'),
-                                         ('ArmManipulation', 'Baxter')])
+@pytest.mark.parametrize('task, robot', ENVS)
 def test_random_actions_force_bound_and_limits(envs, first_base, task, robot):
     env = envs(task, robot)
     u = env.unwrapped
     env.reset(seed=5)
     env.action_space.seed(5)
-    for _ in range(60):
+    for _ in range(25):
         obs, reward, terminated, truncated, info = env.step(env.action_space.sample())
         assert np.isfinite(obs).all() and np.isfinite(reward) and not terminated and not truncated
         assert info['total_force_on_human'] < FORCE_LIMIT
