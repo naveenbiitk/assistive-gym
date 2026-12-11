@@ -30,6 +30,7 @@ from .human_params import RIGHT_ARM_JOINTS
 from .human_setups import BedSettler, draw_settle_noise, human_gravcomp
 
 LIVE_ARM = 'right_arm_live'            # the model variant with the right arm's ten joints live
+PARKED = (-5.0, -5.0, 0.0)             # where the nightstand waits until the robot is placed
 
 
 class LyingHuman(Human):
@@ -202,6 +203,10 @@ class BedTaskEnv(AssistiveMujocoEnv):
     def reset(self, *, seed=None, options=None):
         super().reset(seed=seed, options=options)
         draws = self.reset_assistive_env(options)
+        if self.nightstand is not None:
+            # upstream creates the nightstand after the robot is placed; the model still has the last
+            # episode's, which the falling arm could hit
+            self.sim.model.body_pos[self.nightstand_id] = PARKED
         self.after_lying(draws)
         mujoco.mj_kinematics(self.sim.model, self.sim.data)
         target_pos, target_quat, goals = self.start_goals()
