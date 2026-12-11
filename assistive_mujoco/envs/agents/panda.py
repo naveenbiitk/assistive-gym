@@ -5,7 +5,7 @@ Upstream loads ``panda/panda.urdf`` with ``URDF_USE_SELF_COLLISION`` (Bullet, li
 link and its parent). Arm joints 0-6, end effector and tool joint 11 (``panda_fingercenter``),
 gripper joints 9, 10 open to 0.02 m; ``right_gripper_collision_indices`` 7-11. ``panda_joint4``'s
 range is [-3.07, -0.07] rad, so 0 is outside it. The URDF's inertia tensors are 1 kg m^2 on
-every link (placeholders); the asset has the collision shapes' (``assets/build.py``), as Bullet does.
+every link (placeholders); the asset has the collision shapes' (``envs/assets/build.py``), as Bullet does.
 """
 from dataclasses import dataclass, field
 from typing import Dict, List
