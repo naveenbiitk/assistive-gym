@@ -587,8 +587,10 @@ def test_clamped_arm_under_gravity_sinks_and_never_rises(env, impairment, limit_
     1.0; of those settings only the friction change from 1.0 to 0.25 changes behaviour). Card #81
     run 3 measured that the rise needs both the contact and the clamp: with the clamp off, or
     with the robot colliding with nothing, the hand does not rise (hub
-    card81-contact/port-r3/clamp-contact-rise/; hub card #109). This test checks the clamp
-    without contact only."""
+    card81-contact/port-r3/clamp-contact-rise/). That rise was with card #85's servos. Upstream's
+    clamp lifts the arm under contact too, and the port's rise stays below upstream's number at
+    the same robot pose (card #109): test_clamp_under_contact.py checks that, with contacts on.
+    This test checks the clamp without contact only."""
     _reset_with(env, impairment, limit_scale=limit_scale)
     m, d = env.sim.model, env.sim.data
     if impairment != 'tremor':

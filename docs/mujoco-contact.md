@@ -344,7 +344,42 @@ hub's `port-r3/clamp-contact-rise/`.
   there is none either (card #85's finding).
 
 So the rise needs both: a contact pushing a clamped joint. The lower friction makes it larger.
-Upstream's `enforce_joint_limits` resets the joint the same way, with zero velocity. Whether
-upstream's arm also rises in this setup was not measured. The test with contacts off no longer
-covers this case, so it is a follow-up: card #109 in the research hub. The friction stays at
-upstream's 0.25.
+Upstream's `enforce_joint_limits` resets the joint the same way, with zero velocity. The friction
+stays at upstream's 0.25.
+
+### Card #109: upstream's arm rises too
+
+Card #109 ran the same setup in upstream `fb799c3` (male, `limits` 0.6, the arm with gravity,
+zero robot action, 50 steps; the hand's highest point over the 250 substeps). Record: hub
+`experiments/2026-12-11-card109-clamp-contact.md`; probes, five runs of 50 seeds × 3 cases and tables:
+`experiments/files/2026-12-11-card109-clamp-contact/`.
+* **Upstream's clamp lifts the arm under contact as the port's does.** With
+  `enforce_joint_limits()` called after every substep by hand, upstream's hand rises 6–28 mm on
+  50 of 50 of its own robot start poses (seed 1: +7.6 mm) and 19–29 mm on 50 of 50 of the
+  port's (seed 1: +26.8 mm). Without the clamp it never rises (at most −0.5 mm). Upstream has no
+  clamp in the env for a `limits` human (only a tremor or controllable human is in `env.agents`),
+  so the clamp is switched on by hand there as it is in the port's test.
+* **The 11.5 mm of run 3 was with card #85's per-joint servos.** With card #102's coupled
+  servos, the default, the port's seed-1 hand does not rise (−3.6 mm); `servo_rule='independent'`
+  gives +11.5 mm again.
+* **The port, clamp by hand, from its own 50 start poses:** at most +6.6 mm (5 poses above 1 mm),
+  never above upstream's number at the same pose (13–31 mm lower).
+* **From upstream's 50 poses:** the port reaches +36.2 mm (median +1.9 mm; upstream's median
+  +21.6 mm, maximum +27.7 mm) and is above upstream's number at the same pose on 19 poses, by up
+  to 22 mm. At those 19 poses the largest robot contact force on the arm is 53–61 N in the port
+  (median 57.5) and 21–38 N in upstream (median 24.2), lasting 3–4 substeps against 6–24, and the
+  clamp's single largest energy change is 1.28 J against 0.29 J (upstream's largest over its 50
+  poses); card #81's contact differences, out of scope here. The port does not match
+  upstream's number pose by pose, and its upper tail is higher.
+* **The clamp as upstream runs it (a tremor human, zero offsets): neither rises.** Upstream
+  −2.8 mm, port −3.6 mm, on all 50 poses each. This is the only human the env clamps.
+* **Decision:** the clamp is unchanged. Upstream's has the same effect, and in the env it acts
+  only on a tremor human, whose arm reached no limit under random actions (card #85 run 5; not
+  rechecked with the coupled servos). A clamp that removed the gain would differ from upstream's.
+* **Test:** `tests/mujoco/envs/test_clamp_under_contact.py`, contacts on, from the port's own
+  start poses (kept in `reference/upstream_fb799c3/card109/arm_fall.json`): the hand's highest
+  point is no more than upstream's at the same pose plus 1 mm, for a `limits` human with and
+  without the clamp and for a tremor human. Seeds 1 and 8 in the default run, all 50 under
+  `-m slow`. With the limit margin at 0 the same setup rises 536 mm and the test fails. The bound
+  is loose where the port rises less, so it catches a clamp that adds clearly more than
+  upstream's, not small differences.
