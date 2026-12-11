@@ -703,7 +703,8 @@ parity bound since card #102 (difference 2): the coupled servos differ from upst
   velocity reversals (`test_servos_do_not_chatter`). Card #85's rule keeps its own test
   (`test_independent_rule_damping_follows_the_configuration`: `kv` follows the configuration).
 * **Force bound**: 100 seeds × 200 random steps, total force on the person under 1000 N in
-  each of three samples, reported apart (`test_force_bound_100_seeds_200_random_steps`). The
+  each of three samples, reported apart (`test_force_bound_100_seeds_200_random_steps`, marked
+  `slow` since card #140; `tests/README.md`). The
   reset state's force: 47.87 N (seed 0). Every physics substep, read through
   `Simulator.on_substep`, which includes the first substep of step 1: 47.66 N (seed 0). Every
   control-step end: 39.27 N (seed 94). Steps 2–200 alone peak at 23.84 N. These are card #102's

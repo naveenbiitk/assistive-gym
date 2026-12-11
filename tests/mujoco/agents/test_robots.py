@@ -345,7 +345,7 @@ def _rot_angle(q_a, q_b):
 
 @pytest.mark.parity
 @pytest.mark.parametrize('name,arm', [(n, 'left') for n in NEW_ROBOTS] + [(n, 'right') for n in sorted(RIGHT_ENVS)])
-def test_forward_kinematics_matches_pybullet_in_the_scene(name, arm):
+def test_forward_kinematics_matches_pybullet_in_the_scene(first_base_pose, name, arm):
     """Every link frame, the base frame and the tool pose at 20 random settings of the driven
     joints, in the ScratchItch scene, MuJoCo vs PyBullet (the URDF upstream loads): 1 mm, 1e-3 rad.
     Also the right arm of the PR2 and the Baxter (card #68 review, finding 1), with the tool on it."""

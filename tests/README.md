@@ -1,0 +1,23 @@
+# Tests
+
+Run from the repository root.
+
+```
+python -m pytest -q tests/               # the default run: everything but the long seed sweeps
+python -m pytest -q -m slow tests/       # the long seed sweeps only
+python -m pytest -q -m "" tests/         # everything
+```
+
+`slow` marks the long seed sweeps (card #140). `pyproject.toml` leaves them out
+by default, also when a test is named on the command line, so add `-m ""` to run
+one of them by its node id.
+
+| Test (`slow`) | Full sweep | In the default run |
+| --- | --- | --- |
+| `test_force_bound_100_seeds_200_random_steps` (`mujoco/envs/test_upstream_physics.py`) | 100 seeds x 200 steps | `test_force_bound_10_seeds_200_random_steps`, seeds 0-9 |
+| `test_100_seeds_10_random_steps_no_nan_no_large_force` (`mujoco/envs/test_forces_ik_lifetime.py`) | 100 seeds x 10 steps | `test_10_seeds_10_random_steps_no_nan_no_large_force`, seeds 0-9 |
+| `test_tremor_human_trembles_with_bounded_forces`, the `100 seeds` and `25 seeds` cases (`mujoco/agents/test_human_tremor.py`) | 100 or 25 seeds x 200 steps per case | the `10 seeds` cases, seeds 0-9 |
+
+Run the slow set after a change to physics, contacts, servos, the human model or
+a robot's reset. A new test that sweeps many seeds should be marked `slow` and
+keep a short version in the default run.

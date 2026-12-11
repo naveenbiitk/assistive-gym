@@ -12,10 +12,9 @@ from assistive_mujoco.envs.agents.robot import InitialPoseError
 FORCE_LIMIT = 1000.0  # N, the card #44 threshold
 
 
-def test_100_seeds_10_random_steps_no_nan_no_large_force(shared_env):
-    env = shared_env
+def _no_large_force_10_random_steps(env, n_seeds):
     worst = []
-    for seed in range(100):
+    for seed in range(n_seeds):
         obs, _ = env.reset(seed=seed)
         assert np.all(np.isfinite(obs))
         env.action_space.seed(seed)
@@ -28,6 +27,16 @@ def test_100_seeds_10_random_steps_no_nan_no_large_force(shared_env):
         worst.append(peak)
     worst = np.array(worst)
     assert worst.max() < FORCE_LIMIT, 'seeds over %g N: %s' % (FORCE_LIMIT, np.flatnonzero(worst >= FORCE_LIMIT))
+
+
+def test_10_seeds_10_random_steps_no_nan_no_large_force(shared_env):
+    """The default run's part of the sweep below (card #140)."""
+    _no_large_force_10_random_steps(shared_env, 10)
+
+
+@pytest.mark.slow
+def test_100_seeds_10_random_steps_no_nan_no_large_force(shared_env):
+    _no_large_force_10_random_steps(shared_env, 100)
 
 
 # Initial-pose IK acceptance (card #67, Codex review finding 3). Seeds 0-39 give 40 IK targets,

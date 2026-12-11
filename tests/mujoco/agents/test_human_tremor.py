@@ -1,7 +1,8 @@
 """Card #69: a tremor human trembles without the solver diverging (the card #44 failure): 200 steps,
 forces bounded at every physics substep, no NaN, over 100 seeds for the seated right arm and head and
 25 for the seated left and lying right arms (``tools/human_checks.py`` ``tremor`` runs every
-case with 100 seeds, beside upstream's step-end numbers).
+case with 100 seeds, beside upstream's step-end numbers). Those sweeps are marked ``slow``; the
+default run takes the first 10 seeds of each case (card #140, ``tests/README.md``).
 
 The force bound holds for the non-controllable cases only. A controllable tremor arm with random
 actions does NOT meet it, in the port or upstream (card #69 excludes that case; card #124)."""
@@ -45,11 +46,18 @@ def _run(env, seeds, steps=200):
     return np.array(peaks), np.array(ratios), max(speeds)
 
 
+# case, set-up, controllable joint group, seeds of the full sweep
+TREMOR_CASES = (('seated right arm (ScratchItch)', 'seated', 'right_arm', 100),
+                ('seated head (Feeding, Drinking)', 'seated', 'head', 100),
+                ('seated left arm', 'seated', 'left_arm', 25),
+                ('lying right arm (BedBathing)', 'lying', 'right_arm', 25))
+QUICK_SEEDS = 10   # per case in the default run
+
+
 @pytest.mark.parametrize('name,setup,group,seeds', [
-    ('seated right arm (ScratchItch)', 'seated', 'right_arm', range(100)),
-    ('seated head (Feeding, Drinking)', 'seated', 'head', range(100)),
-    ('seated left arm', 'seated', 'left_arm', range(25)),
-    ('lying right arm (BedBathing)', 'lying', 'right_arm', range(25)),
+    pytest.param(name, setup, group, range(n), id='%s-%d seeds' % (name, n), marks=marks)
+    for name, setup, group, full in TREMOR_CASES
+    for n, marks in ((QUICK_SEEDS, ()), (full, pytest.mark.slow))
 ])
 def test_tremor_human_trembles_with_bounded_forces(name, setup, group, seeds):
     env = HumanSceneEnv(setup=setup, controllable_joints=group_joints(group), human_impairment='tremor',

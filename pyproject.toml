@@ -48,6 +48,9 @@ assistive_mujoco = ["config.ini", "envs/assets/**/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# The long seed sweeps are left out unless asked for (card #140, tests/README.md): -m slow, or -m "" for all
+addopts = "-m 'not slow'"
 markers = [
     "parity: compares MuJoCo against the PyBullet reference; skipped when pybullet is not installed",
+    "slow: long seed sweeps, left out by default (run with -m slow, or everything with -m \"\")",
 ]

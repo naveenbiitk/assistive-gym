@@ -513,7 +513,7 @@ def _assert_observation(obs, ref, quats, tol):
 
 @pytest.mark.parametrize('task', TASKS)
 @pytest.mark.parametrize('robot', ROBOTS)
-def test_observation_matches_upstream_at_its_reset_state(envs, task, robot):
+def test_observation_matches_upstream_at_its_reset_state(envs, first_base_pose, task, robot):
     """From upstream's draws, robot base and joints: its observation, mouth target and tool pose.
     Upstream's seeds 0 and 1 are a woman and a man; 3 has a tremor and 4 scaled limits (Jaco)."""
     env = envs(task, robot)
