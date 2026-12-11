@@ -35,8 +35,8 @@ def env_id(task, robot, human=False):
     return 'assistive_mujoco/%s%s%s-v0' % (task, robot, 'Human' if human else '')
 
 
-def _resets():
-    with open(os.path.join(REFERENCE, 'resets.jsonl')) as f:
+def _resets(name='resets.jsonl'):
+    with open(os.path.join(REFERENCE, name)) as f:
         return {(r['task'], r['robot'], r['seed']): r for r in (json.loads(line) for line in f)}
 
 
@@ -57,7 +57,8 @@ def replay_reset(env, r):
     u.sim.forward()
     u.update_targets()
     if r['task'] == 'feeding':
-        u.bowl.place(r['bowl_pos'])
+        # PyBullet records the bowl's centre of mass, 3 cm above its origin
+        u.bowl.place(np.array(r['bowl_pos']) - [0.0, 0.0, 0.03])
     tool_pos, tool_quat = u.sim.site_pose(u.tool_tip_site)
     u.particles.place([multiply_transforms(tool_pos, tool_quat, p, [1, 0, 0, 0])[0] for p in r['particles_tool_frame']])
     u.sim.forward()
@@ -92,6 +93,7 @@ def test_physics_settings_after_reset_and_steps(envs, task):
             assert opt.timestep == dt and u.sim.n_substeps == substeps and abs(u.control_dt - 0.1) < 1e-12
             np.testing.assert_array_equal(opt.gravity, [0, 0, -9.81])
             assert opt.integrator == mujoco.mjtIntegrator.mjINT_IMPLICITFAST
+            assert opt.cone == mujoco.mjtCone.mjCONE_ELLIPTIC
             t0 = u.sim.data.time
             for _ in range(5):
                 env.step(env.action_space.sample())
@@ -170,8 +172,9 @@ def test_config_weights_match_upstream():
 def test_registered_ids():
     for task in TASKS:
         for robot in ROBOTS:
-            for suffix in ('', 'Human'):
-                assert '%s%s%s-v0' % (task, robot, suffix) in str(assistive_mujoco.ENV_IDS)
+            for human in (False, True):
+                spec = gym.spec(env_id(task, robot, human))
+                assert spec.max_episode_steps == 200 and spec.id in assistive_mujoco.ENV_IDS
 
 
 # ---------------------------------------------------------------------- seeding and actions
@@ -293,6 +296,11 @@ def test_particles_stay_in_the_tool(envs, task):
         for _ in range(20):
             *_, info = env.step(np.zeros(7, dtype=np.float32))
         assert info['particles_in_play'] == count, seed
+        positions = u.particles.positions()
+        if task == 'Feeding':                                  # on the spoon: all 8 within 1 cm of it
+            assert not any(u.far_from_tool(k, positions[k], 0.01) for k in range(count)), seed
+        else:                                                  # water: inside the cup
+            assert u.in_tool(positions).all(), seed
 
 
 @pytest.mark.parametrize('task', TASKS)
@@ -399,15 +407,70 @@ def test_reward_terms(envs, task):
         assert terms['tilt'] == pytest.approx(-0.1 * abs(euler_from_quat(quat)[0] - np.pi / 2))
 
 
-def test_reported_force_is_upstreams_reading(envs):
-    """Upstream's contact forces read 1/4 of true under Drinking's numSubSteps=4."""
+def test_reported_force_is_upstreams_reading(monkeypatch):
+    """Upstream's contact forces read 1/4 of true under Drinking's numSubSteps=4: observation, info and
+    the preference reward use that reading. The tool is pushed into the person's chest."""
     for task, scale in (('Feeding', 1.0), ('Drinking', 0.25)):
-        env = envs(task)
+        env = gym.make(env_id(task, 'Jaco'))              # its own: a fixed base moved stays moved
         env.reset(seed=0)
-        *_, info = env.step(np.zeros(7, dtype=np.float32))
         u = env.unwrapped
         assert u.REPORTED_FORCE_SCALE == scale
-        assert info['total_force_on_human'] == pytest.approx(scale * info['total_force_on_human_newtons'])
+        pos, quat = u.robot.base_pose()
+        shift = u.sim.data.xpos[u.chest_id] + [0.0, -0.05, 0.0] - u.sim.site_pose(u.tool_tip_site)[0]
+        u.robot.set_base_pos_orient(pos + shift, quat)
+        u.sim.forward()
+        obs = u._get_obs()
+        robot, tool = u.get_total_force()
+        assert tool > 1.0, 'the tool does not touch the person'
+        assert u.force_newtons == pytest.approx(robot + tool)
+        assert u.total_force_on_human == pytest.approx(scale * (robot + tool))
+        assert obs[-1] == pytest.approx(scale * tool, rel=1e-6)
+        seen = {}
+        monkeypatch.setattr(u, 'human_preferences', lambda **kw: seen.update(kw) or 0.0)
+        u.preferences([], 0.0)
+        assert seen['total_force_on_human'] == pytest.approx(scale * (robot + tool))
+        assert seen['tool_force_at_target'] == pytest.approx(scale * tool)
+        monkeypatch.undo()
+        env.close()
+
+
+@pytest.mark.parametrize('task,weight', [('Feeding', 'food'), ('Drinking', 'water')])
+def test_step_passes_particle_events_to_the_reward(envs, monkeypatch, task, weight):
+    """A rewarded, moving particle and a hit: the task's food or water term and the preference arguments."""
+    env = envs(task)
+    u = env.unwrapped
+    env.reset(seed=0)
+    seen = {}
+    monkeypatch.setattr(u, 'particle_events', lambda: (10.0, [0.3], -1.0))
+    monkeypatch.setattr(u, 'human_preferences', lambda **kw: seen.update(kw) or -2.5)
+    _, reward, _, _, info = env.step(np.zeros(7, dtype=np.float32))
+    terms = info['reward_terms']
+    assert terms[weight] == pytest.approx(10.0) and terms['preferences'] == -2.5
+    assert reward == pytest.approx(sum(terms.values()))
+    assert seen['food_hit_human_reward'] == -1.0 and seen['food_mouth_velocities'] == [0.3]
+    assert seen['end_effector_velocity'] == pytest.approx(np.linalg.norm(u.sim.site_linear_velocity(u.ee_site)))
+    assert seen['total_force_on_human'] == u.total_force_on_human
+    assert seen['tool_force_at_target'] == u.tool_force_on_human
+
+
+def test_cup_against_the_forearm_stays_under_the_force_bound(envs):
+    """The Stretch, upstream's drinking reset of seed 4, 20 of its random actions: the cup meets the
+    forearm. With MuJoCo's pyramidal cone the cup's parts squeezed it with 4900 N (card #70)."""
+    env = envs('Drinking', 'Stretch')
+    u = replay_reset(env, _resets()['drinking', 'Stretch', 4])
+    peak = [0.0]
+
+    def hook():
+        forces = sum(f for _, _, _, f in u.sim.contacts(set(u.robot_geoms) | set(u.tool_geoms), u.human_geoms))
+        peak[0] = max(peak[0], forces)
+    u.sim.substep_hooks.append(hook)
+    rng = np.random.RandomState(4)
+    try:
+        for _ in range(20):
+            env.step(rng.uniform(-1, 1, 5).astype(np.float32))
+    finally:
+        u.sim.substep_hooks.remove(hook)
+    assert 10.0 < peak[0] < FORCE_LIMIT, peak[0]
 
 
 def test_euler_from_quat_matches_pybullet():
@@ -420,29 +483,50 @@ def test_euler_from_quat_matches_pybullet():
 
 
 # ---------------------------------------------------------------------- parity with upstream's reset
+def _assert_observation(obs, ref, quats, tol):
+    obs, ref = np.array(obs, dtype=np.float64), np.array(ref)
+    assert obs.shape == ref.shape
+    for start in quats:                                       # either sign is the same rotation
+        if np.dot(obs[start:start + 4], ref[start:start + 4]) < 0:
+            obs[start:start + 4] *= -1
+    np.testing.assert_allclose(obs, ref, atol=tol)
+
+
 @pytest.mark.parametrize('task', TASKS)
 @pytest.mark.parametrize('robot', ROBOTS)
 def test_observation_matches_upstream_at_its_reset_state(envs, task, robot):
-    """From upstream's draws, robot base and joints: its observation, mouth target and tool pose."""
+    """From upstream's draws, robot base and joints: its observation, mouth target and tool pose.
+    Seeds 0 to 4 of upstream's recording hold both genders, a tremor and scaled limits."""
     env = envs(task, robot)
-    r = _resets()[task.lower(), robot, 0]
-    u = replay_reset(env, r)
-    obs, ref = u._get_obs().astype(np.float64), np.array(r['obs'])
-    n = len(obs)
-    assert n == len(ref)
-    for lo, hi in ((3, 7), (n - 5, n - 1)):                   # tool and head quaternions: either sign
-        if np.dot(obs[lo:hi], ref[lo:hi]) < 0:
-            obs[lo:hi] *= -1
     tol = 5e-3 if robot == 'Stretch' else 5e-4                # the Stretch's links differ by up to 2.5 mm
-    np.testing.assert_allclose(obs, ref, atol=tol)
-    assert np.linalg.norm(u.target_pos - r['target_pos']) < 1e-5
-    assert np.linalg.norm(u.sim.site_pose(u.tool_tip_site)[0] - r['tool_pos']) < tol
+    for seed in (0, 1, 3, 4):
+        r = _resets()[task.lower(), robot, seed]
+        u = replay_reset(env, r)
+        obs = u._get_obs()
+        _assert_observation(obs, r['obs'], (3, len(obs) - 5), tol)
+        assert np.linalg.norm(u.target_pos - r['target_pos']) < 1e-5, seed
+        assert np.linalg.norm(u.sim.site_pose(u.tool_tip_site)[0] - r['tool_pos']) < tol, seed
+
+
+@pytest.mark.parametrize('task', TASKS)
+def test_cooperative_observations_match_upstream(envs, task):
+    """The env in which the person acts: upstream's robot and person observations (Jaco, 5 seeds)."""
+    env = envs(task, 'Jaco', True)
+    for seed in range(5):
+        r = _resets('human_resets.jsonl')[task.lower(), 'Jaco', seed]
+        u = replay_reset(env, r)
+        u.sim.data.qpos[u.controller.qadr] = r['head_joints']  # as upstream has them after its reset
+        u.sim.forward()
+        u.update_targets()
+        obs = u._get_obs()
+        _assert_observation(obs['robot'], r['obs'], (3, len(r['obs']) - 5), 2e-3)
+        _assert_observation(obs['human'], r['obs_human'], (3, 17), 2e-3)
 
 
 def test_bundled_card70_reference_checksums():
     with open(os.path.join(BUNDLED, 'README.md')) as f:
         table = dict(re.findall(r'\| `([^`]+)` \| `([0-9a-f]{64})` \|', f.read()))
-    assert set(table) == {'resets.jsonl', 'counts.json'}
+    assert set(table) == {'resets.jsonl', 'human_resets.jsonl', 'counts.json'}
     for name, digest in table.items():
         with open(os.path.join(BUNDLED, name), 'rb') as f:
             assert hashlib.sha256(f.read()).hexdigest() == digest, name

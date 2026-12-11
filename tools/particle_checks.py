@@ -77,6 +77,12 @@ def replay_reset(env, r):
     return u
 
 
+def bowl_origin(r):
+    """Where upstream's bowl is, as ``Bowl.place`` takes it: the record has PyBullet's base position,
+    which is the centre of mass, 3 cm above the origin of the (upright) bowl."""
+    return np.array(r['bowl_pos']) - [0.0, 0.0, 0.03]
+
+
 def part_parity(args):
     refs = references(args.reference)
     with open_new(args.out, 'parity.csv') as fh:
@@ -115,7 +121,7 @@ def part_paired(args):
                     r = refs[task, robot, seed]
                     u = replay_reset(env, r)
                     if task == 'feeding':
-                        u.bowl.place(r['bowl_pos'])
+                        u.bowl.place(bowl_origin(r))
                         u.sim.kinematics()
                     tool_pos, tool_quat = u.sim.site_pose(u.tool_tip_site)
                     u.particles.place([multiply_transforms(tool_pos, tool_quat, p, [1, 0, 0, 0])[0]

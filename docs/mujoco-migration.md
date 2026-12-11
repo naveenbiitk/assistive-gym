@@ -949,8 +949,8 @@ the cooperative `...<Robot>Human-v0` of each (24 ids). The specification is upst
 
 **Same as upstream.** Tools (the spoon and the cup, from upstream's meshes: mass 1 kg, Bullet's
 inertia, convex parts with Bullet's 1 mm margin), table and bowl, 8 food or 64 water spheres of
-radius 5 mm and 1 g under gravity, the person's head (neck and head x, y, z drawn at +-30 degrees,
-tremor +-20 degrees, controllable in the `Human` envs), the start-pose search with the mouth as a
+radius 5 mm and 1 g under gravity, the person's head (head x, y, z drawn at +-30 degrees, neck 0,
+tremor +-20 degrees, neck and head controllable in the `Human` envs), the start-pose search with the mouth as a
 goal, observation, reward terms and weights, particle counting (within 3 cm of the mouth: rewarded
 and removed; more than 10 cm from the tool: penalised once; touching the person: penalised once;
 water inside the cup is neither), success at 75 % of the particles, 200 steps, the settle at reset
@@ -972,7 +972,10 @@ water inside the cup is neither), success at 75 % of the particles, 200 steps, t
    bodies), for speed: with free bodies the 64 drops dominate the constraint solve. Friction
    stays upstream's 0.25, so a drop slides where upstream's can also roll. Frictionless water is
    faster still and was rejected: it leaves a fast-moving cup far more readily (checks below).
-4. **Particle contacts** have priority 1, `solref` (2 time steps, 1) and card #81's `solimp`.
+4. **Particle contacts** have priority 1, `solref` (2 time steps, 1), card #81's `solimp` and
+   friction 0.25 against everything. Upstream multiplies the two bodies' values, which gives 0.25
+   against spoon, cup, person and bowl, but 0.5 against the table and 0.5 times the drawn floor
+   friction on the floor, where a piece is already spilled.
 5. **An eaten particle** goes 1–2 km away, as upstream's, and also loses collisions and weight:
    MuJoCo's floor plane is infinite and would catch it.
 6. **PyBullet's default velocity damping** on bodies is not emulated; its effect was not measured.
@@ -980,6 +983,10 @@ water inside the cup is neither), success at 75 % of the particles, 200 steps, t
    four) and `step` also takes upstream's `{'robot', 'human'}` dict; the observation is a `Dict`
    with the same two keys; the reward, which upstream gives to both, is one float.
 8. **Spills** are tested by centre distance first, then `mj_geomDistance`: the same 10 cm rule.
+9. **Elliptic friction cone** in these two tasks (ScratchItch keeps the pyramidal one). With the
+   pyramidal cone a sliding contact also pushes along its normal: the cup's convex parts squeezed
+   the person's forearm from above and below, and food and water were lost more readily than
+   upstream's.
 
 TBD-CHECKS
 

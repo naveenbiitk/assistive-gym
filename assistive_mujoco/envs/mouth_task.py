@@ -9,10 +9,10 @@ reference:
   position and orientation quaternion x, y, z, w of its base frame (3 + 4), tool minus mouth
   target (3), arm joint angles wrapped to [-pi, pi], head position and orientation (3 + 4), the
   tool's contact force on the person (1);
-* person: ``setup_joints(use_static_joints=True, reactive_force=None)``: the head joints (neck and
-  head x, y, z) are drawn at +-30 degrees (the neck stays 0) and every joint is welded, except
-  with a tremor (+-20 degrees; the head joints are live) or when the person takes actions
-  (``<Task><Robot>Human-v0``: the head joints are live and driven);
+* person: ``setup_joints(use_static_joints=True, reactive_force=None)``: head x, y and z are drawn
+  at +-30 degrees (the neck stays 0) and every joint is welded, except with a tremor (+-20 degrees;
+  neck and head joints are live) or when the person takes actions (``<Task><Robot>Human-v0``: they
+  are live and driven);
 * particles (``envs/agents/particles.py``): placed above the tool at the end of reset and settled
   for the task's time. Each step, in upstream's order: a particle within 3 cm of the mouth target
   is rewarded, counted and removed; one farther than 10 cm from the tool is penalised once as
@@ -115,6 +115,11 @@ class MouthTaskEnv(AssistiveMujocoEnv):
     @classmethod
     def finalize_task_model(cls, model: mujoco.MjModel):
         cls.make_particles().finalize(model)
+        # Elliptic friction cone, these two tasks only (card #70). With MuJoCo's default pyramidal cone
+        # a sliding contact also pushes along its normal: where the cup's convex parts met the person's
+        # forearm they squeezed it from above and below with 1100 N each (the Stretch, 4900 N against
+        # about 30 N upstream), and food and water were lost more readily than upstream's.
+        model.opt.cone = mujoco.mjtCone.mjCONE_ELLIPTIC
 
     def create_agents(self):
         self.tool = self.tool_class()
