@@ -650,6 +650,15 @@ GENERATED = (('jaco',) + tuple(ROBOT_URDFS) + ('wheelchair', 'scratcher', 'human
 
 _NUMBER = re.compile(r'(-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)')
 ROUNDING = 1e-8   # relative to max(1, |value|): what the last digit may differ by between machines
+_GEOM = re.compile(r'<geom [^>]*>')
+_DEFAULT_POSE = re.compile(r' (?:pos="-?0 -?0 -?0"|quat="1 -?0 -?0 -?0")')
+
+
+def without_default_poses(xml: str) -> str:
+    """The text without ``pos="0 0 0"`` and ``quat="1 0 0 0"`` on geoms. MuJoCo leaves out an
+    attribute that is exactly its default and writes one that only prints as it, and which of the
+    two a mesh geom gets differs between aarch64 and x86."""
+    return _GEOM.sub(lambda m: _DEFAULT_POSE.sub('', m.group(0)), xml)
 
 
 def number_difference(a: str, b: str):
@@ -662,13 +671,14 @@ def number_difference(a: str, b: str):
 
 
 def _report_difference(built: str, committed: str, name: str) -> int:
-    """0 if the two files differ only in rounding, else 1; either way say what differs."""
+    """0 if the two files differ only in rounding (numbers within :data:`ROUNDING`, default geom
+    poses written or left out), else 1; either way say what differs."""
     if not name.endswith('.xml') or not (os.path.isfile(built) and os.path.isfile(committed)):
         print('differs: %s' % name)
         return 1
     with open(built) as f, open(committed) as g:
         a, b = f.read(), g.read()
-    largest = number_difference(a, b)
+    largest = number_difference(without_default_poses(a), without_default_poses(b))
     lines = [(x, y) for x, y in zip(a.splitlines(), b.splitlines()) if x != y]
     same = largest is not None and largest <= ROUNDING
     print('%s: %s (%d lines, largest number difference %s)' % ('rounding only' if same else 'differs', name,
@@ -680,8 +690,8 @@ def _report_difference(built: str, committed: str, name: str) -> int:
 
 def check(out_dir: str = HERE) -> int:
     """Rebuild into a temporary folder and compare with the committed assets. Returns the number of differences.
-    The MJCF numbers computed from meshes differ in their last digits between machines, so XML files
-    that differ only by rounding (:data:`ROUNDING`) count as the same; everything else byte for byte."""
+    MJCF computed from meshes can differ between machines by rounding, so XML files that differ only by
+    that (:func:`_report_difference`) count as the same; everything else byte for byte."""
     tmp = tempfile.mkdtemp(prefix='assistive_mujoco_assets_')
     try:
         build_all(tmp)

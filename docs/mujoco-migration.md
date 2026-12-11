@@ -1339,3 +1339,8 @@ installed for 3.10 only (it has no 3.12 wheel), so 3.12 skips the tests that com
 **One latent fault it found.** The reference's Sawyer URDFs declare XML version "1". The jetson's expat
 accepts that; the newer one in CI's Python rejects it, so the asset check failed there on both versions.
 `envs/assets/build.py` `read_urdf` drops the declaration before parsing; the assets are unchanged.
+
+**Rebuilding on x86.** With the files committed from the jetson, a rebuild on x86 differs in five of them
+(Jaco, bed, spoon, cup, bowl): some geoms have `pos="0 0 0"` or `quat="1 0 0 0"` written on one machine
+and left out on the other. `build.py --check` ignores those two default attributes on geoms, allows
+numbers to differ by 1e-8, and prints what differed; meshes are still compared byte for byte.

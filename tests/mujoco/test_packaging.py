@@ -114,3 +114,11 @@ def test_asset_check_tolerates_rounding_only():
     assert build.number_difference(a, a.replace('link_1', 'link_2')) > build.ROUNDING
     assert build.number_difference(a, a.replace('pos', 'size')) is None
     assert build.number_difference(a, a.replace(' 300', '')) is None
+    # what x86 and aarch64 differ by: a default pose written on one and left out on the other
+    geom = '<body pos="0 0 1">\n  <geom name="g" pos="0 0 0" quat="1 -0 0 0" size="1"/>\n</body>'
+    bare = geom.replace(' pos="0 0 0" quat="1 -0 0 0"', '')
+    assert build.without_default_poses(geom) == build.without_default_poses(bare) == bare
+    for other in ('pos="0 0 0.1"', 'quat="0.707 0.707 0 0"'):
+        moved = bare.replace('size="1"', other + ' size="1"')
+        assert build.number_difference(build.without_default_poses(moved), build.without_default_poses(geom)) is None
+    assert build.without_default_poses('<body pos="0 0 0">') == '<body pos="0 0 0">'   # geoms only
