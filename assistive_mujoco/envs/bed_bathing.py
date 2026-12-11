@@ -124,7 +124,7 @@ class BedBathingEnv(BedTaskEnv):
                 wiping[pair] = (distance, point)
         # One point per pair, as PyBullet gives (its narrowphase finds the deepest one). MuJoCo gives two
         # for the cloth lying along a capsule; counting both wiped 67 points where upstream wiped 55
-        # over card #71's 32 scripted placements (one per pair: 56).
+        # over card #71's 32 scripted placements (tools/check_card71_parity.py wiping; one per pair: 55).
         for _, point in wiping.values():
             near = self.target_remaining & (np.linalg.norm(self.target_positions() - point, axis=1) < WIPE_RADIUS)
             if near.any():

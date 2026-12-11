@@ -97,7 +97,7 @@ class BedTaskEnv(AssistiveMujocoEnv):
             robot.placement = 'toc'
             robot.mount_bodies = []
             # upstream loads the Jaco and the Panda with URDF_USE_SELF_COLLISION: a start pose with the arm
-            # inside itself is not used (``Robot.self_penetration``; the Jaco's threw its wrist 0.4 rad)
+            # inside itself is not used (``Robot.self_penetration``; such a pose of the Jaco threw its wrist)
             robot.self_collision = True
         return robot
 

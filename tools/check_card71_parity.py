@@ -1,6 +1,6 @@
 """Card #71: the port beside upstream Assistive Gym ``fb799c3`` on its recorded states.
 
-    python tools/check_card71_parity.py [resets] [armfall] [wiping] [tremor] [episode]
+    python tools/check_card71_parity.py [resets] [armfall] [wiping] [tremor] [episode] [tools]
 
 Reference: ``tests/mujoco/reference/upstream_fb799c3/card71/``. All parts by default.
 
@@ -15,9 +15,13 @@ Reference: ``tests/mujoco/reference/upstream_fb799c3/card71/``. All parts by def
   of each pair (what the task does) and with every contact.
 * ``tremor``: a trembling arm on the bed, 100 zero actions (``make_tremor.py`` in the hub): each
   joint's swing over the last 20 steps as a share of its +-tremor target range, median over joints,
-  then over seeds 0-19; from upstream's settled pose, and after the port's own settle.
+  then over seeds 0-19; from upstream's settled pose, after the port's own settle, and from upstream's
+  pose with the bed's contacts changed (rolling friction added; spinning friction taken away).
 * ``episode``: ArmManipulation's arm over upstream's recorded random-action steps, which never touch the
-  person: how far the elbow or wrist moved, upstream and port (mm).
+  person: how far the elbow or wrist moved, upstream and port (mm), the port also with sliding
+  friction alone on the bed.
+* ``tools``: the tool's position at upstream's recorded robot states, welded (port) against upstream's
+  constraint (mm).
 """
 import gzip
 import json
@@ -161,6 +165,14 @@ def wipe_at(u, link, point, depth=0.003):
     place_tool(u, point + normal * (0.0415 - depth), turn / np.linalg.norm(turn))
 
 
+def bed_condim(u, condim):
+    """Contact dimension of the bed's collision geoms: 3 sliding, 4 + spinning, 6 + rolling friction."""
+    m = u.sim.model
+    for g in range(m.ngeom):
+        if m.geom(g).name.startswith('furniture/bed_collision'):
+            m.geom_condim[g] = condim
+
+
 def wiping():
     print("## wiping: upstream's 32 scripted placements, points wiped")
     start = {r['seed']: r for r in read('resets.jsonl.gz') if r['task'] == 'BedBathing' and r['robot'] == 'Jaco'}
@@ -194,7 +206,8 @@ def tremor():
     print('## tremor: swing of a trembling arm on the bed, share of its target range (median joint)')
     env = make('BedBathing', 'Jaco')
     records = read('tremor.jsonl.gz')
-    for tag in ("from upstream's settled pose", "after the port's own settle"):
+    for tag, condim in (("from upstream's settled pose", 4), ("after the port's own settle", 4),
+                        ('from it, rolling friction added', 6), ('from it, sliding friction alone', 3)):
         port, upstream = [], []
         for r in records:
             draws = human_draws(r)
@@ -202,6 +215,7 @@ def tremor():
                 draws['settled'] = pose(r['after_settle'])
             env.reset(seed=r['seed'], options={'human_draws': draws})
             u = env.unwrapped
+            bed_condim(u, condim)            # BedBathing sets the friction once, when the model is built
             angles = []
             for _ in range(100):
                 env.step(np.zeros(env.action_space.shape, dtype=np.float32))
@@ -211,6 +225,7 @@ def tremor():
             upstream.append(np.median(np.ptp(r['angles'], axis=0) / width))
         print('%-32s port median %.3f (min %.3f) | upstream %.3f (min %.3f) | %d seeds'
               % (tag, np.median(port), min(port), np.median(upstream), min(upstream), len(records)))
+        bed_condim(env.unwrapped, 4)
 
 
 def episode():
@@ -220,19 +235,43 @@ def episode():
         records = [x for x in steps if x['task'] == r['task'] and x['robot'] == r['robot'] and x['seed'] == r['seed']]
         if r['task'] != 'ArmManipulation' or not records or r['robot'] == 'Stretch':
             continue
-        u = replay(r)
-        u._get_obs()
-        start = {link: u.link_position(link).copy() for link in ('right_elbow', 'right_wrist')}
-        for x in records:
-            u.step(np.array(x['action'], np.float32))
+        moved = []
+        for condim in (4, 3):
+            u = replay(r)
+            bed_condim(u, condim)
+            u._get_obs()
+            start = {link: u.link_position(link).copy() for link in ('right_elbow', 'right_wrist')}
+            for x in records:
+                u.step(np.array(x['action'], np.float32))
+            moved.append(max(np.linalg.norm(u.link_position(k) - start[k]) for k in start))
         theirs = max(np.linalg.norm(np.array(records[-1]['links'][k]['pos']) - r['links'][k]['pos']) for k in start)
-        ours = max(np.linalg.norm(u.link_position(k) - start[k]) for k in start)
-        print('%-24s seed %d steps %d | upstream %.0f | port %.0f'
-              % (r['task'] + r['robot'], r['seed'], len(records), 1000 * theirs, 1000 * ours))
+        print('%-24s seed %d steps %d | upstream %.0f | port %.0f | port, sliding alone %.0f'
+              % (r['task'] + r['robot'], r['seed'], len(records), 1000 * theirs, 1000 * moved[0], 1000 * moved[1]))
+
+
+def tools():
+    print("## tools: welded tool against upstream's constrained one at upstream's recorded robot states, mm")
+    steps = read('steps.jsonl.gz')
+    for task in ('BedBathing', 'ArmManipulation'):
+        gaps = []
+        for r in read('resets.jsonl.gz'):
+            records = [x for x in steps if (x['task'], x['robot'], x['seed']) == (r['task'], r['robot'], r['seed'])]
+            if r['task'] != task or not records or (task == 'ArmManipulation' and r['robot'] == 'Stretch'):
+                continue
+            u = replay(r)
+            held = [(u.tool, 'cloth_pos')] if task == 'BedBathing' else [(u.tool, 'right_pos'), (u.tool_left, 'left_pos')]
+            for x in records:
+                state = x['robot_state']
+                u.robot.set_base_pos_orient(np.array(state['base_pos']), xyzw_to_wxyz(state['base_quat']))
+                u.sim.data.qpos[u.robot.qadr] = state['q'][-len(u.robot.joint_ids):]
+                u.sim.forward()
+                gaps += [1000 * np.linalg.norm(u.sim.site_pose(t.tip_site)[0] - x['tool'][k]) for t, k in held]
+        print('%-18s tool positions %d | median %.2f | max %.2f' % (task, len(gaps), np.median(gaps), max(gaps)))
 
 
 def main():
-    every = {'resets': resets, 'armfall': armfall, 'wiping': wiping, 'tremor': tremor, 'episode': episode}
+    every = {'resets': resets, 'armfall': armfall, 'wiping': wiping, 'tremor': tremor, 'episode': episode,
+             'tools': tools}
     for part in sys.argv[1:] or every:
         every[part]()
     for env in ENVS.values():

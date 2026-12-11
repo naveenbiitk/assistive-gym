@@ -2,7 +2,7 @@
 
 Card #67 (research hub `naveenbiitk/research-hub`), first migration step; card #85, the
 switch to upstream physics; card #68, the other five robots (section 9); card #70, Feeding and Drinking
-(section 10). Owner decision of 2026-12-09: the project moves to MuJoCo. The
+(section 10); card #71, BedBathing and ArmManipulation (section 11). Owner decision of 2026-12-09: the project moves to MuJoCo. The
 PyBullet package `assistive_gym/` stays untouched as the reference until parity is shown;
 the port lives beside it in `assistive_mujoco/`. Task definitions stay Assistive Gym's, so
 results stay comparable.
@@ -33,6 +33,7 @@ scripts, in `tools/`:
 | `robot_checks.py` | FK parity in the scene, joint limits, resets and rollouts of all six robots |
 | `upstream_sawyer_self_contact.py` | upstream's Sawyer self-contact at reset (runs in the upstream env) |
 | `human_checks.py` | the human against upstream's (card #69, docs/mujoco-human.md) |
+| `check_card71_settle.py`, `check_card71_parity.py`, `check_card71_envs.py` | BedBathing and ArmManipulation (section 11): the bed settle, the port beside upstream's recorded states, random actions on all eleven envs |
 | `ppo_compare_*.py`, `ppo_compare_run_all.sh`, `upstream_gym_env.py` | the PPO comparison of MuJoCo and PyBullet (card #73) |
 
 | PyBullet reference (`assistive_gym/envs/`) | MuJoCo port (`assistive_mujoco/envs/`) |
@@ -46,6 +47,7 @@ scripts, in `tools/`:
 | `agents/furniture.py` | `agents/furniture.py`; the meshes are built by `assets/build.py` |
 | `scratch_itch.py`, `scratch_itch_envs.py` | the same two files |
 | `feeding.py`, `drinking.py` and their `*_envs.py` | the same four files; what the two tasks share is `mouth_task.py` |
+| `bed_bathing.py`, `arm_manipulation.py` and their `*_envs.py` | the same four files; what the two tasks share is `bed_task.py` |
 | `human_testing.py` `HumanTestingEnv` | `human_testing.py` |
 | `util.py` (`point_on_capsule` and others) | `util.py` (the rest when a task needs it) |
 | `assistive_gym/__init__.py` (registration) | `assistive_mujoco/__init__.py` (namespace `assistive_mujoco/`, version `-v0`) |
@@ -759,17 +761,17 @@ parity bound since card #102 (difference 2): the coupled servos differ from upst
 
 ## 7. Not ported, and why
 
-* The robots' second arm (PR2 and Baxter use the left arm, as upstream's ScratchItch does; the
-  other arm is frozen in upstream's pose), the Stretch's gripper and head, and the placements
-  of the other tasks (their offsets are copied but untested): with those tasks.
-* Other tasks (BedBathing, ArmManipulation: #71; Dressing on MuJoCo flex: #72); cloth with
-  Dressing. Feeding and Drinking are ported (section 10).
+* The robots' second arm outside ArmManipulation (PR2 and Baxter use one arm in the other tasks,
+  as upstream does; the other arm is frozen in upstream's pose), the Stretch's gripper and head,
+  and the placements of Dressing (their offsets are copied but untested).
+* Dressing on MuJoCo flex, with cloth: #72. The other five tasks are ported (sections 4, 9, 10
+  and 11).
+* ArmManipulation with the Stretch (section 11, difference 6).
 * Cooperative `*Human` envs: Feeding's and Drinking's exist (section 10), ScratchItch's does
   not; none has been trained (SB3 is single-agent).
 * Rendering is ported (card #82, `docs/mujoco-rendering.md`); camera observations and depth
   images (the reference's `setup_camera`, `get_camera_image_depth`) are not.
 * GPU backends (MJX, Warp): later, behind `core/sim.py`.
-* `arm_manipulation` pressure terms of `human_preferences`: with #71.
 
 ## 8. Follow-up cards this implies
 
@@ -805,8 +807,9 @@ New, filed from card #102 into the inbox:
 
 New, filed from card #69 into the inbox (`docs/mujoco-human.md` section 6):
 
-* #123, the bed settle's arm and head joints against upstream's (difference 7; the chest agrees
-  within 17 mm, the arm and head joints differ by up to 2 rad, cause open), before #71.
+* #123, the bed settle's arm and head joints against upstream's (difference 7; the chest agreed
+  within 17 mm, the arm and head joints differed by up to 2 rad). Handled in card #71 (section 11,
+  difference 1).
 * #124, force spikes after a controllable arm's realistic-limit reset (difference 8, over 100 paired
   seeds, port / upstream at step ends: 219 kN / 7.6 kN with card #85's servos; 4.6 / 7.6 kN with
   card #102's, where physics substeps still reach 430 kN), before any cooperative env.
@@ -1030,3 +1033,99 @@ the hub, `projects/hri-assistive-sim/experiments/files/`: `2026-12-10-card70-por
 - **Tests** (`tests/mujoco/envs/test_mouth_tasks.py` and the rest): 291 passed in 9 min 2 s in a
   fresh checkout on the jetson.
 
+## 11. BedBathing and ArmManipulation (card #71)
+
+`BedBathing<Robot>-v0` for Jaco, PR2, Baxter, Sawyer, Stretch and Panda, and
+`ArmManipulation<Robot>-v0` for all of them but the Stretch (11 ids). The specification is upstream
+`fb799c3`'s `envs/bed_bathing.py` and `envs/arm_manipulation.py`. The code is in `envs/bed_task.py`
+(what the two share), `envs/bed_bathing.py` and `envs/arm_manipulation.py`.
+
+**Same as upstream.** Physics step 0.02 s, 5 per control step. The person is let go above the bed
+with every joint at uniform(-0.1, 0.1) rad and settles for 2 s at gravity -1, on a model of its
+own, then is welded at the settled pose (but for the arm the task keeps live). No wheelchair: the
+Jaco and the Panda are placed by the same base search as the other arms and get a nightstand beside
+their base; the Stretch draws a base pose. Observation, reward terms and weights, success rules,
+200 steps.
+
+* **BedBathing:** the wiper (three boxes, 0.3 kg, with upstream's cloth link as the contact surface)
+  in the left arm; wiping points about 3 cm apart on the right upper arm and forearm (male 81 + 48,
+  female 56 + 35); a contact of the cloth with the person, the chest excepted, wipes every remaining
+  point within 2.5 cm, each once; 5 reward per point; success at 30 % of the points.
+* **ArmManipulation:** both arms of the PR2 and the Baxter, one scooper in each, motor force 20 N m;
+  after the first settle the bed's friction drops from 5 to 0.3, the right arm is set to shoulder x
+  60, shoulder y -60, elbow 0 degrees and falls for 2 s at gravity -1 with weak motors (gain 0.05,
+  0.01 N m x strength) that stay on in the episode; the person has the world's -9.81 in the episode;
+  the pressure penalty of `human_preferences` (force over the number of tool-person pairs within
+  1 cm).
+
+**Differences, with the reason.**
+
+1. **The settle's contacts and the bed's friction (card #123).** Upstream's settle starts with
+   parts of the body inside each other. Bullet moves them apart by position; MuJoCo's contacts push
+   them apart with a velocity that threw the arms off. So in the settle alone the person's own
+   contacts are soft (`SETTLE_SELF_SOLREF`, 0.1 s, critically damped; chosen on seeds 0-9, checked
+   on seeds 100-131). Upstream's `set_friction` sets the bed's sliding, spinning and rolling
+   friction alike. The port always sets the sliding and spinning parts (`condim` 4): with sliding
+   alone the person slid about while settling, and in ArmManipulation the arm slid off in the
+   episode, by up to 23 cm in a second, where upstream's moves 7 mm at most. It adds the rolling
+   part (`condim` 6) in the two settles only: in an episode it held a trembling arm to a tenth of
+   upstream's swing. A settled pose still differs from upstream's (numbers below).
+2. **Wiping takes one contact per pair, the deepest.** PyBullet reports one new contact point per
+   pair of shapes per step. MuJoCo gives two for the cloth lying along a capsule, and counting both
+   wiped more points than upstream does from the same placement (numbers below).
+3. **A robot with one arm keeps upstream's 14 actions and 45 observations** in ArmManipulation.
+   Upstream lists its joints twice: only actions 7-13 move the arm, actions 0-6 only cost reward,
+   the one scooper counts as both, and the reward has the elbow term twice and no wrist term. It is
+   odd, and it is the task's definition.
+4. **The Jaco and the Panda refuse a start pose with the arm inside itself**, as upstream loads
+   them with self-collision. Without this a start pose of the Jaco penetrated itself by
+   centimetres and MuJoCo threw the wrist (seen on one seed while the card was worked).
+5. **Overlaps at the start, and the force reading at reset.** The base search's poses can start with
+   the PR2's scooper inside its own shoulder link or a Jaco link inside the nightstand, as in
+   upstream. MuJoCo reports that contact's force at reset (220 N with the PR2 in upstream's reset
+   state of seed 1, `parity.txt`); PyBullet's `getContactPoints` there still holds the step before
+   the tool was placed, and upstream reads 0 N until the first step.
+6. **No Stretch in ArmManipulation.** Upstream registers `ArmManipulationStretch-v1`, but its
+   `wheel_both` joints are 8 for 5 actions and the env raises at its first step. The port's class
+   raises a `ValueError` that says so. Making up an action space would change the task.
+7. **Tools are welded to the hand.** Upstream holds them with a constraint of at most 500 N, which
+   lets a tool trail its gripper: in upstream's recorded steps the tool's pose differs from the
+   rigid one by under 1 mm in the median and 12 mm at most (`check_card71_parity.py tools`).
+8. **The nightstand waits at (-5, -5) m while the arm falls**, and goes beside the robot after the
+   base search. Upstream creates it only then.
+9. **The falling arm ends a few centimetres from upstream's** (numbers below).
+
+### Checks
+
+Jetson CPU with another training job beside, MuJoCo 3.17.0. The commit of each output is in the
+hub's record, `experiments/2026-12-11-card71-bed-tasks.md`. Files in the hub,
+`projects/hri-assistive-sim/experiments/files/2026-12-11-card71-checks/`.
+
+- **Reset states** (`parity.txt`; upstream's states replayed, seeds 0-2). Tool, wiping points,
+  person's links and nightstand within 5e-6 m, joints within 1.1e-7 rad, for every env; the
+  Stretch's tool within 0.12 mm. The observation's forces agree (0 N) but for the PR2's in
+  ArmManipulation (difference 5: 220 N).
+- **Steps.** The port's reward formula applied to upstream's recorded states gives upstream's
+  rewards (`test_reward_terms_match_upstream_steps`).
+- **Wiping.** Upstream's 32 scripted placements: upstream wipes 55 points, the port 55 (every
+  contact instead of the deepest per pair: 67).
+- **The settle** (`settle_check.txt`; elbows' and wrists' distance from upstream's, median / max):
+
+| Settles | Before card #71 | Now | Chest, mm / deg (before; now) |
+| --- | --- | --- | --- |
+| seeds 0-9 (chosen on) | 110.6 / 716.1 mm | 8.7 / 47.7 mm | 17.4 / 9.9; 8.1 / 12.8 |
+| seeds 100-131 (held out) | 109.9 / 714.9 mm | 9.8 / 55.1 mm | 16.4 / 14.8; 12.9 / 12.1 |
+
+  A self-contact time constant of 0.08 s is about as good as the 0.10 s used.
+- **The falling arm** (`parity.txt`, ArmManipulationJaco, seeds 0-9, both settles in the port with
+  upstream's draws): the elbow ends a median 18 mm and at most 57 mm from upstream's, the wrist
+  38 and 118 mm.
+- **A trembling arm on the bed** (BedBathingJaco, seeds 0-19): it swings over 0.12 of its target
+  range, upstream's over 0.15.
+- **The arm at rest** (ArmManipulation, upstream's 10 recorded steps, which never touch the
+  person): it moves 4-6 mm, upstream's 0-7 mm.
+- **Random actions** (`sweep.txt`, `sweep.csv`; 11 envs x 20 seeds x 200 steps): 220 of 220
+  episodes without a failed start pose, instability or non-finite value; the largest force on the
+  person at a step end was 266 N (ArmManipulation, Sawyer); median step 1.4-2.4 ms, reset at most
+  6 s. Random actions wiped no point and never reached ArmManipulation's success distance.
+- **Tests** (`tests/mujoco/envs/test_bed_tasks.py` and the rest): 338 passed in 9 min 43 s.
