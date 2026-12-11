@@ -197,9 +197,10 @@ class BedSettler:
         return model
 
     def settle(self, noise: np.ndarray, limit_scale: float = 1.0, steps: int = SETTLE_STEPS,
-               record=None) -> SettledPose:
+               record=None, root_pos=LYING_START_POS) -> SettledPose:
         """Run the settle. ``noise`` are the 41 values of :func:`draw_settle_noise` (upstream joint
         order); each joint starts at its value clipped to the (``limit_scale``-scaled) limits.
+        ``root_pos``: where the chest is let go (ArmManipulation's x is 10 cm further from the middle).
         ``record`` (optional) is called after every step with the simulator."""
         m, d = self.model, self.sim.data
         self.sim.reset()
@@ -209,7 +210,7 @@ class BedSettler:
         start = dict(zip(self.noise_joints, np.asarray(noise, dtype=np.float64)))
         q0 = np.array([start[n] for n in self.hinge_names])
         d.qpos[m.jnt_qposadr[self.hinge_ids]] = np.clip(q0, rng[:, 0], rng[:, 1])
-        d.qpos[self.free_qadr:self.free_qadr + 3] = LYING_START_POS
+        d.qpos[self.free_qadr:self.free_qadr + 3] = root_pos
         d.qpos[self.free_qadr + 3:self.free_qadr + 7] = quat_from_euler(LYING_START_EULER)
         d.qvel[:] = 0.0
         mujoco.mj_forward(m, d)

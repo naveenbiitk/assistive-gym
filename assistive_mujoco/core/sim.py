@@ -324,6 +324,26 @@ class Simulator:
             mujoco.mj_contactForce(self.model, d, i, self._force)
             yield ga, gb, c.pos.copy(), float(self._force[0])
 
+    def contact_points(self, geoms_a: Iterable[int], geoms_b: Iterable[int]):
+        """As :meth:`contacts` between the two sets, with the point of the contact on geom B's surface
+        (PyBullet's ``positionOnB``) in place of MuJoCo's midpoint: (geom_a, geom_b, point, force)."""
+        set_a, set_b = set(geoms_a), set(geoms_b)
+        d = self.data
+        for i in range(d.ncon):
+            c = d.contact[i]
+            g1, g2 = int(c.geom1), int(c.geom2)
+            # the normal (frame[0:3]) points from geom1 to geom2 and dist is negative in penetration
+            if g1 in set_a and g2 in set_b:
+                ga, gb, side = g1, g2, 0.5
+            elif g2 in set_a and g1 in set_b:
+                ga, gb, side = g2, g1, -0.5
+            else:
+                continue
+            if c.efc_address < 0:
+                continue
+            mujoco.mj_contactForce(self.model, d, i, self._force)
+            yield ga, gb, c.pos + side * c.dist * c.frame[:3], float(self._force[0])
+
     def min_distance(self, geoms_a: Iterable[int], geoms_b: Iterable[int], distmax: float) -> float:
         """Smallest signed distance between the two geom sets, capped at ``distmax``.
         Needs current positions (call :meth:`kinematics` after changing qpos)."""

@@ -71,6 +71,14 @@ class Bed(Furniture):
                 model.geom_priority[g] = 1
 
 
+class Nightstand(Furniture):
+    """The stand of a wheelchair-mounted arm in the bed tasks (upstream ``Furniture.init('nightstand')``);
+    each reset moves it next to the robot's base."""
+    ASSET = 'nightstand/nightstand.xml'
+    BODY = 'nightstand'
+    POS = (-0.9, 0.7, 0.0)
+
+
 class Table(Furniture):
     ASSET = 'table/table.xml'
     BODY = 'table'

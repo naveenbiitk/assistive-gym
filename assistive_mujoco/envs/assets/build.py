@@ -80,14 +80,28 @@ HEAD_FILES = {
 
 SCRATCHER_PART_MASS = 0.1   # kg, each of the URDF's three links (handle, tool, tool_tip)
 
-# name -> (visual OBJ, VHACD OBJ, mesh scale, inertia diagonal in kg m^2): upstream agents/tool.py,
-# createMultiBody(baseMass=1); inertia from getDynamicsInfo on upstream (card #70 reference)
-MESH_TOOLS = {
-    'spoon': ('spoon.obj', 'spoon_vhacd.obj', 0.08, (0.00253610623, 0.00263299485, 0.000168147485)),
-    'cup': ('plastic_coffee_cup.obj', 'plastic_coffee_cup_vhacd.obj', 0.045, (0.0021854882, 0.001591675, 0.0021854757)),
-}
-MESH_TOOL_MASS = 1.0
+# name -> (folder, visual OBJ, VHACD OBJ, mesh scale, inertia diagonal in kg m^2, licence file or None): upstream
+# agents/tool.py, createMultiBody(baseMass=1); inertia from getDynamicsInfo on upstream (card #70 and #71 references)
+SCOOPER_DIR = os.path.join(REF_ASSETS, 'arm_manipulation')
+NIGHTSTAND_DIR = os.path.join(REF_ASSETS, 'nightstand')
 DINNERWARE_LICENSE = 'BLENDSWAP_LICENSE.txt'   # CC BY 3.0 (Zer0Naught): travels with the copied meshes
+MESH_TOOLS = {
+    'spoon': (DINNERWARE_DIR, 'spoon.obj', 'spoon_vhacd.obj', 0.08,
+              (0.00253610623, 0.00263299485, 0.000168147485), DINNERWARE_LICENSE),
+    'cup': (DINNERWARE_DIR, 'plastic_coffee_cup.obj', 'plastic_coffee_cup_vhacd.obj', 0.045,
+            (0.0021854882, 0.001591675, 0.0021854757), DINNERWARE_LICENSE),
+    'scooper': (SCOOPER_DIR, 'arm_manipulation_scooper.obj', 'arm_manipulation_scooper_vhacd.obj', 0.001,
+                (0.0015, 0.003738, 0.004054), None),
+}
+# wiper.urdf: handle (base), "tool" and "cloth", 0.1 kg each, welded; (name, half sizes, z of the box centre in the
+# handle's frame). PyBullet puts each link's mass at its link origin (the handle's at the base, its box 1 cm below)
+WIPER_BOXES = (('wiper_handle', (0.02, 0.02, 0.03), -0.01), ('wiper_tool', (0.05, 0.025, 0.005), -0.035),
+               ('wiper_cloth', (0.045, 0.02, 0.0025), -0.039))
+WIPER_MASS = 0.3                          # kg, the three links
+WIPER_COM = (0.0, 0.0, -0.0246667)        # (0 - 0.035 - 0.039) / 3: the links' origins
+# Bullet's link inertias (card #71 reference: boxes grown by its 1 mm margin), moved to the composite centre of mass
+WIPER_INERTIA = (1.751e-4, 2.911e-4, 2.14e-4)
+MESH_TOOL_MASS = 1.0
 HULL_MARGIN = 0.001        # m, Bullet's collision margin on a mesh hull (gUrdfDefaultCollisionMargin)
 BOWL_MASS = 0.1            # bowl.urdf
 BOWL_COM = (0.0, 0.0, 0.03)
@@ -469,14 +483,15 @@ def build_scratcher(out_dir: str):
                'assistive_gym/envs/assets/scratcher/tool_scratch.urdf')
 
 
-# --------------------------------------------------------------------------- spoon, cup (card #70)
+# --------------------------------------------------------------------------- spoon, cup (card #70), scooper (card #71)
 def build_mesh_tool(out_dir: str, name: str):
-    visual, vhacd, scale, inertia = MESH_TOOLS[name]
+    folder, visual, vhacd, scale, inertia, licence = MESH_TOOLS[name]
     meshdir = os.path.join(out_dir, name, 'meshes')
     os.makedirs(meshdir, exist_ok=True)
-    shutil.copyfile(os.path.join(DINNERWARE_DIR, DINNERWARE_LICENSE), os.path.join(out_dir, name, DINNERWARE_LICENSE))
-    parts = write_parts(os.path.join(DINNERWARE_DIR, vhacd), meshdir, '%s_collision' % name)
-    copy_obj_geometry(os.path.join(DINNERWARE_DIR, visual), os.path.join(meshdir, '%s_visual.obj' % name))
+    if licence:
+        shutil.copyfile(os.path.join(folder, licence), os.path.join(out_dir, name, licence))
+    parts = write_parts(os.path.join(folder, vhacd), meshdir, '%s_collision' % name)
+    copy_obj_geometry(os.path.join(folder, visual), os.path.join(meshdir, '%s_visual.obj' % name))
     spec = mujoco.MjSpec()
     spec.modelname = name
     spec.meshdir = meshdir
@@ -492,7 +507,44 @@ def build_mesh_tool(out_dir: str, name: str):
     body.add_geom(name='%s_visual' % name, type=mujoco.mjtGeom.mjGEOM_MESH, meshname='%s_visual' % name,
                   contype=0, conaffinity=0, group=1, rgba=white)
     body.add_site(name='tool_base', size=[0.005, 0, 0])
-    _write_xml(spec, os.path.join(out_dir, name, '%s.xml' % name), 'assistive_gym/envs/assets/dinnerware/' + visual)
+    _write_xml(spec, os.path.join(out_dir, name, '%s.xml' % name),
+               'assistive_gym/envs/assets/%s/%s' % (os.path.basename(folder), visual))
+
+
+# --------------------------------------------------------------------------- wiper, nightstand (card #71)
+def build_wiper(out_dir: str):
+    os.makedirs(os.path.join(out_dir, 'wiper'), exist_ok=True)
+    spec = mujoco.MjSpec()
+    spec.modelname = 'wiper'
+    body = spec.worldbody.add_body(name='wiper', mass=WIPER_MASS, ipos=list(WIPER_COM), inertia=list(WIPER_INERTIA))
+    body.explicitinertial = True
+    for name, size, z in WIPER_BOXES:
+        # the cloth has an invisible material upstream; it is what wipes
+        body.add_geom(name=name, type=mujoco.mjtGeom.mjGEOM_BOX, size=list(size), pos=[0, 0, z],
+                      rgba=[1, 1, 1, 0] if name == 'wiper_cloth' else [1, 1, 1, 1])
+    body.add_site(name='tool_base', size=[0.005, 0, 0])
+    body.add_site(name='tool_cloth', pos=[0, 0, WIPER_BOXES[-1][2]], size=[0.005, 0, 0])
+    _write_xml(spec, os.path.join(out_dir, 'wiper', 'wiper.xml'), 'assistive_gym/envs/assets/bed_bathing/wiper.urdf')
+
+
+def build_nightstand(out_dir: str):
+    meshdir = os.path.join(out_dir, 'nightstand', 'meshes')
+    os.makedirs(meshdir, exist_ok=True)
+    copy_obj_geometry(os.path.join(NIGHTSTAND_DIR, 'nightstand.obj'), os.path.join(meshdir, 'nightstand.obj'))
+    spec = mujoco.MjSpec()
+    spec.modelname = 'nightstand'
+    spec.meshdir = meshdir
+    white = [1, 1, 1, 1]
+    # nightstand.urdf: static, mesh scale 0.275 at rpy (pi/2, 0, 0); the collision shape is the mesh's convex hull
+    body = spec.worldbody.add_body(name='nightstand')
+    spec.add_mesh(name='nightstand', file='nightstand.obj', scale=[0.275] * 3)
+    q_mesh = list(quat_from_euler([np.pi / 2.0, 0, 0]))
+    body.add_geom(name='nightstand_collision', type=mujoco.mjtGeom.mjGEOM_MESH, meshname='nightstand', quat=q_mesh,
+                  margin=HULL_MARGIN, group=3, rgba=white)
+    body.add_geom(name='nightstand_visual', type=mujoco.mjtGeom.mjGEOM_MESH, meshname='nightstand', quat=q_mesh,
+                  contype=0, conaffinity=0, group=1, rgba=[0.5, 0.5, 0.5, 1])
+    _write_xml(spec, os.path.join(out_dir, 'nightstand', 'nightstand.xml'),
+               'assistive_gym/envs/assets/nightstand/nightstand.urdf')
 
 
 # --------------------------------------------------------------------------- table, bowl (card #70)
@@ -580,10 +632,12 @@ def build_all(out_dir: str = HERE):
         build_mesh_tool(out_dir, name)
     build_table(out_dir)
     build_bowl(out_dir)
+    build_wiper(out_dir)
+    build_nightstand(out_dir)
 
 
 GENERATED = (('jaco',) + tuple(ROBOT_URDFS) + ('wheelchair', 'scratcher', 'human', 'bed') + tuple(MESH_TOOLS)
-             + ('table', 'bowl'))
+             + ('table', 'bowl', 'wiper', 'nightstand'))
 
 
 def check(out_dir: str = HERE) -> int:

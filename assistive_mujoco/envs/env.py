@@ -81,6 +81,8 @@ class AssistiveMujocoEnv(gym.Env):
     tool = None
     furniture = None
     human_clearance = 0.05             # reference human_init_clearance (card #44)
+    # what Human.init draws the impairment from ('random'; ArmManipulation: 'no_tremor')
+    HUMAN_IMPAIRMENTS = ('none', 'limits', 'weakness', 'tremor')
     # The reference allows 1000 restarts (x 3 outer attempts) of PyBullet's C++ IK. Here a
     # reachable target needs 1-12 restarts (card #67 log), so 100 bounds the reset time when
     # the target is out of reach.
@@ -177,7 +179,7 @@ class AssistiveMujocoEnv(gym.Env):
         # upstream: actions *= 0.05, then each robot's action_multiplier (a list for the Stretch)
         # the robot's part of the space: a cooperative env's also holds the person's actions
         n = self.action_robot_len
-        a = np.clip(a, self.action_space.low[:n], self.action_space.high[:n]) * self.ACTION_SCALE * self.robot.action_scale
+        a = np.clip(a, self.action_space.low[:n], self.action_space.high[:n]) * self.ACTION_SCALE * self.action_scale()
         q = self.robot_joint_angles()
         lo, hi = self.robot_lower, self.robot_upper
         for _ in range(self.ACTION_REPEAT):
@@ -188,13 +190,20 @@ class AssistiveMujocoEnv(gym.Env):
             q[below] = lo[below]
             q[above] = hi[above]
             q += a
-        # one target per servo: upstream repeats an action's target over its joints
-        # (Robot.action_duplication: the Stretch's arm drives 4 telescoping joints)
-        self.sim.data.ctrl[self.robot_actuators] = np.repeat(q, self.robot.duplication)
+        self.sim.data.ctrl[self.robot_actuators] = self.servo_targets(q)
         self.update_human_targets()
         self.refresh_servo_damping()
         self.sim.step()
         return q
+
+    def action_scale(self):
+        """Per action, ``Robot.action_multiplier``."""
+        return self.robot.action_scale
+
+    def servo_targets(self, q: np.ndarray) -> np.ndarray:
+        """One target per servo from the targets per action: upstream repeats an action's target over
+        its joints (``Robot.action_duplication``: the Stretch's arm drives 4 telescoping joints)."""
+        return np.repeat(q, self.robot.duplication)
 
     def update_human_targets(self):
         """Called before each control step: a tremor person's targets (upstream take_step)."""
@@ -257,9 +266,12 @@ class AssistiveMujocoEnv(gym.Env):
         m.actuator_biasprm[ids, 2] = -kv
 
     def human_preferences(self, end_effector_velocity=0, total_force_on_human=0, tool_force_at_target=0,
-                          food_hit_human_reward=0, food_mouth_velocities=(), dressing_forces=((),)):
-        """Reference ``AssistiveEnv.human_preferences`` for the tasks ported so far
-        (arm manipulation's pressure terms come with card #71)."""
+                          food_hit_human_reward=0, food_mouth_velocities=(), dressing_forces=((),),
+                          arm_manipulation_tool_forces_on_human=(0, 0), arm_manipulation_tool_points=(0, 0),
+                          arm_manipulation_total_force_on_human=0):
+        """Reference ``AssistiveEnv.human_preferences``. ArmManipulation: the forces of the right and
+        left tool on the person, how many points of each tool are within 1 cm of the person (upstream
+        asks PyBullet here; the task passes them in) and the total force."""
         reward_velocity = -end_effector_velocity
         reward_high_target_forces = 0 if tool_force_at_target < 10 else -tool_force_at_target
         reward_force_nontarget = -(total_force_on_human - tool_force_at_target)
@@ -268,8 +280,15 @@ class AssistiveMujocoEnv(gym.Env):
         reward_food_hit_human = food_hit_human_reward
         reward_food_velocities = 0 if len(food_mouth_velocities) == 0 else -np.sum(food_mouth_velocities)
         reward_dressing_force = -np.sum(np.linalg.norm(np.asarray(dressing_forces, dtype=np.float64), axis=-1))
+        reward_tool_pressures = 0.0
+        if self.task == 'arm_manipulation':
+            # large pressure: high force over few contact points
+            reward_tool_pressures = -sum(f / n if n > 0 else 0 for f, n in
+                                         zip(arm_manipulation_tool_forces_on_human, arm_manipulation_tool_points))
+            reward_force_nontarget = -(arm_manipulation_total_force_on_human - np.sum(arm_manipulation_tool_forces_on_human))
         return (self.C_v * reward_velocity + self.C_f * reward_force_nontarget + self.C_hf * reward_high_target_forces
-                + self.C_fd * reward_food_hit_human + self.C_fdv * reward_food_velocities + self.C_d * reward_dressing_force)
+                + self.C_fd * reward_food_hit_human + self.C_fdv * reward_food_velocities + self.C_d * reward_dressing_force
+                + self.C_p * reward_tool_pressures)
 
     # ------------------------------------------------------------------ robot tasks: scene (upstream build_assistive_env)
     @classmethod
@@ -326,14 +345,19 @@ class AssistiveMujocoEnv(gym.Env):
         self.human_target_angles = np.zeros(len(self.human.live_joints))
         self.tremors = np.zeros(len(self.human.live_joints))
 
+    def tools(self):
+        """The task's tools, the one in ``tool`` first (ArmManipulation: two with a two-armed robot)."""
+        return (self.tool,)
+
     def _resolve_ids(self):
         """Bind the agents to the current simulator's model, and keep their ids under the env's
         names (used here, by the tasks, tests and tools)."""
         m = self.sim.model
         robot, human, tool = self.robot, self.human, self.tool
         self.furniture.bind(self.sim)
-        tool.bind(self.sim)
-        robot.bind(self.sim, tool)
+        for t in self.tools():
+            t.bind(self.sim)
+        robot.bind(self.sim, *self.tools())
         human.bind(self.sim, self.gender)
 
         self.robot_joint_ids = robot.joint_ids
@@ -382,7 +406,7 @@ class AssistiveMujocoEnv(gym.Env):
         rng = self.np_random
         floor_friction = rng.uniform(0.025, 0.5)
         gender = rng.choice(['male', 'female'])
-        impairment = rng.choice(['none', 'limits', 'weakness', 'tremor'])
+        impairment = rng.choice(list(self.HUMAN_IMPAIRMENTS))
         limit_scale = 1.0 if impairment != 'limits' else rng.uniform(0.5, 1.0)
         strength = 1.0 if impairment != 'weakness' else rng.uniform(0.25, 1.0)
         n_human_joints, tremor_range = self.human_tremor_spec()
@@ -617,7 +641,8 @@ class AssistiveMujocoEnv(gym.Env):
         if self.ik is not None:
             self.ik.close()
         self.ik = None
-        for agent in (self.robot, self.human, self.tool, self.furniture):
+        agents = [self.robot, self.human, self.furniture] + (list(self.tools()) if self.tool is not None else [])
+        for agent in agents:
             if isinstance(agent, Agent):
                 agent.close()  # drops the agent's references to the model and data
         for sim in self._sims.values():
