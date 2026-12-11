@@ -191,6 +191,7 @@ class BedSettler:
         """The jointed human with a free chest and passive joints on the bed (gravity -1 is applied by
         the settler's simulator), the body's own contacts soft (``SETTLE_SELF_SOLREF``)."""
         model = build_passive_scene('lying', gender, size, timestep, SETTLE_GRAVITY)
+        Bed.set_friction(model, rolling=True)
         for g in contact.contact_geoms(model):
             if model.geom(g).name.startswith(human_mod.PREFIX):
                 model.geom_solref[g] = SETTLE_SELF_SOLREF

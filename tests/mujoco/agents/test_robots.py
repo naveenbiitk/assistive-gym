@@ -258,10 +258,14 @@ def test_right_arm_robot_fields():
         assert all(j.startswith(('l_', 'left_')) for j in lr.gripper_joints + lr.gripper_bodies + [lr.tool_body])
         # upstream's reset pose covers both arms, so the frozen left arm keeps upstream's pose
         assert set(left) <= set(rr.reset_pose) and set(right) <= set(rr.reset_pose)
+    for cls, left, right in ((PR2, PR2_LEFT, PR2_RIGHT), (Baxter, BAXTER_LEFT, BAXTER_RIGHT)):
+        both = cls(arm='both')                      # ArmManipulation (card #71): right first
+        assert both.arm_joints == right + left and len(both.hands) == 2
     with pytest.raises(ValueError):
-        PR2(arm='both')
+        PR2(arm='middle')
     for name in ('Sawyer', 'Panda', 'Stretch'):
         assert ENVS[name].robot_class().right_arm is None
+        assert len(ENVS[name].robot_class(arm='both').hands) == 1
 
 
 @pytest.mark.parametrize('name', sorted(RIGHT_ENVS))

@@ -37,16 +37,19 @@ def test_human_gravity_per_setup():
 def test_bed_asset_and_friction():
     """The bed: upstream's bed.obj split into 58 convex parts (scale 1.1), at (-0.1, 0, 0). Upstream
     sets the bed's sliding, spinning and rolling friction to 5 and Bullet's value for a pair with the
-    human is half of it in all three, so the bed geoms get 2.5 in all three (condim 6) and priority 1;
-    the human keeps the port's 0.25."""
+    human is half of it, so the bed geoms get 2.5 and priority 1; the human keeps the port's 0.25.
+    Spinning friction always counts (condim 4); rolling friction only in the settle (condim 6)."""
     model = setups.build_scene('lying', 'male', group_joints('right_arm'))
     bed = [g for g in range(model.ngeom) if model.geom(g).name.startswith('furniture/bed_collision')]
     human = [g for g in range(model.ngeom) if model.geom(g).name.startswith('human/') and model.geom_contype[g]]
     assert len(bed) == 58
     assert setups.BED_FRICTION == 2.5 and np.all(model.geom_friction[bed] == 2.5)
-    assert np.all(model.geom_condim[bed] == 6) and np.all(model.geom_priority[bed] == 1)
+    assert np.all(model.geom_condim[bed] == 4) and np.all(model.geom_priority[bed] == 1)
     assert np.all(model.geom_friction[human, 0] == 0.25)
     assert np.allclose(model.body('furniture/bed').pos, setups.BED_POS)
+    settle = setups.BedSettler.build_model('male', setups.BodySize(), 0.02)
+    bed = [g for g in range(settle.ngeom) if settle.geom(g).name.startswith('furniture/bed_collision')]
+    assert np.all(settle.geom_condim[bed] == 6) and np.all(settle.geom_friction[bed] == 2.5)
 
 
 def _settle_records():

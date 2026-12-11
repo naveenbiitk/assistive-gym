@@ -25,7 +25,7 @@ import mujoco
 from gymnasium import spaces
 
 from ..core.transforms import quat_from_euler, to_frame, wxyz_to_xyzw
-from .agents.furniture import BED_FRICTION, Bed
+from .agents.furniture import Bed
 from .agents.jaco import Jaco
 from .agents.tool import LeftScooper, Scooper
 from .bed_task import BedTaskEnv
@@ -125,6 +125,7 @@ class ArmManipulationEnv(BedTaskEnv):
         Bed.set_friction(m, SETTLED_BED_FRICTION)
         if not draws.get('arm_settle', True):
             return
+        Bed.set_friction(m, SETTLED_BED_FRICTION, rolling=True)          # a settle, as the first one
         base_pos, base_quat = self.robot.initial_base_pose(self.task)
         self.robot.set_base_pos_orient(base_pos + np.array(PARKING_OFFSET), base_quat)
         # gravity -1 on the live arm only (the robot and the tools are weightless anyway)
@@ -135,6 +136,7 @@ class ArmManipulationEnv(BedTaskEnv):
         self.sim.forward()
         for _ in range(ARM_SETTLE_STEPS // self.n_substeps):
             self.sim.step()
+        Bed.set_friction(m, SETTLED_BED_FRICTION)                        # the episode: no rolling friction
         m.body_gravcomp[self.live_arm_bodies] = 0.0
 
     def start_goals(self):

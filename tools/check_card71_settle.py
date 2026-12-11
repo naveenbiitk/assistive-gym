@@ -53,6 +53,7 @@ def heldout_records(folder):
 
 
 def configure(model, bed_all_friction, self_solref):
+    """The settler as built, or with one part of card #71's settings undone."""
     for g in contact.contact_geoms(model):
         name = model.geom(g).name
         if name.startswith(human_creation.PREFIX):

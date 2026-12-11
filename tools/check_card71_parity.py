@@ -1,0 +1,197 @@
+"""Card #71: the port beside upstream Assistive Gym ``fb799c3`` on its recorded states.
+
+    python tools/check_card71_parity.py [resets] [armfall] [wiping]
+
+Reference: ``tests/mujoco/reference/upstream_fb799c3/card71/``. All three parts by default.
+
+* ``resets``: each env put in upstream's reset state (draws, the person's pose, robot base and joints):
+  the largest differences over seeds 0-2 in the observation's parts, the wiping points (BedBathing)
+  and the nightstand. Lengths in m, quaternions and joints (rad) unitless, forces in N.
+* ``armfall``: ArmManipulation's second settle (the right arm falls, 2 s) from upstream's pose after
+  the first one, and after the port's own two settles with the same draws; link positions beside
+  upstream's (mm) and the arm's success measure at reset, seeds 0-9.
+* ``wiping``: upstream's 32 scripted placements of the wiper (its face 3 mm into one point after
+  another), each from the points upstream still had: how many the port wipes with the deepest contact
+  of each pair (what the task does) and with every contact.
+"""
+import gzip
+import json
+import os
+import sys
+
+import numpy as np
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, REPO)
+
+import gymnasium as gym                      # noqa: E402
+import mujoco                                # noqa: E402
+import assistive_mujoco                      # noqa: E402,F401
+from assistive_mujoco.core.transforms import invert_transform, multiply_transforms, xyzw_to_wxyz  # noqa: E402
+from assistive_mujoco.envs.agents.human import joint_names_by_index  # noqa: E402
+from assistive_mujoco.envs.bed_bathing import WIPE_RADIUS  # noqa: E402
+
+REFERENCE = os.path.join(REPO, 'tests', 'mujoco', 'reference', 'upstream_fb799c3', 'card71')
+LINKS = ('right_shoulder', 'right_elbow', 'right_wrist', 'stomach', 'waist')
+ARM_LENGTHS = {'male': (0.279, 0.257), 'female': (0.264, 0.234)}
+ENVS = {}
+
+
+def read(name):
+    with gzip.open(os.path.join(REFERENCE, name), 'rt') as f:
+        return [json.loads(line) for line in f]
+
+
+def make(task, robot):
+    key = task + robot
+    if key not in ENVS:
+        ENVS[key] = gym.make('assistive_mujoco/%s-v0' % key)
+    return ENVS[key]
+
+
+def pose(state):
+    names = joint_names_by_index()
+    return dict(root_pos=state['chest_pos'], root_quat=xyzw_to_wxyz(state['chest_quat']),
+                q={name: state['q'][i] for i, name in names.items()})
+
+
+def human_draws(r):
+    return {k: r[k] for k in ('gender', 'impairment', 'limit_scale', 'strength', 'tremors')}
+
+
+def replay(r):
+    """The env in upstream's reset state ``r``."""
+    env = make(r['task'], r['robot'])
+    u = env.unwrapped
+    draws = human_draws(r)
+    draws.update(settled=pose(r['human']), arm_settle=False)
+    env.reset(seed=r['seed'], options={'human_draws': draws})
+    u.human.lie(draws['settled'], r['limit_scale'], u.impairment, u.human.tremors)
+    state = r['robot_state']
+    u.robot.set_base_pos_orient(np.array(state['base_pos']), xyzw_to_wxyz(state['base_quat']))
+    u.sim.data.qpos[u.robot.qadr] = state['q'][-len(u.robot.joint_ids):]
+    u.hold_initial_pose()
+    u.sim.forward()
+    return u
+
+
+def observation_differences(u, r):
+    obs, ref = u._get_obs(), np.array(r['obs'])
+    diff = np.abs(obs - ref)
+
+    def quat(a, b):          # a quaternion and its negative are the same turn
+        return min(diff[a:b].max(), np.abs(obs[a:b] + ref[a:b]).max())
+
+    if r['task'] == 'BedBathing':
+        n = len(u.robot.obs_joints)
+        out = dict(tool_pos=diff[:3].max(), tool_quat=quat(3, 7), joints=diff[7:7 + n].max(),
+                   arm=diff[7 + n:-1].max(), force=diff[-1])
+        points = np.array(r['targets']['upperarm'] + r['targets']['forearm'])
+        assert len(points) == len(u.target_site_ids), (len(points), len(u.target_site_ids))
+        out['wiping_points'] = np.linalg.norm(u.target_positions() - points, axis=1).max()
+    else:
+        out = dict(right_pos=diff[:3].max(), right_quat=quat(3, 7), left_pos=diff[7:10].max(),
+                   left_quat=quat(10, 14), joints=diff[14:28].max(), links=diff[28:43].max(), force=diff[43:].max())
+    if 'nightstand_pos' in r:
+        u.place_nightstand()          # the port's rule applied to upstream's base
+        out['nightstand'] = np.abs(u.sim.model.body_pos[u.nightstand_id] - r['nightstand_pos']).max()
+    return out
+
+
+def resets():
+    print('## resets: largest difference from upstream, seeds 0-2')
+    found = {}
+    for r in read('resets.jsonl.gz'):
+        if r['seed'] > 2 or (r['task'] == 'ArmManipulation' and r['robot'] == 'Stretch'):
+            continue
+        found.setdefault((r['task'], r['robot']), []).append(observation_differences(replay(r), r))
+    for (task, robot), rows in found.items():
+        print('%-24s' % (task + robot), ' '.join('%s=%.2g' % (k, max(x[k] for x in rows)) for k in rows[0]))
+
+
+def armfall():
+    print("## armfall: ArmManipulationJaco after the second settle, mm from upstream's links")
+    records = [r for r in read('resets.jsonl.gz') if r['task'] == 'ArmManipulation' and r['robot'] == 'Jaco']
+    env = make('ArmManipulation', 'Jaco')
+    for tag in ("from upstream's pose after the first settle", 'both settles in the port, same draws'):
+        print(tag)
+        errors = {link: [] for link in LINKS}
+        for r in records:
+            draws = human_draws(r)
+            if tag.startswith('from'):
+                draws['settled'] = pose(r['after_settle'])
+            else:
+                draws['settle_noise'] = np.array(next(
+                    d['result'] for d in r['draws'] if d['fn'] == 'uniform' and np.shape(d['result']) == (41,)))
+            env.reset(seed=r['seed'], options={'human_draws': draws})
+            u = env.unwrapped
+            for link in LINKS:
+                errors[link].append(1000 * np.linalg.norm(u.link_position(link) - r['links'][link]['pos']))
+            up = {link: np.array(r['links'][link]['pos']) for link in LINKS}
+            theirs = -(np.linalg.norm(up['right_elbow'] - up['stomach']) + np.linalg.norm(up['right_wrist'] - up['waist']))
+            print('  seed %d %-8s %s | arm distance port %.3f upstream %.3f'
+                  % (r['seed'], r['impairment'], ' '.join('%s %.0f' % (k, errors[k][-1]) for k in LINKS),
+                     u.arm_distance(), theirs))
+        print('  median / max: ' + ', '.join('%s %.1f / %.1f' % (k, np.median(v), max(v)) for k, v in errors.items()))
+
+
+def place_tool(u, pos, quat):
+    tool = u.sim.site_pose(mujoco.mj_name2id(u.sim.model, mujoco.mjtObj.mjOBJ_SITE, 'tool/tool_base'))
+    in_base = multiply_transforms(*invert_transform(*u.robot.base_pose()), *tool)
+    u.robot.set_base_pos_orient(*multiply_transforms(pos, quat, *invert_transform(*in_base)))
+    u.sim.forward()
+
+
+def wipe_at(u, link, point, depth=0.003):
+    """The wiper's face ``depth`` m into the arm's capsule at ``point``, flat on the surface."""
+    pos, quat = u.sim.body_pose(u.link_ids[link])
+    local = multiply_transforms(*invert_transform(pos, quat), point, [1, 0, 0, 0])[0]
+    length = ARM_LENGTHS[u.gender][link == 'right_elbow']
+    normal = local - [0.0, 0.0, np.clip(local[2], -length, 0.0)]
+    rot = np.zeros(9)
+    mujoco.mju_quat2Mat(rot, quat)
+    normal = rot.reshape(3, 3) @ (normal / np.linalg.norm(normal))
+    axis = np.cross([0.0, 0.0, 1.0], normal)
+    turn = np.array([1.0 + normal[2], axis[0], axis[1], axis[2]])
+    place_tool(u, point + normal * (0.0415 - depth), turn / np.linalg.norm(turn))
+
+
+def wiping():
+    print("## wiping: upstream's 32 scripted placements, points wiped")
+    start = {r['seed']: r for r in read('resets.jsonl.gz') if r['task'] == 'BedBathing' and r['robot'] == 'Jaco'}
+    u, seed, totals, per_pair = None, None, np.zeros(3, dtype=int), []
+    records = read('wipe.jsonl.gz')
+    for w in records:
+        if w['seed'] != seed:
+            seed = w['seed']
+            u = replay(start[seed])
+        wipe_at(u, 'right_shoulder' if w['part'] == 'upperarm' else 'right_elbow', np.array(w['point']))
+        points = u.target_positions()
+        before = np.array(w['before']['upperarm'] + w['before']['forearm'])
+        remaining = np.array([np.linalg.norm(before - p, axis=1).min() < 1e-4 for p in points])
+        assert remaining.sum() == len(before), (remaining.sum(), len(before))
+        every, pairs = remaining.copy(), {}
+        for tool_geom, human_geom, point, _, _ in u.sim.contact_points(u.tool_geoms, u.human_geoms):
+            if tool_geom in u.cloth_geoms and human_geom not in u.chest_geoms:
+                pairs[(tool_geom, human_geom)] = pairs.get((tool_geom, human_geom), 0) + 1
+                every &= np.linalg.norm(points - point, axis=1) >= WIPE_RADIUS
+        per_pair += pairs.values()
+        u.target_remaining = remaining.copy()
+        deepest = u.get_total_force()[3]
+        totals += (w['new_contact_points'], deepest, remaining.sum() - every.sum())
+    print('placements %d | upstream %d | port, deepest contact of each pair %d | port, every contact %d'
+          % ((len(records),) + tuple(totals)))
+    print('contact points per (cloth, person) pair, count of pairs with 1, 2, ...: %s'
+          % np.bincount(per_pair)[1:].tolist())
+
+
+def main():
+    parts = sys.argv[1:] or ['resets', 'armfall', 'wiping']
+    for part in parts:
+        {'resets': resets, 'armfall': armfall, 'wiping': wiping}[part]()
+    for env in ENVS.values():
+        env.close()
+
+
+if __name__ == '__main__':
+    main()

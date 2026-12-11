@@ -425,21 +425,25 @@ def test_lying_person_holds_still_and_a_tremor_shakes_the_arm(envs, first_base):
     assert len(u.human.joint_ids) == 0 and u.sim.model.nv == len(u.robot.joint_ids)    # welded
     _, info = env.reset(seed=0, options={'human_draws': {'impairment': 'tremor', 'tremors': np.full(10, 0.1)}})
     assert len(u.human.joint_ids) == 10
-    start = u.sim.data.qpos[u.human.qadr].copy()
-    moved = []
+    angles = []
     for _ in range(50):
         env.step(np.zeros(7, dtype=np.float32))
-        moved.append(np.abs(u.sim.data.qpos[u.human.qadr] - start).max())
-    assert 0.02 < max(moved) < 0.5 and np.isfinite(moved).all()
+        angles.append(u.sim.data.qpos[u.human.qadr].copy())
+    angles = np.array(angles)
+    # each joint swings over a part of its +-0.1 rad target range: upstream 0.15 on the bed (card #71's
+    # make_tremor.py); with rolling friction on the bed the port's arm was held to 0.01
+    assert 0.05 < np.median(np.ptp(angles[-20:], axis=0) / 0.2) < 0.5 and np.isfinite(angles).all()
 
 
 def test_arm_stays_on_the_bed_for_5_seconds(envs, first_base):
+    """With the robot still, the arm stays where it fell, as upstream's does (at most 7 mm in upstream's
+    recorded steps; with sliding friction alone on the bed the port's slid off by up to 23 cm)."""
     env = envs('ArmManipulation')
     u = env.unwrapped
     env.reset(seed=0)
     elbow, wrist = u.link_position('right_elbow'), u.link_position('right_wrist')
     for _ in range(50):
         obs, *_ = env.step(np.zeros(14, dtype=np.float32))
-    assert np.linalg.norm(u.link_position('right_elbow') - elbow) < 0.1
-    assert np.linalg.norm(u.link_position('right_wrist') - wrist) < 0.15
+    assert np.linalg.norm(u.link_position('right_elbow') - elbow) < 0.03
+    assert np.linalg.norm(u.link_position('right_wrist') - wrist) < 0.03
     assert np.abs(u.sim.data.qvel[u.human_dofadr]).max() < 1.0
