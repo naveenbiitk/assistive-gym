@@ -156,20 +156,21 @@ def cmd_pull(args, out):
 
 
 def cmd_drive(args, out):
-    env = make(args.robot)
-    successes = 0
-    for seed in range(args.seeds):
-        t = time.time()
-        rows = drive(env, seed, height=args.height)
-        s = summary(rows)
-        successes += s['success']
-        out('seed %d %s %s: %s max_total_force_N=%.2f lag_mean=%.3f lag_max=%.3f (%.1f s)' % (
-            seed, env.gender, env.impairment,
-            ' '.join('%s=%s' % (k, round(v, 3) if isinstance(v, float) else v) for k, v in s.items()),
-            max(r['total_force_on_human_newtons'] for r in rows), np.mean([r['lag'] for r in rows]),
-            max(r['lag'] for r in rows), time.time() - t))
-    out('success %d of %d' % (successes, args.seeds))
-    env.close()
+    for robot in ROBOTS if args.robot == 'all' else (args.robot,):
+        env = make(robot)
+        successes = 0
+        for seed in range(args.seeds):
+            t = time.time()
+            rows = drive(env, seed, height=args.height)
+            s = summary(rows)
+            successes += s['success']
+            out('%s seed %d %s %s: %s max_total_force_N=%.2f lag_mean=%.3f lag_max=%.3f (%.1f s)' % (
+                robot, seed, env.gender, env.impairment,
+                ' '.join('%s=%s' % (k, round(v, 3) if isinstance(v, float) else v) for k, v in s.items()),
+                max(r['total_force_on_human_newtons'] for r in rows), np.mean([r['lag'] for r in rows]),
+                max(r['lag'] for r in rows), time.time() - t))
+        out('%s: success %d of %d' % (robot, successes, args.seeds))
+        env.close()
 
 
 def variant_env(timestep=None, **sleeve):

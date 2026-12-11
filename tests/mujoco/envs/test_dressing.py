@@ -31,9 +31,10 @@ import dressing_checks  # noqa: E402  (the scripted paths)
 ROBOTS = ('Jaco', 'PR2', 'Baxter', 'Sawyer', 'Stretch', 'Panda')
 FORCE_LIMIT = 1000.0         # N, the card #44 threshold, on every contact force in newtons
 CLOTH_FORCE_LIMIT = 100.0    # N of cloth on the person; with a rigid anchor random actions gave over 300 N
-# per robot, the rollout's seed: PR2's and Baxter's 2 and the Stretch's 0 gave the largest cloth
-# forces while the cloth's anchor was rigid
-ROLLOUT_SEEDS = {'Jaco': 0, 'PR2': 2, 'Baxter': 2, 'Sawyer': 0, 'Stretch': 0, 'Panda': 0}
+# rollouts of the default run: PR2's and Baxter's seed 2 and the Stretch's 0 gave the largest cloth
+# forces while the cloth's anchor was rigid; with Baxter's 4 the cloth flew apart while it also
+# collided with the robot's torso
+ROLLOUTS = (('Jaco', 0), ('PR2', 2), ('Baxter', 2), ('Baxter', 4), ('Sawyer', 0), ('Stretch', 0), ('Panda', 0))
 REFERENCE = os.environ.get('ASSISTIVE_UPSTREAM_REFERENCE_CARD72',
                            os.path.join(REPO, 'tests', 'mujoco', 'reference', 'upstream_fb799c3', 'card72'))
 
@@ -131,12 +132,15 @@ def test_sleeve_after_the_settle(envs, first_base, robot):
     # the fabric's mass, and the grip points' own
     masses = m.body_mass[sleeve.bodies]
     assert masses.sum() == pytest.approx(sleeve.mass * (len(masses) - 3) / len(masses) + 3 * Sleeve.HOLD_MASS)
-    # it collides with the person and the robot's links, not with the gripper that holds it
+    # it collides with the person and the links of the arm, not with the hand that holds it or the
+    # robot's body
     assert np.all(m.geom_contype[u.human_geoms] & CLOTH_CONTACT_BIT)
-    gripper = {u.robot.n(b) for hand in u.robot.hands for b in hand.gripper_bodies}
-    held_by = [g for g in range(m.ngeom) if m.body(m.geom_bodyid[g]).name in gripper]
-    assert held_by and not np.any(m.geom_contype[held_by] & CLOTH_CONTACT_BIT)
-    assert np.any(m.geom_contype[u.robot_geoms] & CLOTH_CONTACT_BIT)
+    wrist = int(m.body_parentid[m.site_bodyid[u.ee_site]])
+    in_hand = [g for g in u.robot_geoms if m.geom_bodyid[g] == wrist]
+    assert not np.any(m.geom_contype[in_hand] & CLOTH_CONTACT_BIT)
+    met = {m.body(m.geom_bodyid[g]).name for g in u.robot_geoms if m.geom_contype[g] & CLOTH_CONTACT_BIT}
+    assert len(met) >= 4 and not any(part in name for name in met
+                                     for part in ('pedestal', 'torso', 'base', 'mount', 'gripper', 'finger', 'hand_'))
     # settled: full gravity again, the anchor at the end effector, the held vertices at the anchor
     np.testing.assert_array_equal(m.body_gravcomp[sleeve.bodies], 0.0)
     np.testing.assert_allclose(d.mocap_pos[sleeve.anchor_mocap], d.site_xpos[u.ee_site], atol=1e-6)
@@ -330,13 +334,15 @@ def _rollout(env, seed, steps=200):
         q = u.sim.data.qpos[u.robot.qadr]
         assert np.all(q > u.robot.lower - JOINT_LIMIT_TOL) and np.all(q < u.robot.upper + JOINT_LIMIT_TOL)
         assert np.isfinite(u.sim.data.qpos).all() and np.abs(u.sim.data.qvel[u.sleeve.dofadr]).max() < 30.0
-        assert dressing_checks.edge_stretch(u) < 3.0
+        # the edges are soft: a sleeve caught on the forearm and dragged off stretches (up to 6 seen);
+        # the cloth flying apart read 15-20
+        assert dressing_checks.edge_stretch(u) < 10.0
     assert [w.number for w in u.sim.data.warning] == warnings_before
 
 
-@pytest.mark.parametrize('robot', ROBOTS)
-def test_random_rollout_200_steps(envs, first_base, robot):
-    _rollout(envs(robot), ROLLOUT_SEEDS[robot])
+@pytest.mark.parametrize('robot, seed', ROLLOUTS)
+def test_random_rollout_200_steps(envs, first_base, robot, seed):
+    _rollout(envs(robot), seed)
 
 
 @pytest.mark.slow

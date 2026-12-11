@@ -15,8 +15,8 @@ models that sleeve alone, as a truncated cone about the size of the gown's left 
   it off the anchor instead of pressing with the force of an immovable body;
 * two triangles of vertices on the middle ring say where the sleeve is on the arm
   (:func:`envs.util.sleeve_on_arm`), as upstream's two triangles do;
-* it collides with the person, the wheelchair and the robot's links, not with the gripper that
-  holds it, and not with itself.
+* it collides with the person, the wheelchair and the links of the arm that holds it, not with
+  that arm's hand, the rest of the robot, or itself.
 
 The geometry is generated here, not in ``envs/assets``: it is a few numbers, and the tests read
 them. A flex is not a geom, so contacts are read with :meth:`core.sim.Simulator.flex_contacts`.

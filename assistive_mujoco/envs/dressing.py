@@ -118,12 +118,21 @@ class DressingEnv(AssistiveMujocoEnv):
 
     @classmethod
     def add_task_objects(cls, spec: mujoco.MjSpec):
-        """The sleeve; it collides with the person, the wheelchair and the robot's links but the gripper's."""
+        """The sleeve; it collides with the person, the wheelchair and the links of the arm that holds
+        it, but not with the hand: the end effector's parent link and all on it. (A robot's
+        ``gripper_bodies`` are the links its tool ignores, which on the Stretch are nearly all.) Not
+        with the rest of the robot either: an arm without self-collision can pass through its own
+        torso, and cloth squeezed in there flew apart (docs, section 12)."""
         robot = cls.make_robot()
-        gripper = {robot.n(b) for hand in robot.hands for b in hand.gripper_bodies}
-        prefixes = (HUMAN_PREFIX, Wheelchair.prefix, robot.prefix)
-        bodies = [b.name for b in spec.bodies if b.name.startswith(prefixes) and b.name not in gripper]
-        cls.sleeve_class().add_to_scene(spec, bodies)
+        subtree = lambda body: [body] + list(body.find_all(mujoco.mjtObj.mjOBJ_BODY))
+        first = robot.n(robot.obs_joints[0])
+        shoulder = next(b for b in spec.bodies if any(j.name == first for j in b.joints))
+        hands = set()
+        for hand in robot.hands:
+            wrist = next(b for b in spec.bodies if b.name == robot.n(hand.end_effector_body)).parent
+            hands.update(b.name for b in subtree(wrist))
+        scene = [b.name for b in spec.bodies if b.name.startswith((HUMAN_PREFIX, Wheelchair.prefix))]
+        cls.sleeve_class().add_to_scene(spec, scene + [b.name for b in subtree(shoulder) if b.name not in hands])
 
     @classmethod
     def finalize_task_model(cls, model: mujoco.MjModel):

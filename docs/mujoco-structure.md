@@ -25,6 +25,8 @@ assistive_mujoco/
                           the nightstand, the reset
     bed_bathing.py arm_manipulation.py  each task's own tools, targets, observation and reward
     bed_bathing_envs.py arm_manipulation_envs.py  one class per robot
+    dressing.py           Dressing: the gown's sleeve on the gripper, the task
+    dressing_envs.py      one class per robot
     human_testing.py      HumanSceneEnv, HumanTestingEnv
     human_creation.py     the capsule human: MjSpec, body sizes, adding it to a scene, SeatedPoser
     human_params.py       the numbers of the human's body and joint table
@@ -39,6 +41,7 @@ assistive_mujoco/
       tool.py             Tool, Scratcher, Spoon, Cup, Wiper, Scooper, LeftScooper
       furniture.py        Furniture, Wheelchair, Bed, Table, Bowl, Nightstand
       particles.py        Particles: a scene's food or water
+      sleeve.py           Sleeve: the cloth of Dressing, a MuJoCo flex
     assets/               generated MJCF and meshes, and build.py which generates them
   core/                   MuJoCo machinery: sim.py scene.py contact.py ik.py transforms.py render.py
 tests/mujoco/             conftest.py, reference/, core/, agents/, envs/, test_trainer_*.py
@@ -65,6 +68,8 @@ Upstream paths are under `assistive_gym/` (card #74 moves that package to `legac
 | `envs/bed_task.py` | the code `bed_bathing.py` and `arm_manipulation.py` repeat | upstream has it twice; the port has it once, as the base of both (as `mouth_task.py`) |
 | `envs/bed_bathing_envs.py`, `envs/arm_manipulation_envs.py` | the same names | the cooperative `*Human` and `*Mesh` classes are not ported, nor ArmManipulation's Stretch |
 | `envs/agents/particles.py` | `create_spheres` in `envs/env.py` and the lists in the tasks | one agent owns all of a scene's spheres: their bodies, contact settings and removal |
+| `envs/dressing.py`, `envs/dressing_envs.py` | the same names | the cloth is a MuJoCo flex (migration doc, section 12); the cooperative `*Human` and `*Mesh` classes are not ported |
+| `envs/agents/sleeve.py` | `p.loadCloth` and `p.clothParams` in `envs/dressing.py` | only in the port: the flex needs its mesh, constraints, grip and contacts built, which is one agent's part of the scene |
 | `envs/human_testing.py` | `envs/human_testing.py` | also `HumanSceneEnv`, which takes every set-up option |
 | `envs/human_creation.py` | `envs/human_creation.py` | |
 | `envs/human_params.py` | numbers inside `envs/human_creation.py` | kept apart: data, read by the builder, the tasks and the asset build |
@@ -142,6 +147,7 @@ What a task may change of the shared set-up, with Feeding and Drinking as the ex
 | `HUMAN_IMPAIRMENTS` | the impairments drawn (ArmManipulation has no tremor) |
 | `action_scale`, `servo_targets` | actions that are not one per joint (ArmManipulation lists a one-armed robot's joints twice) |
 | `tools` | a task with more than one tool (a scooper in each hand) |
+| `tool_class = None` | a task with no tool: the robot holds something that is not one (Dressing's cloth) |
 
 `build_assistive_env` and `create_agents` set up the **seated** scene (wheelchair, static person).
 The **lying** scene (bed, no wheelchair, nightstand) is `BedTaskEnv` in `envs/bed_task.py`, which
