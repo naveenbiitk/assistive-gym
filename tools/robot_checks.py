@@ -80,10 +80,7 @@ def _rot_angle(q_a, q_b):
 
 
 def _frozen_values(robot):
-    """The env's fixed angles of the joints no servo drives (robot.frozen_pose on the bare asset;
-    the Jaco freezes its three finger joints at the task's gripper opening)."""
-    if not hasattr(robot, 'frozen_pose'):
-        return dict(zip(robot.finger_joints, robot.gripper_pos[TASK]))
+    """The env's fixed angles of the joints no servo drives (robot.frozen_pose on the bare asset)."""
     spec = mujoco.MjSpec()
     attach_asset(spec, robot.asset, robot.prefix)
     probe = spec.compile()

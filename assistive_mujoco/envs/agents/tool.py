@@ -10,7 +10,6 @@ import mujoco
 
 from ...core.scene import attach_asset, exclude_contacts
 from ...core.sim import geoms_of_bodies, subtree_body_ids
-from ...core.transforms import quat_from_euler
 from .agent import Agent
 
 
@@ -29,10 +28,7 @@ class Tool(Agent):
         card #68 robots, rotated on the Baxter and Sawyer; the Jaco's link 8 frame is its own). No
         contact with upstream's gripper collision links; zero gravity on the tool for every robot."""
         parent = spec.body(robot.n(robot.tool_body))
-        if robot.tool_mount_site is None:
-            pos, quat = robot.tool_pos_offset[task], quat_from_euler(robot.tool_orient_offset[task])
-        else:
-            pos, quat = robot.tool_pose_in_body(task)
+        pos, quat = robot.tool_pose_in_body(task)
         attach_asset(spec, cls.ASSET, cls.prefix, pos, quat, parent=parent)
         exclude_contacts(spec, [cls.BODY], [robot.n(b) for b in robot.gripper_bodies])
         spec.body(cls.BODY).gravcomp = 1.0   # upstream: tool.set_gravity(0, 0, 0)

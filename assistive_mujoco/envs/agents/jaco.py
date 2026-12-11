@@ -38,7 +38,7 @@ class Jaco(Robot):
     end_effector_body: str = 'j2s7s300_end_effector'   # PyBullet link 8 (tool joint and end effector)
     end_effector_site: str = 'end_effector'
     arm_joints: List[str] = field(default_factory=lambda: ['j2s7s300_joint_%d' % i for i in range(1, 8)])
-    finger_joints: List[str] = field(default_factory=lambda: ['j2s7s300_joint_finger_%d' % i for i in range(1, 4)])
+    gripper_joints: List[str] = field(default_factory=lambda: ['j2s7s300_joint_finger_%d' % i for i in range(1, 4)])
     # reference right_gripper_collision_indices = links 7..14: no contacts between these and the tool
     gripper_bodies: List[str] = field(default_factory=lambda: (
         ['j2s7s300_link_7', 'j2s7s300_end_effector'] +
@@ -86,8 +86,8 @@ class Jaco(Robot):
         """Attach the arm at the base pose, freeze the fingers at the task's gripper opening,
         add the servos (gains set per reset by the task) and gravity compensation."""
         attach_asset(spec, self.asset, self.prefix, base_pos, base_quat)
-        freeze_joints(spec, {self.n(j): v for j, v in zip(self.finger_joints, self.gripper_pos[task])},
-                      [self.n(j) for j in self.finger_joints])
+        freeze_joints(spec, {self.n(j): v for j, v in zip(self.gripper_joints, self.gripper_pos[task])},
+                      [self.n(j) for j in self.gripper_joints])
         root = spec.body(self.n(self.base_body))
         stack = [root]
         while stack:

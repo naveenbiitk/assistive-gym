@@ -181,7 +181,10 @@ class Robot(Agent):
 
     # ------------------------------------------------------------------ base frame
     def base_frame_offset(self) -> Tuple[np.ndarray, np.ndarray]:
-        """Pose of the ``base_frame`` site in the root body (read from the generated asset)."""
+        """Pose of the ``base_frame`` site in the root body (read from the generated asset); identity
+        for a robot without that site (the Jaco's root body frame is PyBullet's base frame)."""
+        if self.base_frame_site is None:
+            return np.zeros(3), np.array([1.0, 0, 0, 0])
         spec = load_asset_spec(self.asset)
         site = spec.site(self.base_frame_site)
         if site.parent.name != self.base_body:
@@ -265,7 +268,10 @@ class Robot(Agent):
 
     def tool_pose_in_body(self, task: str) -> Tuple[np.ndarray, np.ndarray]:
         """Pose of the tool's base in the tool link's body frame: the ``tool_mount`` site (the
-        link's centre-of-mass frame, PyBullet's constraint parent frame) times the task's offsets."""
+        link's centre-of-mass frame, PyBullet's constraint parent frame) times the task's offsets.
+        A robot without that site (the Jaco's link 8 frame is that frame): the offsets themselves."""
+        if self.tool_mount_site is None:
+            return self.tool_pos_offset[task], quat_from_euler(self.tool_orient_offset[task])
         spec = load_asset_spec(self.asset)
         site = spec.site(self.tool_mount_site)
         return multiply_transforms(np.array(site.pos), np.array(site.quat), self.tool_pos_offset[task],
