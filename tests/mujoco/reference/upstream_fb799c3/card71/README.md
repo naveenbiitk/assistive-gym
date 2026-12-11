@@ -1,0 +1,19 @@
+# Upstream reference values for BedBathing and ArmManipulation (card #71)
+
+Recorded by card #71 from upstream Assistive Gym (`Healthcare-Robotics/assistive-gym` `fb799c3`,
+unmodified) on pybullet 2.4.8 built from `Zackory/bullet3`. Copied unchanged from the research hub,
+`projects/hri-assistive-sim/experiments/files/2026-12-11-card71-upstream-ref/`, whose
+`make_reference.py` (resets, steps, wipe, counts), `make_settles.py` (settles on seeds 100-131) and
+`make_tremor.py` (a trembling arm on the bed) made them. Read by
+`tests/mujoco/envs/test_bed_tasks.py`, `test_human_setups.py` and `tools/check_card71_*.py`.
+
+| File | SHA-256 |
+| --- | --- |
+| `resets.jsonl.gz` | `a685f789def241d4401b2e662d1ffb7035ba70df9c7af2320de5860c332e0506` |
+| `steps.jsonl.gz` | `59255e3b623b1331abbff8bc356f88bd02fbefff4baedf761d9d45e4fbb3b9bf` |
+| `wipe.jsonl.gz` | `f50a4cc1c5a61ec24c2ef5632e850a86ba611a9d90cd66e042b4cb59b4fe5535` |
+| `counts.json` | `f1edde3589e08b0d887cc934da9d54bc104cb4a8f08e5ae3f357696dfd4f96f1` |
+| `settles_100.jsonl.gz` | `d1fbbe07a08a6fd9a0520a5237b764afe44d421df28620b7de44b1a7b3f1677e` |
+| `tremor.jsonl.gz` | `dc69b5f08ffbed076a3a9706f6f2e1356d9202a8dc9b3790914839d39343f944` |
+
+Do not edit. To test against another recording, point `ASSISTIVE_UPSTREAM_REFERENCE_CARD71` at its folder.

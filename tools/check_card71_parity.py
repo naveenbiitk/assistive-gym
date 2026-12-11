@@ -1,8 +1,8 @@
 """Card #71: the port beside upstream Assistive Gym ``fb799c3`` on its recorded states.
 
-    python tools/check_card71_parity.py [resets] [armfall] [wiping]
+    python tools/check_card71_parity.py [resets] [armfall] [wiping] [tremor] [episode]
 
-Reference: ``tests/mujoco/reference/upstream_fb799c3/card71/``. All three parts by default.
+Reference: ``tests/mujoco/reference/upstream_fb799c3/card71/``. All parts by default.
 
 * ``resets``: each env put in upstream's reset state (draws, the person's pose, robot base and joints):
   the largest differences over seeds 0-2 in the observation's parts, the wiping points (BedBathing)
@@ -13,6 +13,11 @@ Reference: ``tests/mujoco/reference/upstream_fb799c3/card71/``. All three parts 
 * ``wiping``: upstream's 32 scripted placements of the wiper (its face 3 mm into one point after
   another), each from the points upstream still had: how many the port wipes with the deepest contact
   of each pair (what the task does) and with every contact.
+* ``tremor``: a trembling arm on the bed, 100 zero actions (``make_tremor.py`` in the hub): each
+  joint's swing over the last 20 steps as a share of its +-tremor target range, median over joints,
+  then over seeds 0-19; from upstream's settled pose, and after the port's own settle.
+* ``episode``: ArmManipulation's arm over upstream's recorded random-action steps, which never touch the
+  person: how far the elbow or wrist moved, upstream and port (mm).
 """
 import gzip
 import json
@@ -185,10 +190,51 @@ def wiping():
           % np.bincount(per_pair)[1:].tolist())
 
 
+def tremor():
+    print('## tremor: swing of a trembling arm on the bed, share of its target range (median joint)')
+    env = make('BedBathing', 'Jaco')
+    records = read('tremor.jsonl.gz')
+    for tag in ("from upstream's settled pose", "after the port's own settle"):
+        port, upstream = [], []
+        for r in records:
+            draws = human_draws(r)
+            if tag.startswith('from'):
+                draws['settled'] = pose(r['after_settle'])
+            env.reset(seed=r['seed'], options={'human_draws': draws})
+            u = env.unwrapped
+            angles = []
+            for _ in range(100):
+                env.step(np.zeros(env.action_space.shape, dtype=np.float32))
+                angles.append(u.sim.data.qpos[u.human.qadr].copy())
+            width = 2 * np.abs(r['tremors'])
+            port.append(np.median(np.ptp(angles[-20:], axis=0) / width))
+            upstream.append(np.median(np.ptp(r['angles'], axis=0) / width))
+        print('%-32s port median %.3f (min %.3f) | upstream %.3f (min %.3f) | %d seeds'
+              % (tag, np.median(port), min(port), np.median(upstream), min(upstream), len(records)))
+
+
+def episode():
+    print("## episode: ArmManipulation's elbow or wrist over upstream's recorded steps, mm moved")
+    steps = read('steps.jsonl.gz')
+    for r in read('resets.jsonl.gz'):
+        records = [x for x in steps if x['task'] == r['task'] and x['robot'] == r['robot'] and x['seed'] == r['seed']]
+        if r['task'] != 'ArmManipulation' or not records or r['robot'] == 'Stretch':
+            continue
+        u = replay(r)
+        u._get_obs()
+        start = {link: u.link_position(link).copy() for link in ('right_elbow', 'right_wrist')}
+        for x in records:
+            u.step(np.array(x['action'], np.float32))
+        theirs = max(np.linalg.norm(np.array(records[-1]['links'][k]['pos']) - r['links'][k]['pos']) for k in start)
+        ours = max(np.linalg.norm(u.link_position(k) - start[k]) for k in start)
+        print('%-24s seed %d steps %d | upstream %.0f | port %.0f'
+              % (r['task'] + r['robot'], r['seed'], len(records), 1000 * theirs, 1000 * ours))
+
+
 def main():
-    parts = sys.argv[1:] or ['resets', 'armfall', 'wiping']
-    for part in parts:
-        {'resets': resets, 'armfall': armfall, 'wiping': wiping}[part]()
+    every = {'resets': resets, 'armfall': armfall, 'wiping': wiping, 'tremor': tremor, 'episode': episode}
+    for part in sys.argv[1:] or every:
+        every[part]()
     for env in ENVS.values():
         env.close()
 
