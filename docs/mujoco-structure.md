@@ -18,6 +18,9 @@ assistive_mujoco/
                           set-up and reset shared by the tasks, rendering hooks
     scratch_itch.py       ScratchItch: the task only
     scratch_itch_envs.py  one class per robot
+    mouth_task.py         what Feeding and Drinking share: the person's head, particles, reset, observation
+    feeding.py drinking.py          each task's own tool, scene, particle positions and reward
+    feeding_envs.py drinking_envs.py  one class per robot, passive and cooperative (*Human*)
     human_testing.py      HumanSceneEnv, HumanTestingEnv
     human_creation.py     the capsule human: MjSpec, body sizes, adding it to a scene, SeatedPoser
     human_params.py       the numbers of the human's body and joint table
@@ -29,8 +32,9 @@ assistive_mujoco/
       jaco.py pr2.py baxter.py sawyer.py stretch.py panda.py
                           each robot's constants and small overrides
       human.py            joint tables, impairments, limits, targets; Human, HumanController
-      tool.py             Tool, Scratcher
-      furniture.py        Furniture, Wheelchair, Bed
+      tool.py             Tool, Scratcher, Spoon, Cup
+      furniture.py        Furniture, Wheelchair, Bed, Table, Bowl
+      particles.py        Particles: a scene's food or water
     assets/               generated MJCF and meshes, and build.py which generates them
   core/                   MuJoCo machinery: sim.py scene.py contact.py ik.py transforms.py render.py
 tests/mujoco/             conftest.py, reference/, core/, agents/, envs/, test_trainer_*.py
@@ -50,6 +54,10 @@ Upstream paths are under `assistive_gym/` (card #74 moves that package to `legac
 | `envs/env.py` | `envs/env.py` | also holds the reset steps that tasks share, so a task file holds only its task |
 | `envs/scratch_itch.py` | `envs/scratch_itch.py` | |
 | `envs/scratch_itch_envs.py` | `envs/scratch_itch_envs.py` | the cooperative `*Human*` and `*Mesh` classes are not ported |
+| `envs/feeding.py`, `envs/drinking.py` | `envs/feeding.py`, `envs/drinking.py` | only what differs between the two |
+| `envs/mouth_task.py` | the code `feeding.py` and `drinking.py` repeat | upstream has it twice; the port has it once, as the base of both |
+| `envs/feeding_envs.py`, `envs/drinking_envs.py` | the same names | passive and `*Human*` classes; `*Mesh` is not ported |
+| `envs/agents/particles.py` | `create_spheres` in `envs/env.py` and the lists in the tasks | one agent owns all of a scene's spheres: their bodies, contact settings and removal |
 | `envs/human_testing.py` | `envs/human_testing.py` | also `HumanSceneEnv`, which takes every set-up option |
 | `envs/human_creation.py` | `envs/human_creation.py` | |
 | `envs/human_params.py` | numbers inside `envs/human_creation.py` | kept apart: data, read by the builder, the tasks and the asset build |
@@ -60,7 +68,7 @@ Upstream paths are under `assistive_gym/` (card #74 moves that package to `legac
 | `envs/agents/<robot>.py` | `envs/agents/<robot>.py` | `kinova_gen3.py` is not ported |
 | `envs/agents/human.py` | `envs/agents/human.py`, the human part of `env.py` `take_step` | `HumanController` (a person who takes actions) is apart from `Human` (a static person in a robot task) |
 | `envs/agents/tool.py` | `envs/agents/tool.py` | one subclass per tool instead of `Tool.init` branching on the task |
-| `envs/agents/furniture.py` | `envs/agents/furniture.py` | wheelchair and bed; no table class until a task needs one |
+| `envs/agents/furniture.py` | `envs/agents/furniture.py` | one subclass per piece: wheelchair, bed, table, bowl |
 | `envs/assets/` | `envs/assets/` | generated from upstream's assets |
 | `core/` | what PyBullet does, and the physics calls in `env.py` | only in the port |
 
@@ -71,8 +79,9 @@ which the tasks, tests and tools read. The same values are on the agents (`env.r
 ## Guidelines
 
 1. **Same name, same role as upstream.** A new file needs a line in the table above saying why.
-2. **A task file holds only its task:** objects, observation, reward, target, success. What two
-   tasks would share goes into `envs/env.py` or `envs/agents/`.
+2. **A task file holds only its task:** objects, observation, reward, target, success. What all
+   tasks would share goes into `envs/env.py` or `envs/agents/`; what a pair of tasks shares and no
+   other (Feeding and Drinking) goes into one module beside them, their base class (`envs/mouth_task.py`).
 3. **A robot file holds data and small overrides.** No task logic: values that depend on the task
    are dictionaries keyed by the task's name (`tool_pos_offset['scratch_itch']`).
 4. **Furniture is a `Furniture` subclass and a tool is a `Tool` subclass.**
@@ -83,16 +92,16 @@ which the tasks, tests and tools read. The same values are on the agents (`env.r
 
 | File | Why it is one file |
 | --- | --- |
-| `envs/env.py` (about 585) | One class, as upstream's `AssistiveEnv`. If it grows with the next tasks, the servo code (`set_servo_gains`, `refresh_servo_damping`) is the first candidate to move to `core/`. |
+| `envs/env.py` (about 640) | One class, as upstream's `AssistiveEnv`. If it grows with the next tasks, the servo code (`set_servo_gains`, `refresh_servo_damping`) is the first candidate to move to `core/`. |
 | `envs/agents/robot.py` (about 560) | The base robot with all three placements (wheelchair IK, TOC base search, mobile base) that upstream's `Robot` also serves. |
-| `envs/assets/build.py` (about 540) | The one generator of every asset; the envs do not import it to run. |
+| `envs/assets/build.py` (about 630) | The one generator of every asset; the envs do not import it to run. |
 
 ## Adding things
 
-### A task (Feeding, say)
+### A task
 
-1. `envs/feeding.py`: `class FeedingEnv(AssistiveMujocoEnv)` with
-   * class attributes `task_name = 'feeding'`, `robot_class`, `tool_class`;
+1. `envs/<task>.py`: `class <Task>Env(AssistiveMujocoEnv)` with
+   * class attributes `task_name`, `robot_class`, `tool_class`;
    * `__init__`: `robot = self.make_robot()`, then `super().__init__(robot=robot,
      task=self.task_name, obs_robot_len=...)` and `self.create_agents()`;
    * the classmethod `build_model(gender)`: `return cls.build_assistive_env(gender)`;
@@ -104,17 +113,24 @@ which the tasks, tests and tools read. The same values are on the agents (`env.r
      `obs, self.reset_info(draws)`;
    * `step`: `self.take_step(action)`, observation, reward terms including
      `self.human_preferences(...)`, `self.render_human()`.
-2. `envs/feeding_envs.py`: one class per robot, setting `robot_class`.
-3. `config.ini`: copy upstream's `[feeding]` section.
+2. `envs/<task>_envs.py`: one class per robot, setting `robot_class`.
+3. `config.ini`: copy upstream's section.
 4. `__init__.py`: register the ids.
-5. A tool and any furniture the task needs (below). The robot files already carry upstream's
-   Feeding offsets, copied and untested.
+5. A tool and any furniture the task needs (below). The robot files carry upstream's offsets for
+   every task; those of a task not yet ported are untested.
 6. `tests/mujoco/envs/`.
 
-Feeding differs from ScratchItch in two more ways. Upstream uses the right arm
-(`feeding_envs.py` `robot_arm`): set `robot_kwargs = {'arm': 'right'}`. And its person moves the
-head, not the right arm: override `make_human` to return `Human(live_joints=...)` with the head
-joints. Neither has been tried in the port.
+What a task may change of the shared set-up, with Feeding and Drinking as the examples:
+
+| Hook or attribute of `AssistiveMujocoEnv` | Use |
+| --- | --- |
+| `robot_kwargs` | which arm (`{'arm': 'right'}`) |
+| `TIME_STEP`, `N_SUBSTEPS` | the physics step; the control step stays 0.1 s |
+| `BULLET_SUBSTEPS`, `MOTOR_GAIN` | upstream's `numSubSteps` and `motor_gains` of the task |
+| `make_human`, `human_tremor_spec`, `_sample_human`, `pose_human` | which of the person's joints move, and the task's own draws |
+| `model_variant`, `build_model(gender, variant)` | a task that needs two models per gender (head welded or live) |
+| `finalize_task_model` | settings of the task's bodies in the compiled model |
+| `human_servo_settings` | a person who takes actions |
 
 `build_assistive_env` and `create_agents` set up the **seated** scene (wheelchair, static person).
 The first lying task (BedBathing, ArmManipulation) has to add the bed case to `envs/env.py`, using
@@ -146,7 +162,7 @@ The first lying task (BedBathing, ArmManipulation) has to add the bed case to `e
 3. The task adds it in `add_task_objects` (`<Class>.add_to_scene(spec)`) and binds it in
    `_resolve_ids`. `env.furniture` is the wheelchair, and only it is closed by `env.close()` and
    kept clear of the arm by the start-pose search (`env.furniture_geoms`): a task with a table
-   has to extend both.
+   extends both, as `FeedingEnv` does.
 
 ## What card #118 renamed
 

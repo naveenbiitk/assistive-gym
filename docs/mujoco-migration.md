@@ -1,7 +1,8 @@
 # Moving Assistive Gym from PyBullet to MuJoCo
 
 Card #67 (research hub `naveenbiitk/research-hub`), first migration step; card #85, the
-switch to upstream physics; card #68, the other five robots (section 9). Owner decision of 2026-12-09: the project moves to MuJoCo. The
+switch to upstream physics; card #68, the other five robots (section 9); card #70, Feeding and Drinking
+(section 10). Owner decision of 2026-12-09: the project moves to MuJoCo. The
 PyBullet package `assistive_gym/` stays untouched as the reference until parity is shown;
 the port lives beside it in `assistive_mujoco/`. Task definitions stay Assistive Gym's, so
 results stay comparable.
@@ -44,6 +45,7 @@ scripts, in `tools/`:
 | `agents/tool.py` | `agents/tool.py` |
 | `agents/furniture.py` | `agents/furniture.py`; the meshes are built by `assets/build.py` |
 | `scratch_itch.py`, `scratch_itch_envs.py` | the same two files |
+| `feeding.py`, `drinking.py` and their `*_envs.py` | the same four files; what the two tasks share is `mouth_task.py` |
 | `human_testing.py` `HumanTestingEnv` | `human_testing.py` |
 | `util.py` (`point_on_capsule` and others) | `util.py` (the rest when a task needs it) |
 | `assistive_gym/__init__.py` (registration) | `assistive_mujoco/__init__.py` (namespace `assistive_mujoco/`, version `-v0`) |
@@ -760,10 +762,10 @@ parity bound since card #102 (difference 2): the coupled servos differ from upst
 * The robots' second arm (PR2 and Baxter use the left arm, as upstream's ScratchItch does; the
   other arm is frozen in upstream's pose), the Stretch's gripper and head, and the placements
   of the other tasks (their offsets are copied but untested): with those tasks.
-* Other tasks (Feeding, Drinking: #70; BedBathing, ArmManipulation: #71; Dressing on
-  MuJoCo flex: #72); food particles and cloth with them.
-* Cooperative `*Human` envs: the controllable human exists (#69), the cooperative envs and
-  their training do not (SB3 is single-agent anyway).
+* Other tasks (BedBathing, ArmManipulation: #71; Dressing on MuJoCo flex: #72); cloth with
+  Dressing. Feeding and Drinking are ported (section 10).
+* Cooperative `*Human` envs: Feeding's and Drinking's exist (section 10), ScratchItch's does
+  not; none has been trained (SB3 is single-agent).
 * Rendering is ported (card #82, `docs/mujoco-rendering.md`); camera observations and depth
   images (the reference's `setup_camera`, `get_camera_image_depth`) are not.
 * GPU backends (MJX, Warp): later, behind `core/sim.py`.
@@ -938,3 +940,45 @@ arms; peak force on the person (step ends / substeps) Jaco 17.9 / 47.7 N, Panda 
 for the others; joints at most 0.0089 rad past a limit (Panda); the Stretch's base within 3.7 mm of
 its height; under zero actions with `condim 1` its base moves at most 0.2 mm and its lift sags
 0.4 mm. The new robots still have no upstream arm-response reference.
+
+## 10. Feeding and Drinking (card #70)
+
+`Feeding<Robot>-v0` and `Drinking<Robot>-v0` for Jaco, PR2, Baxter, Sawyer, Stretch and Panda, and
+the cooperative `...<Robot>Human-v0` of each (24 ids). The specification is upstream `fb799c3`'s
+`envs/feeding.py` and `envs/drinking.py`.
+
+**Same as upstream.** Tools (the spoon and the cup, from upstream's meshes: mass 1 kg, Bullet's
+inertia, convex parts with Bullet's 1 mm margin), table and bowl, 8 food or 64 water spheres of
+radius 5 mm and 1 g under gravity, the person's head (neck and head x, y, z drawn at +-30 degrees,
+tremor +-20 degrees, controllable in the `Human` envs), the start-pose search with the mouth as a
+goal, observation, reward terms and weights, particle counting (within 3 cm of the mouth: rewarded
+and removed; more than 10 cm from the tool: penalised once; touching the person: penalised once;
+water inside the cup is neither), success at 75 % of the particles, 200 steps, the settle at reset
+(0.5 s food, 1 s water).
+
+**Differences, with the reason.**
+
+1. **Feeding's physics step is 0.01 s, upstream's 0.02 s.** At 0.02 s a piece of food left the
+   spoon during reset on most seeds. The motors' rate and force and the 0.1 s control step are
+   upstream's.
+2. **Drinking's `numSubSteps=4` is emulated, not only reproduced as a smaller step.** Probes on
+   upstream's engine (hub `experiments/files/2026-12-10-card70-upstream-ref/bullet_probes.json`):
+   with four sub-steps a position motor acts with four times the rate and may use four times its
+   force limit, and `getContactPoints` reports a quarter of the true force. The port's servos get
+   both factors, and observation, reward and `info['total_force_on_human']` use the quarter
+   reading (`REPORTED_FORCE_SCALE`), so they stay comparable with upstream's.
+   `info['total_force_on_human_newtons']` is the true force.
+3. **Water has no friction** (`condim` 1, three translation joints per drop; upstream 0.25), for
+   speed: with free bodies and friction the 64 drops dominate the constraint solve. Food keeps
+   0.25.
+4. **Particle contacts** have priority 1, `solref` (2 time steps, 1) and card #81's `solimp`.
+5. **An eaten particle** goes 1–2 km away, as upstream's, and also loses collisions and weight:
+   MuJoCo's floor plane is infinite and would catch it.
+6. **PyBullet's default velocity damping** on bodies is not emulated; its effect was not measured.
+7. **Cooperative interface.** `action_space` is one Box (the robot's actions, then the head's
+   four) and `step` also takes upstream's `{'robot', 'human'}` dict; the observation is a `Dict`
+   with the same two keys; the reward, which upstream gives to both, is one float.
+8. **Spills** are tested by centre distance first, then `mj_geomDistance`: the same 10 cm rule.
+
+TBD-CHECKS
+

@@ -1,0 +1,1830 @@
+[
+ {
+  "task": "feeding",
+  "case": "mouth",
+  "seed": 0,
+  "gender": "female",
+  "placed": [
+   {
+    "index": 0,
+    "frame": "target",
+    "offset": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "velocity": [
+     0.0,
+     0.3,
+     0.0
+    ],
+    "world": [
+     0.0127741164,
+     -0.0701881573,
+     1.13844156
+    ],
+    "touches_human": true,
+    "tool_gap": 0.2,
+    "target_distance": 2.6531900582261905e-09
+   },
+   {
+    "index": 1,
+    "frame": "target",
+    "offset": [
+     0.0,
+     -0.029,
+     0.0
+    ],
+    "velocity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "world": [
+     0.0127741164,
+     -0.0991881573,
+     1.13844156
+    ],
+    "touches_human": false,
+    "tool_gap": 0.2,
+    "target_distance": 0.02900000003958218
+   },
+   {
+    "index": 2,
+    "frame": "target",
+    "offset": [
+     0.0,
+     -0.031,
+     0.0
+    ],
+    "velocity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "world": [
+     0.0127741164,
+     -0.101188157,
+     1.13844156
+    ],
+    "touches_human": false,
+    "tool_gap": 0.2,
+    "target_distance": 0.030999999739582177
+   },
+   {
+    "index": 3,
+    "frame": "target",
+    "offset": [
+     0.0,
+     -0.06,
+     0.0
+    ],
+    "velocity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "world": [
+     0.0127741164,
+     -0.130188157,
+     1.13844156
+    ],
+    "touches_human": false,
+    "tool_gap": 0.2,
+    "target_distance": 0.059999999739582116
+   },
+   {
+    "index": 4,
+    "frame": "target",
+    "offset": [
+     0.02,
+     -0.02,
+     0.0
+    ],
+    "velocity": [
+     0.1,
+     0.0,
+     0.2
+    ],
+    "world": [
+     0.0327741164,
+     -0.0901881573,
+     1.13844156
+    ],
+    "touches_human": false,
+    "tool_gap": 0.2,
+    "target_distance": 0.028284271303981756
+   }
+  ],
+  "reward": 50.0,
+  "velocities": [
+   0.3,
+   0.0,
+   0.223606798
+  ],
+  "hit": -1.0,
+  "success_added": 3,
+  "removed": [
+   0,
+   1,
+   2,
+   3,
+   4
+  ],
+  "inactive": [
+   0,
+   1,
+   4
+  ]
+ },
+ {
+  "task": "feeding",
+  "case": "spill",
+  "seed": 0,
+  "gender": "female",
+  "placed": [
+   {
+    "index": 0,
+    "frame": "world",
+    "offset": [
+     1.0,
+     -1.0,
+     0.005
+    ],
+    "velocity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "world": [
+     1.0,
+     -1.0,
+     0.005
+    ],
+    "touches_human": false,
+    "tool_gap": 0.2,
+    "target_distance": 1.7674430073347727
+   },
+   {
+    "index": 1,
+    "frame": "world",
+    "offset": [
+     -1.0,
+     1.0,
+     0.3
+    ],
+    "velocity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "world": [
+     -1.0,
+     1.0,
+     0.3
+    ],
+    "touches_human": false,
+    "tool_gap": 0.2,
+    "target_distance": 1.6952871015529596
+   },
+   {
+    "index": 2,
+    "frame": "tool",
+    "offset": [
+     0.0,
+     0.0,
+     0.5
+    ],
+    "velocity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "world": [
+     -0.127136439,
+     -1.0110743,
+     1.2322042
+    ],
+    "touches_human": false,
+    "tool_gap": 0.2,
+    "target_distance": 0.9558415816769835
+   },
+   {
+    "index": 3,
+    "frame": "tool",
+    "offset": [
+     0.3,
+     0.0,
+     0.0
+    ],
+    "velocity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "world": [
+     0.173355535,
+     -0.513932943,
+     1.18165636
+    ],
+    "touches_human": false,
+    "tool_gap": 0.2,
+    "target_distance": 0.4738811513379621
+   }
+  ],
+  "reward": -20.0,
+  "velocities": [],
+  "hit": 0.0,
+  "success_added": 0,
+  "removed": [
+   0,
+   1,
+   2,
+   3
+  ],
+  "inactive": []
+ },
+ {
+  "task": "feeding",
+  "case": "hit",
+  "seed": 0,
+  "gender": "female",
+  "placed": [
+   {
+    "index": 0,
+    "frame": "head",
+    "offset": [
+     0.0,
+     -0.09,
+     -0.03
+    ],
+    "velocity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "world": [
+     0.0160489157,
+     -0.0574998036,
+     1.0790422
+    ],
+    "touches_human": false,
+    "tool_gap": 0.2,
+    "target_distance": 0.0608276492465807
+   },
+   {
+    "index": 1,
+    "frame": "head",
+    "offset": [
+     0.088,
+     0.0,
+     0.03
+    ],
+    "velocity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "world": [
+     0.0843012482,
+     0.0416462198,
+     1.14943886
+    ],
+    "touches_human": false,
+    "tool_gap": 0.2,
+    "target_distance": 0.13320660280461244
+   },
+   {
+    "index": 2,
+    "frame": "world",
+    "offset": [
+     0.09,
+     -0.15,
+     0.66
+    ],
+    "velocity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "world": [
+     0.09,
+     -0.15,
+     0.66
+    ],
+    "touches_human": false,
+    "tool_gap": 0.2,
+    "target_distance": 0.49116198572260317
+   },
+   {
+    "index": 3,
+    "frame": "world",
+    "offset": [
+     0.0,
+     -0.12,
+     1.0
+    ],
+    "velocity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "world": [
+     0.0,
+     -0.12,
+     1.0
+    ],
+    "touches_human": false,
+    "tool_gap": 0.2,
+    "target_distance": 0.14768366191144225
+   }
+  ],
+  "reward": -20.0,
+  "velocities": [],
+  "hit": 0.0,
+  "success_added": 0,
+  "removed": [
+   0,
+   1,
+   2,
+   3
+  ],
+  "inactive": []
+ },
+ {
+  "task": "feeding",
+  "case": "mouth_and_face",
+  "seed": 0,
+  "gender": "female",
+  "placed": [
+   {
+    "index": 0,
+    "frame": "target",
+    "offset": [
+     0.0,
+     0.012,
+     0.0
+    ],
+    "velocity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "world": [
+     0.0127741164,
+     -0.0581881573,
+     1.13844156
+    ],
+    "touches_human": true,
+    "tool_gap": 0.2,
+    "target_distance": 0.01199999996041823
+   },
+   {
+    "index": 1,
+    "frame": "target",
+    "offset": [
+     0.0,
+     0.02,
+     0.0
+    ],
+    "velocity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "world": [
+     0.0127741164,
+     -0.0501881573,
+     1.13844156
+    ],
+    "touches_human": true,
+    "tool_gap": 0.2,
+    "target_distance": 0.019999999960418114
+   },
+   {
+    "index": 2,
+    "frame": "target",
+    "offset": [
+     0.0,
+     0.027,
+     0.0
+    ],
+    "velocity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "world": [
+     0.0127741164,
+     -0.0431881573,
+     1.13844156
+    ],
+    "touches_human": true,
+    "tool_gap": 0.2,
+    "target_distance": 0.026999999960418065
+   }
+  ],
+  "reward": 60.0,
+  "velocities": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "hit": -3.0,
+  "success_added": 3,
+  "removed": [
+   0,
+   1,
+   2
+  ],
+  "inactive": [
+   0,
+   1,
+   2
+  ]
+ },
+ {
+  "task": "feeding",
+  "case": "settled",
+  "seed": 0,
+  "gender": "female",
+  "placed": [],
+  "reward": 0.0,
+  "velocities": [],
+  "hit": 0.0,
+  "success_added": 0,
+  "removed": [],
+  "inactive": []
+ },
+ {
+  "task": "feeding",
+  "case": "mouth",
+  "seed": 1,
+  "gender": "male",
+  "placed": [
+   {
+    "index": 0,
+    "frame": "target",
+    "offset": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "velocity": [
+     0.0,
+     0.3,
+     0.0
+    ],
+    "world": [
+     -0.0533111133,
+     -0.0656259656,
+     1.21033716
+    ],
+    "touches_human": true,
+    "tool_gap": 0.2,
+    "target_distance": 2.0180795102012516e-09
+   },
+   {
+    "index": 1,
+    "frame": "target",
+    "offset": [
+     0.0,
+     -0.029,
+     0.0
+    ],
+    "velocity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "world": [
+     -0.0533111133,
+     -0.0946259656,
+     1.21033716
+    ],
+    "touches_human": false,
+    "tool_gap": 0.2,
+    "target_distance": 0.02900000000475471
+   },
+   {
+    "index": 2,
+    "frame": "target",
+    "offset": [
+     0.0,
+     -0.031,
+     0.0
+    ],
+    "velocity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "world": [
+     -0.0533111133,
+     -0.0966259656,
+     1.21033716
+    ],
+    "touches_human": false,
+    "tool_gap": 0.2,
+    "target_distance": 0.031000000004754707
+   },
+   {
+    "index": 3,
+    "frame": "target",
+    "offset": [
+     0.0,
+     -0.06,
+     0.0
+    ],
+    "velocity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "world": [
+     -0.0533111133,
+     -0.125625966,
+     1.21033716
+    ],
+    "touches_human": false,
+    "tool_gap": 0.2,
+    "target_distance": 0.06000000040475468
+   },
+   {
+    "index": 4,
+    "frame": "target",
+    "offset": [
+     0.02,
+     -0.02,
+     0.0
+    ],
+    "velocity": [
+     0.1,
+     0.0,
+     0.2
+    ],
+    "world": [
+     -0.0333111133,
+     -0.0856259656,
+     1.21033716
+    ],
+    "touches_human": false,
+    "tool_gap": 0.2,
+    "target_distance": 0.028284271228293457
+   }
+  ],
+  "reward": 50.0,
+  "velocities": [
+   0.3,
+   0.0,
+   0.223606798
+  ],
+  "hit": -1.0,
+  "success_added": 3,
+  "removed": [
+   0,
+   1,
+   2,
+   3,
+   4
+  ],
+  "inactive": [
+   0,
+   1,
+   4
+  ]
+ },
+ {
+  "task": "feeding",
+  "case": "spill",
+  "seed": 1,
+  "gender": "male",
+  "placed": [
+   {
+    "index": 0,
+    "frame": "world",
+    "offset": [
+     1.0,
+     -1.0,
+     0.005
+    ],
+    "velocity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "world": [
+     1.0,
+     -1.0,
+     0.005
+    ],
+    "touches_human": false,
+    "tool_gap": 0.2,
+    "target_distance": 1.8534715567402587
+   },
+   {
+    "index": 1,
+    "frame": "world",
+    "offset": [
+     -1.0,
+     1.0,
+     0.3
+    ],
+    "velocity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "world": [
+     -1.0,
+     1.0,
+     0.3
+    ],
+    "touches_human": false,
+    "tool_gap": 0.2,
+    "target_distance": 1.6912989964412195
+   },
+   {
+    "index": 2,
+    "frame": "tool",
+    "offset": [
+     0.0,
+     0.0,
+     0.5
+    ],
+    "velocity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "world": [
+     -0.149601072,
+     -1.06242824,
+     1.17467582
+    ],
+    "touches_human": false,
+    "tool_gap": 0.2,
+    "target_distance": 1.0020769739523945
+   },
+   {
+    "index": 3,
+    "frame": "tool",
+    "offset": [
+     0.3,
+     0.0,
+     0.0
+    ],
+    "velocity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "world": [
+     0.151852876,
+     -0.565583229,
+     1.12702572
+    ],
+    "touches_human": false,
+    "tool_gap": 0.2,
+    "target_distance": 0.5468000768971018
+   }
+  ],
+  "reward": -20.0,
+  "velocities": [],
+  "hit": 0.0,
+  "success_added": 0,
+  "removed": [
+   0,
+   1,
+   2,
+   3
+  ],
+  "inactive": []
+ },
+ {
+  "task": "feeding",
+  "case": "hit",
+  "seed": 1,
+  "gender": "male",
+  "placed": [
+   {
+    "index": 0,
+    "frame": "head",
+    "offset": [
+     0.0,
+     -0.09,
+     -0.03
+    ],
+    "velocity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "world": [
+     -0.0238979608,
+     -0.0586914197,
+     1.15477836
+    ],
+    "touches_human": false,
+    "tool_gap": 0.2,
+    "target_distance": 0.0632455685921371
+   },
+   {
+    "index": 1,
+    "frame": "head",
+    "offset": [
+     0.088,
+     0.0,
+     0.03
+    ],
+    "velocity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "world": [
+     0.0638378114,
+     0.00604167394,
+     1.24170399
+    ],
+    "touches_human": false,
+    "tool_gap": 0.2,
+    "target_distance": 0.1408687296922856
+   },
+   {
+    "index": 2,
+    "frame": "world",
+    "offset": [
+     0.09,
+     -0.15,
+     0.66
+    ],
+    "velocity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "world": [
+     0.09,
+     -0.15,
+     0.66
+    ],
+    "touches_human": false,
+    "tool_gap": 0.2,
+    "target_distance": 0.5749156849188568
+   },
+   {
+    "index": 3,
+    "frame": "world",
+    "offset": [
+     0.0,
+     -0.12,
+     1.0
+    ],
+    "velocity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "world": [
+     0.0,
+     -0.12,
+     1.0
+    ],
+    "touches_human": false,
+    "tool_gap": 0.2,
+    "target_distance": 0.22369696497952132
+   }
+  ],
+  "reward": -20.0,
+  "velocities": [],
+  "hit": 0.0,
+  "success_added": 0,
+  "removed": [
+   0,
+   1,
+   2,
+   3
+  ],
+  "inactive": []
+ },
+ {
+  "task": "feeding",
+  "case": "mouth_and_face",
+  "seed": 1,
+  "gender": "male",
+  "placed": [
+   {
+    "index": 0,
+    "frame": "target",
+    "offset": [
+     0.0,
+     0.012,
+     0.0
+    ],
+    "velocity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "world": [
+     -0.0533111133,
+     -0.0536259656,
+     1.21033716
+    ],
+    "touches_human": true,
+    "tool_gap": 0.2,
+    "target_distance": 0.011999999995245533
+   },
+   {
+    "index": 1,
+    "frame": "target",
+    "offset": [
+     0.0,
+     0.02,
+     0.0
+    ],
+    "velocity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "world": [
+     -0.0533111133,
+     -0.0456259656,
+     1.21033716
+    ],
+    "touches_human": true,
+    "tool_gap": 0.2,
+    "target_distance": 0.019999999995245463
+   },
+   {
+    "index": 2,
+    "frame": "target",
+    "offset": [
+     0.0,
+     0.027,
+     0.0
+    ],
+    "velocity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "world": [
+     -0.0533111133,
+     -0.0386259656,
+     1.21033716
+    ],
+    "touches_human": true,
+    "tool_gap": 0.2,
+    "target_distance": 0.02699999999524544
+   }
+  ],
+  "reward": 60.0,
+  "velocities": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "hit": -3.0,
+  "success_added": 3,
+  "removed": [
+   0,
+   1,
+   2
+  ],
+  "inactive": [
+   0,
+   1,
+   2
+  ]
+ },
+ {
+  "task": "feeding",
+  "case": "settled",
+  "seed": 1,
+  "gender": "male",
+  "placed": [],
+  "reward": 0.0,
+  "velocities": [],
+  "hit": 0.0,
+  "success_added": 0,
+  "removed": [],
+  "inactive": []
+ },
+ {
+  "task": "drinking",
+  "case": "mouth",
+  "seed": 0,
+  "gender": "female",
+  "placed": [
+   {
+    "index": 0,
+    "frame": "target",
+    "offset": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "velocity": [
+     0.0,
+     0.3,
+     0.0
+    ],
+    "world": [
+     0.0127741164,
+     -0.0701881573,
+     1.13844156
+    ],
+    "touches_human": true,
+    "tool_gap": 0.2,
+    "target_distance": 2.6531900582261905e-09
+   },
+   {
+    "index": 1,
+    "frame": "target",
+    "offset": [
+     0.0,
+     -0.029,
+     0.0
+    ],
+    "velocity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "world": [
+     0.0127741164,
+     -0.0991881573,
+     1.13844156
+    ],
+    "touches_human": false,
+    "tool_gap": 0.2,
+    "target_distance": 0.02900000003958218
+   },
+   {
+    "index": 2,
+    "frame": "target",
+    "offset": [
+     0.0,
+     -0.031,
+     0.0
+    ],
+    "velocity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "world": [
+     0.0127741164,
+     -0.101188157,
+     1.13844156
+    ],
+    "touches_human": false,
+    "tool_gap": 0.2,
+    "target_distance": 0.030999999739582177
+   },
+   {
+    "index": 3,
+    "frame": "target",
+    "offset": [
+     0.0,
+     -0.06,
+     0.0
+    ],
+    "velocity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "world": [
+     0.0127741164,
+     -0.130188157,
+     1.13844156
+    ],
+    "touches_human": false,
+    "tool_gap": 0.2,
+    "target_distance": 0.059999999739582116
+   },
+   {
+    "index": 4,
+    "frame": "target",
+    "offset": [
+     0.02,
+     -0.02,
+     0.0
+    ],
+    "velocity": [
+     0.1,
+     0.0,
+     0.2
+    ],
+    "world": [
+     0.0327741164,
+     -0.0901881573,
+     1.13844156
+    ],
+    "touches_human": false,
+    "tool_gap": 0.2,
+    "target_distance": 0.028284271303981756
+   }
+  ],
+  "reward": 28.0,
+  "velocities": [
+   0.3,
+   0.0,
+   0.223606798
+  ],
+  "hit": -1.0,
+  "success_added": 3,
+  "removed": [
+   0,
+   1,
+   2,
+   3,
+   4
+  ],
+  "inactive": [
+   0,
+   1,
+   4
+  ]
+ },
+ {
+  "task": "drinking",
+  "case": "spill",
+  "seed": 0,
+  "gender": "female",
+  "placed": [
+   {
+    "index": 0,
+    "frame": "world",
+    "offset": [
+     1.0,
+     -1.0,
+     0.005
+    ],
+    "velocity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "world": [
+     1.0,
+     -1.0,
+     0.005
+    ],
+    "touches_human": false,
+    "tool_gap": 0.2,
+    "target_distance": 1.7674430073347727
+   },
+   {
+    "index": 1,
+    "frame": "world",
+    "offset": [
+     -1.0,
+     1.0,
+     0.3
+    ],
+    "velocity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "world": [
+     -1.0,
+     1.0,
+     0.3
+    ],
+    "touches_human": false,
+    "tool_gap": 0.2,
+    "target_distance": 1.6952871015529596
+   },
+   {
+    "index": 2,
+    "frame": "tool",
+    "offset": [
+     0.0,
+     0.0,
+     0.5
+    ],
+    "velocity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "world": [
+     -0.210133374,
+     -0.969511449,
+     1.10249794
+    ],
+    "touches_human": false,
+    "tool_gap": 0.2,
+    "target_distance": 0.9272335608319766
+   },
+   {
+    "index": 3,
+    "frame": "tool",
+    "offset": [
+     0.3,
+     0.0,
+     0.0
+    ],
+    "velocity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "world": [
+     0.0898172855,
+     -0.469501555,
+     1.0980556
+    ],
+    "touches_human": false,
+    "tool_gap": 0.2,
+    "target_distance": 0.4086781930870478
+   }
+  ],
+  "reward": -4.0,
+  "velocities": [],
+  "hit": 0.0,
+  "success_added": 0,
+  "removed": [
+   0,
+   1,
+   2,
+   3
+  ],
+  "inactive": []
+ },
+ {
+  "task": "drinking",
+  "case": "hit",
+  "seed": 0,
+  "gender": "female",
+  "placed": [
+   {
+    "index": 0,
+    "frame": "head",
+    "offset": [
+     0.0,
+     -0.09,
+     -0.03
+    ],
+    "velocity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "world": [
+     0.0160489157,
+     -0.0574998036,
+     1.0790422
+    ],
+    "touches_human": false,
+    "tool_gap": 0.2,
+    "target_distance": 0.0608276492465807
+   },
+   {
+    "index": 1,
+    "frame": "head",
+    "offset": [
+     0.088,
+     0.0,
+     0.03
+    ],
+    "velocity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "world": [
+     0.0843012482,
+     0.0416462198,
+     1.14943886
+    ],
+    "touches_human": false,
+    "tool_gap": 0.2,
+    "target_distance": 0.13320660280461244
+   },
+   {
+    "index": 2,
+    "frame": "world",
+    "offset": [
+     0.09,
+     -0.15,
+     0.66
+    ],
+    "velocity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "world": [
+     0.09,
+     -0.15,
+     0.66
+    ],
+    "touches_human": false,
+    "tool_gap": 0.2,
+    "target_distance": 0.49116198572260317
+   },
+   {
+    "index": 3,
+    "frame": "world",
+    "offset": [
+     0.0,
+     -0.12,
+     1.0
+    ],
+    "velocity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "world": [
+     0.0,
+     -0.12,
+     1.0
+    ],
+    "touches_human": false,
+    "tool_gap": 0.2,
+    "target_distance": 0.14768366191144225
+   }
+  ],
+  "reward": -4.0,
+  "velocities": [],
+  "hit": 0.0,
+  "success_added": 0,
+  "removed": [
+   0,
+   1,
+   2,
+   3
+  ],
+  "inactive": []
+ },
+ {
+  "task": "drinking",
+  "case": "mouth_and_face",
+  "seed": 0,
+  "gender": "female",
+  "placed": [
+   {
+    "index": 0,
+    "frame": "target",
+    "offset": [
+     0.0,
+     0.012,
+     0.0
+    ],
+    "velocity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "world": [
+     0.0127741164,
+     -0.0581881573,
+     1.13844156
+    ],
+    "touches_human": true,
+    "tool_gap": 0.2,
+    "target_distance": 0.01199999996041823
+   },
+   {
+    "index": 1,
+    "frame": "target",
+    "offset": [
+     0.0,
+     0.02,
+     0.0
+    ],
+    "velocity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "world": [
+     0.0127741164,
+     -0.0501881573,
+     1.13844156
+    ],
+    "touches_human": true,
+    "tool_gap": 0.2,
+    "target_distance": 0.019999999960418114
+   },
+   {
+    "index": 2,
+    "frame": "target",
+    "offset": [
+     0.0,
+     0.027,
+     0.0
+    ],
+    "velocity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "world": [
+     0.0127741164,
+     -0.0431881573,
+     1.13844156
+    ],
+    "touches_human": true,
+    "tool_gap": 0.2,
+    "target_distance": 0.026999999960418065
+   }
+  ],
+  "reward": 30.0,
+  "velocities": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "hit": -3.0,
+  "success_added": 3,
+  "removed": [
+   0,
+   1,
+   2
+  ],
+  "inactive": [
+   0,
+   1,
+   2
+  ]
+ },
+ {
+  "task": "drinking",
+  "case": "settled",
+  "seed": 0,
+  "gender": "female",
+  "placed": [],
+  "reward": 0.0,
+  "velocities": [],
+  "hit": 0.0,
+  "success_added": 0,
+  "removed": [],
+  "inactive": []
+ },
+ {
+  "task": "drinking",
+  "case": "mouth",
+  "seed": 1,
+  "gender": "male",
+  "placed": [
+   {
+    "index": 0,
+    "frame": "target",
+    "offset": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "velocity": [
+     0.0,
+     0.3,
+     0.0
+    ],
+    "world": [
+     -0.0533111133,
+     -0.0656259656,
+     1.21033716
+    ],
+    "touches_human": true,
+    "tool_gap": 0.2,
+    "target_distance": 2.0180795102012516e-09
+   },
+   {
+    "index": 1,
+    "frame": "target",
+    "offset": [
+     0.0,
+     -0.029,
+     0.0
+    ],
+    "velocity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "world": [
+     -0.0533111133,
+     -0.0946259656,
+     1.21033716
+    ],
+    "touches_human": false,
+    "tool_gap": 0.2,
+    "target_distance": 0.02900000000475471
+   },
+   {
+    "index": 2,
+    "frame": "target",
+    "offset": [
+     0.0,
+     -0.031,
+     0.0
+    ],
+    "velocity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "world": [
+     -0.0533111133,
+     -0.0966259656,
+     1.21033716
+    ],
+    "touches_human": false,
+    "tool_gap": 0.2,
+    "target_distance": 0.031000000004754707
+   },
+   {
+    "index": 3,
+    "frame": "target",
+    "offset": [
+     0.0,
+     -0.06,
+     0.0
+    ],
+    "velocity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "world": [
+     -0.0533111133,
+     -0.125625966,
+     1.21033716
+    ],
+    "touches_human": false,
+    "tool_gap": 0.2,
+    "target_distance": 0.06000000040475468
+   },
+   {
+    "index": 4,
+    "frame": "target",
+    "offset": [
+     0.02,
+     -0.02,
+     0.0
+    ],
+    "velocity": [
+     0.1,
+     0.0,
+     0.2
+    ],
+    "world": [
+     -0.0333111133,
+     -0.0856259656,
+     1.21033716
+    ],
+    "touches_human": false,
+    "tool_gap": 0.2,
+    "target_distance": 0.028284271228293457
+   }
+  ],
+  "reward": 28.0,
+  "velocities": [
+   0.3,
+   0.0,
+   0.223606798
+  ],
+  "hit": -1.0,
+  "success_added": 3,
+  "removed": [
+   0,
+   1,
+   2,
+   3,
+   4
+  ],
+  "inactive": [
+   0,
+   1,
+   4
+  ]
+ },
+ {
+  "task": "drinking",
+  "case": "spill",
+  "seed": 1,
+  "gender": "male",
+  "placed": [
+   {
+    "index": 0,
+    "frame": "world",
+    "offset": [
+     1.0,
+     -1.0,
+     0.005
+    ],
+    "velocity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "world": [
+     1.0,
+     -1.0,
+     0.005
+    ],
+    "touches_human": false,
+    "tool_gap": 0.2,
+    "target_distance": 1.8534715567402587
+   },
+   {
+    "index": 1,
+    "frame": "world",
+    "offset": [
+     -1.0,
+     1.0,
+     0.3
+    ],
+    "velocity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "world": [
+     -1.0,
+     1.0,
+     0.3
+    ],
+    "touches_human": false,
+    "tool_gap": 0.2,
+    "target_distance": 1.6912989964412195
+   },
+   {
+    "index": 2,
+    "frame": "tool",
+    "offset": [
+     0.0,
+     0.0,
+     0.5
+    ],
+    "velocity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "world": [
+     -0.234147981,
+     -1.02092206,
+     1.03924704
+    ],
+    "touches_human": false,
+    "tool_gap": 0.2,
+    "target_distance": 0.9872002991126585
+   },
+   {
+    "index": 3,
+    "frame": "tool",
+    "offset": [
+     0.3,
+     0.0,
+     0.0
+    ],
+    "velocity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "world": [
+     0.0676929504,
+     -0.522031307,
+     1.03954077
+    ],
+    "touches_human": false,
+    "tool_gap": 0.2,
+    "target_distance": 0.5021147544270123
+   }
+  ],
+  "reward": -4.0,
+  "velocities": [],
+  "hit": 0.0,
+  "success_added": 0,
+  "removed": [
+   0,
+   1,
+   2,
+   3
+  ],
+  "inactive": []
+ },
+ {
+  "task": "drinking",
+  "case": "hit",
+  "seed": 1,
+  "gender": "male",
+  "placed": [
+   {
+    "index": 0,
+    "frame": "head",
+    "offset": [
+     0.0,
+     -0.09,
+     -0.03
+    ],
+    "velocity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "world": [
+     -0.0238979608,
+     -0.0586914197,
+     1.15477836
+    ],
+    "touches_human": false,
+    "tool_gap": 0.2,
+    "target_distance": 0.0632455685921371
+   },
+   {
+    "index": 1,
+    "frame": "head",
+    "offset": [
+     0.088,
+     0.0,
+     0.03
+    ],
+    "velocity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "world": [
+     0.0638378114,
+     0.00604167394,
+     1.24170399
+    ],
+    "touches_human": false,
+    "tool_gap": 0.2,
+    "target_distance": 0.1408687296922856
+   },
+   {
+    "index": 2,
+    "frame": "world",
+    "offset": [
+     0.09,
+     -0.15,
+     0.66
+    ],
+    "velocity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "world": [
+     0.09,
+     -0.15,
+     0.66
+    ],
+    "touches_human": false,
+    "tool_gap": 0.2,
+    "target_distance": 0.5749156849188568
+   },
+   {
+    "index": 3,
+    "frame": "world",
+    "offset": [
+     0.0,
+     -0.12,
+     1.0
+    ],
+    "velocity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "world": [
+     0.0,
+     -0.12,
+     1.0
+    ],
+    "touches_human": false,
+    "tool_gap": 0.2,
+    "target_distance": 0.22369696497952132
+   }
+  ],
+  "reward": -4.0,
+  "velocities": [],
+  "hit": 0.0,
+  "success_added": 0,
+  "removed": [
+   0,
+   1,
+   2,
+   3
+  ],
+  "inactive": []
+ },
+ {
+  "task": "drinking",
+  "case": "mouth_and_face",
+  "seed": 1,
+  "gender": "male",
+  "placed": [
+   {
+    "index": 0,
+    "frame": "target",
+    "offset": [
+     0.0,
+     0.012,
+     0.0
+    ],
+    "velocity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "world": [
+     -0.0533111133,
+     -0.0536259656,
+     1.21033716
+    ],
+    "touches_human": true,
+    "tool_gap": 0.2,
+    "target_distance": 0.011999999995245533
+   },
+   {
+    "index": 1,
+    "frame": "target",
+    "offset": [
+     0.0,
+     0.02,
+     0.0
+    ],
+    "velocity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "world": [
+     -0.0533111133,
+     -0.0456259656,
+     1.21033716
+    ],
+    "touches_human": true,
+    "tool_gap": 0.2,
+    "target_distance": 0.019999999995245463
+   },
+   {
+    "index": 2,
+    "frame": "target",
+    "offset": [
+     0.0,
+     0.027,
+     0.0
+    ],
+    "velocity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "world": [
+     -0.0533111133,
+     -0.0386259656,
+     1.21033716
+    ],
+    "touches_human": true,
+    "tool_gap": 0.2,
+    "target_distance": 0.02699999999524544
+   }
+  ],
+  "reward": 30.0,
+  "velocities": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "hit": -3.0,
+  "success_added": 3,
+  "removed": [
+   0,
+   1,
+   2
+  ],
+  "inactive": [
+   0,
+   1,
+   2
+  ]
+ },
+ {
+  "task": "drinking",
+  "case": "settled",
+  "seed": 1,
+  "gender": "male",
+  "placed": [],
+  "reward": 0.0,
+  "velocities": [],
+  "hit": 0.0,
+  "success_added": 0,
+  "removed": [],
+  "inactive": []
+ }
+]

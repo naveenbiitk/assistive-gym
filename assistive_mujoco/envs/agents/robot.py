@@ -458,7 +458,7 @@ class Robot(Agent):
         q = self.sim.data.qpos[self.qadr]
         return jlwki(jac, joint_limited_weighting(q, self.jlw_lower, self.jlw_upper))
 
-    def position_robot_toc(self, rng, task: str, ik, goals):
+    def position_robot_toc(self, rng, task: str, ik, goals, n_start: int = 1):
         """Upstream ``Robot.position_robot_toc`` for one arm (``init_robot_pose``'s arguments:
         attempts 50, one IK solve of 100 iterations per goal, success threshold 0.03, right_side,
         base yaw 0 +- 30 degrees). Each attempt draws a base pose around the task's offset, solves
@@ -468,7 +468,9 @@ class Robot(Agent):
         Upstream keeps drawing until one base pose counts; the port stops after TOC_EXTRA_ATTEMPTS
         more. Returns (base_pos, base_quat, q_start, goals reached, attempts) or None. The fork also
         drops a base pose whose start pose makes the robot penetrate itself
-        (:meth:`self_penetration`)."""
+        (:meth:`self_penetration`). The first ``n_start`` goals are upstream's ``start_pos_orient``:
+        missing any of them drops the base pose (Feeding and Drinking: the start pose and the
+        mouth)."""
         offset = np.array(self.toc_base_pos_offset[task], dtype=np.float64)
         best, attempts = None, 0
         while attempts < TOC_ATTEMPTS or (best is None and attempts < TOC_ATTEMPTS + TOC_EXTRA_ATTEMPTS):
@@ -489,8 +491,8 @@ class Robot(Agent):
                     manipulability += self.jlwki_of_pose()
                     if j == 0:
                         q_start = q.copy()
-                elif j == 0:
-                    reached = -1   # the start pose cannot be reached from this base
+                elif j < n_start:
+                    reached = -1   # a start goal cannot be reached from this base
                     break
             if reached > 0 and (best is None or (reached, manipulability) > (best[3], best[4])):
                 best = (base_pos, base_quat, q_start, reached, manipulability)
@@ -498,14 +500,15 @@ class Robot(Agent):
             return None
         return best[0], best[1], best[2], best[3], attempts
 
-    def toc_initial_pose(self, rng, task: str, ik, goals, clearance_fn, max_samples: int, clearance: float):
+    def toc_initial_pose(self, rng, task: str, ik, goals, clearance_fn, max_samples: int, clearance: float,
+                         n_start: int = 1):
         """``init_robot_pose`` for the PR2, Baxter and Sawyer: the TOC base search, then the clearance
         test; up to ``max_samples`` searches (the fork's card #44 rule; upstream 3 and then keeps the
         last), else :class:`InitialPoseError`. Returns (samples, goals reached, attempts of the
         search). ``clearance`` is only for the message."""
         m, d = self.sim.model, self.sim.data
         for sample in range(1, max_samples + 1):
-            found = self.position_robot_toc(rng, task, ik, goals)
+            found = self.position_robot_toc(rng, task, ik, goals, n_start)
             if found is None:
                 continue
             base_pos, base_quat, q, reached, attempts = found
