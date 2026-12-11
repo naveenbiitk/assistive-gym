@@ -17,8 +17,9 @@ Kept from the reference:
 * which cloth forces count: those below the end effector less 5 cm and under 20 N each;
 * the person: left arm live (10 joints), seated pose and impairments as ``setup_joints``, the
   body under -1 m/s^2; the robot and the gripper's hold on the cloth as upstream: motor gain
-  0.01 with ``numSubSteps`` 8 (``BULLET_SUBSTEPS``), the anchor at the end effector's position
-  and the world's orientation, so the cloth does not load the robot;
+  0.01 with ``numSubSteps`` 8 (``BULLET_SUBSTEPS``), the anchor moving with the end effector
+  (``Sleeve.HOLD_OFFSET`` from it) and keeping the world's orientation, so the cloth does not load
+  the robot;
 * reset: the end effector to (0.45, -0.3, 1.0) +- 5 cm at the person's left, the sleeve hung on
   it and left to settle for 1 s under half gravity; episode end after 200 steps (``truncated``).
 
@@ -169,6 +170,10 @@ class DressingEnv(AssistiveMujocoEnv):
         self.start_servos(draws['strength'])
         self._hang_sleeve(draws['strength'])
         self._sense()
+        # upstream's reset observation has no cloth force (cloth_forces is zeroed before _get_obs)
+        self.cloth_forces = np.zeros((0, 3))
+        self.cloth_force_sum = 0.0
+        self.total_force_on_human = self.robot_force_on_human
         self.render_human()
         return self._get_obs(), self.reset_info(draws)
 
@@ -192,8 +197,8 @@ class DressingEnv(AssistiveMujocoEnv):
         self.sim.forward()
 
     def _follow_gripper(self):
-        """Upstream ``update_targets``, after every physics step: the anchor takes the end
-        effector's position (its orientation stays the world's)."""
+        """Upstream ``update_targets``, after every physics step: the anchor follows the end
+        effector's position, ``Sleeve.HOLD_OFFSET`` from it (its orientation stays the world's)."""
         mujoco.mj_kinematics(self.sim.model, self.sim.data)
         self.sleeve.move_anchor(self.sim.data.site_xpos[self.ee_site])
 

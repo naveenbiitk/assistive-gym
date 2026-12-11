@@ -208,7 +208,8 @@ def test_tube_mesh_is_a_closed_ring_surface():
     np.testing.assert_allclose(radius[:12], 0.11)
     np.testing.assert_allclose(radius[-12:], 0.075)
     lengths = np.linalg.norm(vertices[edges[:, 0]] - vertices[edges[:, 1]], axis=1)
-    # shorter than an arm's diameter, so that MuJoCo's contacts do not let the arm through a triangle
+    # at rest shorter than an arm's diameter (a flex contact can miss a thin object inside a triangle);
+    # stretched edges can be longer
     assert lengths.max() < 2 * RADIUS
 
 
@@ -294,7 +295,7 @@ def test_success_is_the_best_progress_so_far(envs, first_base):
 
 def test_the_sleeve_settles_where_the_grip_is_inside_the_robots_arm(envs, first_base):
     """Panda, seed 35: while the sleeve also collided with the robot, it was squeezed inside the
-    arm's fourth link and shook at over 6 m/s."""
+    arm's fourth link and shook at over 5 m/s."""
     env = envs('Panda')
     u = env.unwrapped
     env.reset(seed=35)
@@ -309,7 +310,10 @@ def test_the_sleeve_starts_off_the_arm(envs, first_base, seed):
     env.reset(seed=seed)
     assert not u.sleeve_state['forearm_in_sleeve'] and not u.sleeve_state['upperarm_in_sleeve']
     centre = np.concatenate(u.sleeve.triangle_points()).mean(0) - u.sim.data.site_xpos[u.ee_site]
-    np.testing.assert_allclose(centre, [-0.006, -0.076, -0.175], atol=0.07)       # upstream's mean
+    # towards the hand's end, as upstream's (mean x, y, z there -0.006, -0.076, -0.175), and well below
+    # the 5 cm under which upstream's force rule counts a contact. The sleeve is still swinging when the
+    # settle ends, mostly along y; over 40 resets y was -0.12 to 0.00 and z -0.23 to -0.21
+    assert abs(centre[0]) < 0.06 and -0.15 < centre[1] < 0.03 and -0.26 < centre[2] < -0.18, centre
 
 
 # --------------------------------------------------------------------------- scripted motions
@@ -415,7 +419,8 @@ def test_reset_matches_upstream(envs, recorded):
     np.testing.assert_allclose(info['robot_base_pos'], recorded['base_pos'], atol=1e-3)
     assert abs(np.dot(info['robot_base_quat'], recorded['base_quat_xyzw'])) == pytest.approx(1.0, abs=1e-5)
     # the gripper starts within upstream's box round (0.45, -0.3, 1.0), to the IK's tolerance
-    for position in (recorded['ee_pos'], u.sim.data.site_xpos[u.ee_site]):
-        assert np.all(np.abs(np.array(position) - [0.45, -0.3, 1.0]) < 0.06)
+    assert np.all(np.abs(u.sim.data.site_xpos[u.ee_site] - [0.45, -0.3, 1.0]) < 0.06)
+    # no cloth force in a reset's observation, as upstream's
+    assert obs[-1] == upstream[-1] == 0.0
     params = human_params(recorded['gender'])
     assert params.hand_radius == pytest.approx(recorded['hand_radius'])

@@ -9,7 +9,8 @@ models that sleeve alone, as a truncated cone about the size of the gown's left 
   flex's edge equality) and by weak spring-damper tendons across every second vertex, which stand
   in for the fabric's bending stiffness and keep the openings from falling flat;
 * the *armhole* (the wide end, towards the elbow at the start) is held at its top by a mocap body:
-  upstream's sphere, which takes the end effector's position and keeps the world's orientation.
+  upstream's sphere, which moves with the end effector (``Sleeve.HOLD_OFFSET`` from it) and keeps
+  the world's orientation.
   The *cuff* (the narrow end) trails behind. The three held vertices are tied to that body, not
   part of it (``Sleeve.HOLD_MASS``): a grip that gives, so cloth caught against the person pulls
   it off the anchor instead of pressing with the force of an immovable body;
@@ -72,15 +73,18 @@ class Sleeve(Agent):
     BEND_STIFFNESS, BEND_DAMPING = 0.5, 0.004     # N/m, N s/m of each bending tendon
     RGBA = (139 / 256.0, 195 / 256.0, 74 / 256.0, 0.8)             # upstream's gown colour
     HELD = (11, 0, 1)                  # armhole vertices in the gripper: the top and its two neighbours
-    # where they are held, from the gripper's end effector (world axes, m): upstream's gown holds its
-    # sleeve this far towards the hand's end (sleeve centre at -0.076 m in y over 40 resets)
-    HOLD_OFFSET = (0.0, -0.075, 0.0)
+    # Where they are held, from the gripper's end effector (world axes, m): the top of the sleeve hangs
+    # where the top of upstream's does. Upstream's gown is anchored at the end effector, but its sleeve
+    # is centred 0.076 m towards the hand's end (40 resets) and its highest triangle point is 0.065 m
+    # below it. The depth matters: upstream's force rule ignores contacts above the end effector less
+    # 5 cm, and held at the end effector's height the sleeve's contacts with the arm were above that.
+    HOLD_OFFSET = (0.0, -0.075, -0.065)
     # The held vertices are points of their own (this mass, kg), each tied to the anchor by a connect
-    # constraint: held back against the person, one gives way, with about 1.3 N per mm (MuJoCo scales
-    # a constraint's stiffness with the mass it moves). Upstream's anchor is rigid; None gives that
-    # (the vertices are then part of the anchor body). A contact beside such an immovable vertex has
-    # no give either: random actions then reached hundreds of newtons of cloth force (migration doc,
-    # section 12).
+    # constraint: held back against the person, one gives way, with about 1.3 N per mm by MuJoCo's
+    # formula, not measured (it scales a constraint's stiffness with the mass it moves). Upstream's
+    # anchor is rigid; None gives that (the vertices are then part of the anchor body). A contact
+    # beside such an immovable vertex has no give either, and random actions then put much larger
+    # cloth forces on the person (migration doc, section 12).
     HOLD_MASS = 0.005
     RING = 4                           # the ring of the two triangles
     TRIANGLES = ((0, 4, 8), (2, 6, 10))
