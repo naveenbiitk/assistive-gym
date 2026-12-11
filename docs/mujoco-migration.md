@@ -1333,4 +1333,8 @@ apart); `tests/mujoco/test_packaging.py`, `test_env_sweep.py`, `test_readme.py`.
 
 **CI.** `.github/workflows/mujoco-tests.yml` runs `pytest tests/mujoco` (the default set, without the
 `slow` sweeps) on Python 3.10 and 3.12, x86-64, after a fresh `pip install` in a new venv. PyBullet is
-not installed there, so the tests that compare with it are skipped.
+installed for 3.10 only (it has no 3.12 wheel), so 3.12 skips the tests that compare with it.
+
+**One latent fault it found.** The reference's Sawyer URDFs declare XML version "1". The jetson's expat
+accepts that; the newer one in CI's Python rejects it, so the asset check failed there on both versions.
+`envs/assets/build.py` `read_urdf` drops the declaration before parsing; the assets are unchanged.

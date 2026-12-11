@@ -84,7 +84,7 @@ python tools/env_sweep.py --out runs/sweep  # load, reset and step every env: AP
 ```
 
 The tests that compare with PyBullet need `pip install -e ".[pybullet]"` and are skipped without it.
-GitHub Actions runs `tests/mujoco` on Python 3.10 and 3.12.
+GitHub Actions runs `tests/mujoco` on Python 3.10 (with PyBullet) and 3.12 (without).
 
 ## Layout
 

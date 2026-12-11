@@ -119,6 +119,14 @@ def _write_xml(spec: mujoco.MjSpec, path: str, source: str):
     mujoco.MjModel.from_xml_path(path)  # the written file must compile on its own
 
 
+def read_urdf(path: str):
+    """The URDF's root element. The reference's Sawyer URDF opens with ``<?xml version="1" ?>``, which
+    is not an XML version: older expat accepts it, newer rejects it (CI's Python 3.10.22 and 3.12.16).
+    The declaration is dropped before parsing."""
+    with open(path, 'rb') as f:
+        return ET.fromstring(re.sub(rb'^\s*<\?xml[^>]*\?>', b'', f.read()))
+
+
 # --------------------------------------------------------------------------- OBJ helpers
 def split_obj_parts(src: str):
     """Split an OBJ with several objects (``o`` lines, VHACD output) into one vertex/face list per object."""
@@ -176,7 +184,7 @@ def copy_obj_geometry(src: str, dst: str):
 def build_jaco(out_dir: str):
     meshdir = os.path.join(out_dir, 'jaco', 'meshes')
     os.makedirs(meshdir, exist_ok=True)
-    root = ET.parse(JACO_URDF).getroot()
+    root = read_urdf(JACO_URDF)
     used = set()
     for link in root.findall('link'):
         for tag in ('visual', 'collision'):
@@ -322,7 +330,7 @@ def build_robot(out_dir: str, name: str):
     src_dir = os.path.dirname(urdf)
     meshdir = os.path.join(out_dir, name, 'meshes')
     os.makedirs(meshdir, exist_ok=True)
-    root = ET.parse(urdf).getroot()
+    root = read_urdf(urdf)
     hulls = {}   # (source path, scale) -> written file name
     for link in root.findall('link'):
         for el in link.findall('visual'):

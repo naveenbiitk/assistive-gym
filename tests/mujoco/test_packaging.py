@@ -79,3 +79,14 @@ def test_reference_configs_find_the_package_from_a_checkout():
         'print(train_sb3.register_envs(None).__file__)\n', [REPO])
     assert res.returncode == 0, res.stderr[-3000:]
     assert res.stdout.strip().endswith(os.path.join('assistive_gym', '__init__.py')), res.stdout
+
+
+def test_asset_builder_reads_the_bad_xml_version(tmp_path):
+    """The Sawyer URDF declares XML version "1", which newer expat rejects: the builder must not care."""
+    from assistive_mujoco.envs.assets import build
+    path = tmp_path / 'robot.urdf'
+    path.write_bytes(b'<?xml version="1" ?>\n<robot name="r"><link name="a"/></robot>\n')
+    assert build.read_urdf(str(path)).find('link').get('name') == 'a'
+    with open(os.path.join(REFERENCE_ASSETS, 'sawyer', 'sawyer.urdf'), 'rb') as f:
+        assert f.readline().strip() == b'<?xml version="1" ?>'   # what read_urdf is for
+    assert build.read_urdf(os.path.join(REFERENCE_ASSETS, 'sawyer', 'sawyer.urdf')).tag == 'robot'
