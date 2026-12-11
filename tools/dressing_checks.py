@@ -5,11 +5,13 @@
     python tools/dressing_checks.py variants [--seeds N] [--out FILE]
     python tools/dressing_checks.py rollout [--seeds N] [--steps 200] [--robot all] [--out FILE]
     python tools/dressing_checks.py speed   [--robot Jaco] [--out FILE]
+    python tools/dressing_checks.py resets  [--seeds N] [--robot all] [--out FILE]
 
 ``pull`` moves the cloth's anchor along a scripted path (the hand end, the forearm, the elbow, up
 the upper arm) while the robot holds still, so it tests the cloth and the reward terms, not the
 robot's reach. ``drive`` has the robot follow the same path with actions, from IK. ``variants``
-repeats ``pull`` with one design choice of the sleeve changed at a time.
+repeats ``pull`` (``--driven``: ``drive``) with one design choice of the sleeve changed at a time.
+``--hold-mass`` changes the grip (``Sleeve.HOLD_MASS``; ``pin``: upstream's rigid anchor) for any command.
 """
 import argparse
 import os
@@ -23,6 +25,7 @@ if REPO not in sys.path:
     sys.path.insert(0, REPO)
 
 from assistive_mujoco.envs import dressing_envs  # noqa: E402
+from assistive_mujoco.envs.agents.robot import InitialPoseError  # noqa: E402
 from assistive_mujoco.envs.agents.sleeve import Sleeve  # noqa: E402
 from assistive_mujoco.envs.human_params import human_params  # noqa: E402
 
@@ -188,6 +191,9 @@ VARIANTS = (
     ('edge impedance 0.9 (MuJoCo\'s default)', {'EDGE_SOLIMP': (0.9, 0.95, 0.001, 0.5, 2.0)}),
     ('edge impedance 0.995', {'EDGE_SOLIMP': (0.995, 0.999, 0.001, 0.5, 2.0)}),
     ('five held vertices (two rings)', {'HELD': (11, 0, 1, 23, 12)}),
+    ('rigid anchor (upstream\'s)', {'HOLD_MASS': None}),
+    ('grip points of 0.001 kg', {'HOLD_MASS': 0.001}),
+    ('grip points of 0.02 kg', {'HOLD_MASS': 0.02}),
     ('narrower sleeve (0.085 / 0.065 m)', {'BASE_RADIUS': 0.085, 'CUFF_RADIUS': 0.065}),
 )
 
@@ -199,8 +205,9 @@ def cmd_variants(args, out):
         t = time.time()
         for seed in range(args.seeds):
             peak = [0.0]
-            rows = pull(env, seed, height=args.height,
-                        record=lambda e, r: peak.__setitem__(0, max(peak[0], edge_stretch(e))))
+            rows = (drive if args.driven else pull)(
+                env, seed, height=args.height,
+                record=lambda e, r: peak.__setitem__(0, max(peak[0], edge_stretch(e))))
             s = summary(rows)
             steps += len(rows)
             successes += s['success']
@@ -221,7 +228,7 @@ def cmd_rollout(args, out):
             env.reset(seed=seed)
             reset_s = time.time() - t
             rng = np.random.RandomState(seed)
-            force = cloth = vmax = 0.0
+            force = cloth = vmax = stretch = 0.0
             t = time.time()
             for _ in range(args.steps):
                 obs, reward, _, _, info = env.step(rng.uniform(-1, 1, env.action_space.shape))
@@ -229,10 +236,11 @@ def cmd_rollout(args, out):
                 force = max(force, info['total_force_on_human_newtons'])
                 cloth = max(cloth, info['cloth_force_on_human_newtons'])
                 vmax = max(vmax, float(np.abs(env.sim.data.qvel[env.sleeve.dofadr]).max()))
+                stretch = max(stretch, edge_stretch(env))
             out('%s seed %d %s %s: reset %.2f s, %d steps %.1f steps/s, max force %.2f N (cloth %.2f N), '
                 'max cloth speed %.2f m/s, max edge stretch %.3f' % (
                     robot, seed, env.gender, env.impairment, reset_s, args.steps, args.steps / (time.time() - t),
-                    force, cloth, vmax, edge_stretch(env)))
+                    force, cloth, vmax, stretch))
         env.close()
 
 
@@ -245,33 +253,69 @@ def edge_stretch(env):
 
 
 def cmd_speed(args, out):
-    env = make(args.robot)
-    resets, steps = [], 0
-    elapsed = 0.0
-    rng = np.random.RandomState(0)
-    for seed in range(args.seeds):
-        t = time.time()
-        env.reset(seed=seed)
-        resets.append(time.time() - t)
-        t = time.time()
-        for _ in range(args.steps):
-            env.step(rng.uniform(-1, 1, env.action_space.shape))
-        elapsed += time.time() - t
-        steps += args.steps
-    out('%s: %.1f env steps/s over %d steps (random actions, one process); reset mean %.2f s, max %.2f s; load %s'
-        % (args.robot, steps / elapsed, steps, np.mean(resets), np.max(resets), os.getloadavg()))
-    env.close()
+    for robot in ROBOTS if args.robot == 'all' else (args.robot,):
+        env = make(robot)
+        resets, steps = [], 0
+        elapsed = 0.0
+        rng = np.random.RandomState(0)
+        for seed in range(args.seeds):
+            t = time.time()
+            env.reset(seed=seed)
+            resets.append(time.time() - t)
+            t = time.time()
+            for _ in range(args.steps):
+                env.step(rng.uniform(-1, 1, env.action_space.shape))
+            elapsed += time.time() - t
+            steps += args.steps
+        out('%s: %.1f env steps/s over %d steps (random actions, one process); reset mean %.2f s, max %.2f s; load %s'
+            % (robot, steps / elapsed, steps, np.mean(resets), np.max(resets),
+               ' '.join('%.2f' % x for x in os.getloadavg())))
+        env.close()
+
+
+def cmd_resets(args, out):
+    for robot in ROBOTS if args.robot == 'all' else (args.robot,):
+        env = make(robot)
+        failed, times, clearance, goals, speed, force, on_arm, genders = [], [], [], [], [], [], [], []
+        for seed in range(args.seeds):
+            t = time.time()
+            try:
+                _, info = env.reset(seed=seed)
+            except InitialPoseError:
+                failed.append(seed)
+                continue
+            times.append(time.time() - t)
+            clearance.append(info['human_clearance'])
+            if info['toc_goals_reached'] is not None:
+                goals.append(info['toc_goals_reached'])
+            speed.append(float(np.abs(env.sim.data.qvel[env.sleeve.dofadr]).max()))
+            force.append(env.cloth_force_newtons)
+            on_arm.append(bool(env.sleeve_state['forearm_in_sleeve']))
+            genders.append(env.gender)
+        in_sleeve = {g: '%d of %d' % (sum(a for a, h in zip(on_arm, genders) if h == g), genders.count(g))
+                     for g in sorted(set(genders))}
+        out('%s: %d of %d resets failed %s; reset mean %.2f s, max %.2f s; clearance min %.3f m; goals reached %s; '
+            'after the settle: fastest cloth vertex %.2f m/s, cloth force max %.2f N; forearm already in the '
+            'sleeve %s' % (
+                robot, len(failed), args.seeds, failed, np.mean(times), np.max(times), np.min(clearance),
+                '%s of 4' % {g: goals.count(g) for g in sorted(set(goals))} if goals else '-', max(speed), max(force),
+                in_sleeve))
+        env.close()
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('command', choices=['pull', 'drive', 'variants', 'rollout', 'speed'])
+    parser.add_argument('command', choices=['pull', 'drive', 'variants', 'rollout', 'speed', 'resets'])
     parser.add_argument('--robot', default='Jaco', choices=ROBOTS + ('all',))
     parser.add_argument('--seeds', type=int, default=3)
     parser.add_argument('--steps', type=int, default=200)
     parser.add_argument('--height', type=float, default=0.09, help='anchor above the arm axis in pull (m)')
+    parser.add_argument('--driven', action='store_true', help='variants: the robot follows the path (drive)')
+    parser.add_argument('--hold-mass', default=None, help="Sleeve.HOLD_MASS in kg, or 'pin' (the rigid anchor)")
     parser.add_argument('--out', default=None, help='also write the lines to this file (must not exist)')
     args = parser.parse_args(argv)
+    if args.hold_mass is not None:
+        Sleeve.HOLD_MASS = None if args.hold_mass == 'pin' else float(args.hold_mass)
     handle = open(args.out, 'x') if args.out else None
 
     def out(line):
@@ -279,8 +323,9 @@ def main(argv=None):
         if handle:
             handle.write(line + '\n')
             handle.flush()
-    out('# %s %s' % (args.command, ' '.join(argv if argv is not None else sys.argv[1:])))
-    {'pull': cmd_pull, 'drive': cmd_drive, 'variants': cmd_variants, 'rollout': cmd_rollout, 'speed': cmd_speed}[args.command](args, out)
+    out('# dressing_checks.py %s' % ' '.join(argv if argv is not None else sys.argv[1:]))
+    {'pull': cmd_pull, 'drive': cmd_drive, 'variants': cmd_variants, 'rollout': cmd_rollout,
+     'speed': cmd_speed, 'resets': cmd_resets}[args.command](args, out)
 
 
 if __name__ == '__main__':

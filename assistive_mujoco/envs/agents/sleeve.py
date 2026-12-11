@@ -73,10 +73,11 @@ class Sleeve(Agent):
     BEND_STIFFNESS, BEND_DAMPING = 0.5, 0.004     # N/m, N s/m of each bending tendon
     RGBA = (139 / 256.0, 195 / 256.0, 74 / 256.0, 0.8)             # upstream's gown colour
     HELD = (11, 0, 1)                  # armhole vertices in the gripper: the top and its two neighbours
-    # The held vertices are points of their own, each tied to the anchor by a connect constraint.
-    # MuJoCo makes a constraint's force proportional to the mass it moves, so this mass (kg) is how
-    # hard the gripper holds. Upstream's anchor is rigid; None gives that (the vertices are then part
-    # of the anchor body), and the cloth can then press into the person without limit.
+    # The held vertices are points of their own (this mass, kg), each tied to the anchor by a connect
+    # constraint: held back against the person, one gives way, with about 1.3 N per mm (MuJoCo scales
+    # a constraint's stiffness with the mass it moves). Upstream's anchor is rigid; None gives that
+    # (the vertices are then part of the anchor body). A contact beside such an immovable vertex has
+    # no give either: random actions then reached 330 N of cloth force, against 45 N with this grip.
     HOLD_MASS = 0.005
     RING = 4                           # the ring of the two triangles
     TRIANGLES = ((0, 4, 8), (2, 6, 10))
