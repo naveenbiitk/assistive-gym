@@ -44,6 +44,8 @@ import gymnasium as gym                      # noqa: E402
 import mujoco                                # noqa: E402
 import assistive_mujoco                      # noqa: E402,F401
 from assistive_mujoco.core.transforms import invert_transform, multiply_transforms, xyzw_to_wxyz  # noqa: E402
+from assistive_mujoco.core import contact    # noqa: E402
+from assistive_mujoco.envs.agents.furniture import Nightstand  # noqa: E402
 from assistive_mujoco.envs.agents.human import joint_names_by_index  # noqa: E402
 from assistive_mujoco.envs.bed_bathing import WIPE_RADIUS  # noqa: E402
 
@@ -363,20 +365,34 @@ def motion():
         records = [x for x in steps if (x['task'], x['robot'], x['seed']) == (r['task'], r['robot'], r['seed'])]
         if not records:
             continue
-        u = replay(r)
-        u.place_nightstand()
-        u.sim.forward()
-        n = len(u.robot.joint_ids)
-        gaps, moved = [], []
-        for x in records:
-            u.step(np.array(x['action'], np.float32))
-            gaps.append(np.abs(u.sim.data.qpos[u.robot.qadr] - x['robot_state']['q'][-n:]))
-        moved = np.abs(np.subtract(records[-1]['robot_state']['q'][-n:], r['robot_state']['q'][-n:]))
-        gaps = np.array(gaps)
-        worst = int(gaps.max(0).argmax())
-        print('%-24s seed %d | step 1 %.3f | 10 steps %.3f (joint %d) | median joint %.3f | upstream moved up to %.2f'
-              % (r['task'] + r['robot'], r['seed'], gaps[0].max(), gaps.max(), worst,
-                 np.median(gaps.max(0)), moved.max()))
+        wheelchair_robot = r['robot'] in ('Jaco', 'Panda')
+        for default in (False, True) if wheelchair_robot else (False,):
+            u = replay(r)
+            u.place_nightstand()
+            u.sim.forward()
+            note = ''
+            if wheelchair_robot:
+                m = u.sim.model
+                stand = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, Nightstand.prefix + 'nightstand_collision')
+                gap = u.sim.min_distance(u.robot_geoms, [stand], 1.0)
+                note = ' | robot-nightstand distance at the start %.3f m' % gap
+                if default:
+                    kept = m.geom_solref[stand].copy(), m.geom_priority[stand]
+                    m.geom_solref[stand], m.geom_priority[stand] = contact.SOLREF, 0
+            n = len(u.robot.joint_ids)
+            gaps = []
+            for x in records:
+                u.step(np.array(x['action'], np.float32))
+                gaps.append(np.abs(u.sim.data.qpos[u.robot.qadr] - x['robot_state']['q'][-n:]))
+            moved = np.abs(np.subtract(records[-1]['robot_state']['q'][-n:], r['robot_state']['q'][-n:]))
+            gaps = np.array(gaps)
+            worst = int(gaps.max(0).argmax())
+            print('%-24s seed %d%s | step 1 %.3f | 10 steps %.3f (joint %d) | median joint %.3f '
+                  '| upstream moved up to %.2f%s'
+                  % (r['task'] + r['robot'], r['seed'], ', default nightstand contact' if default else '',
+                     gaps[0].max(), gaps.max(), worst, np.median(gaps.max(0)), moved.max(), note))
+            if wheelchair_robot and default:
+                m.geom_solref[stand], m.geom_priority[stand] = kept
 
 
 def main():
