@@ -141,13 +141,14 @@ def test_sleeve_after_the_settle(envs, first_base, robot):
     met = {m.body(m.geom_bodyid[g]).name for g in u.robot_geoms if m.geom_contype[g] & CLOTH_CONTACT_BIT}
     assert len(met) >= 4 and not any(part in name for name in met
                                      for part in ('pedestal', 'torso', 'base', 'mount', 'gripper', 'finger', 'hand_'))
-    # settled: full gravity again, the anchor at the end effector, the held vertices at the anchor
+    # settled: full gravity again, the anchor by the end effector, the held vertices at the anchor
     np.testing.assert_array_equal(m.body_gravcomp[sleeve.bodies], 0.0)
-    np.testing.assert_allclose(d.mocap_pos[sleeve.anchor_mocap], d.site_xpos[u.ee_site], atol=1e-6)
+    np.testing.assert_allclose(d.mocap_pos[sleeve.anchor_mocap], d.site_xpos[u.ee_site] + Sleeve.HOLD_OFFSET,
+                               atol=1e-6)
     held = sleeve.positions()[list(sleeve.held)] - d.mocap_pos[sleeve.anchor_mocap]
     np.testing.assert_allclose(held, sleeve.vertices[list(sleeve.held)] - sleeve.top, atol=5e-3)
     assert np.abs(d.qvel[sleeve.dofadr]).max() < 1.0
-    assert dressing_checks.edge_stretch(u) < 0.2        # this seed's (male) hand is in the opening: 11 %
+    assert dressing_checks.edge_stretch(u) < 0.2
     assert u.cloth_force_newtons < 1.0 and obs[-1] == pytest.approx(u.cloth_force_sum)
 
 
@@ -296,12 +297,23 @@ def test_success_is_the_best_progress_so_far(envs, first_base):
     assert env.step(np.zeros(7, dtype=np.float32))[4]['task_success'] == 1
 
 
+@pytest.mark.parametrize('seed', range(8))
+def test_the_sleeve_starts_off_the_arm(envs, first_base, seed):
+    """As upstream's, where none of 40 resets had the forearm in the sleeve."""
+    env = envs('Jaco')
+    u = env.unwrapped
+    env.reset(seed=seed)
+    assert not u.sleeve_state['forearm_in_sleeve'] and not u.sleeve_state['upperarm_in_sleeve']
+    centre = np.concatenate(u.sleeve.triangle_points()).mean(0) - u.sim.data.site_xpos[u.ee_site]
+    np.testing.assert_allclose(centre, [-0.006, -0.076, -0.175], atol=0.07)       # upstream's mean
+
+
 # --------------------------------------------------------------------------- scripted motions
 def test_pulling_the_sleeve_away_from_the_arm_loses_reward(envs, first_base):
     env = envs('Jaco')
     u = env.unwrapped
     env.reset(seed=1)
-    start = u.sim.data.mocap_pos[u.sleeve.anchor_mocap].copy()
+    start = u.sim.data.site_xpos[u.ee_site].copy()
     away = _unit(start - u.sim.data.xpos[u.wrist_id])
     u.sim.substep_hooks.pop()             # the anchor moves where this test says
     progress = []

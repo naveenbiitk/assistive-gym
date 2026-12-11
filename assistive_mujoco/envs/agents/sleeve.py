@@ -66,18 +66,20 @@ class Sleeve(Agent):
     FRICTION = 0.39                    # upstream clothParams kDF
     SOLREF = (0.02, 1.0)               # contacts: the fastest a 0.01 s step allows
     EDGE_SOLREF = (0.02, 1.0)
-    # impedance of the edge constraints: stiffer than MuJoCo's 0.9, with which a vertex of a fraction
-    # of a gram lets an edge stretch to 2.8 times its length; at 0.995 the sleeve no longer gets round
-    # the elbow (docs/mujoco-migration.md section 12)
+    # impedance of the edge constraints, between two that dress less often: the robot-driven script
+    # succeeded 7 of 8 times, with MuJoCo's default 0.9 4 of 8 and with 0.995 2 of 8
     EDGE_SOLIMP = (0.98, 0.99, 0.001, 0.5, 2.0)
     BEND_STIFFNESS, BEND_DAMPING = 0.5, 0.004     # N/m, N s/m of each bending tendon
     RGBA = (139 / 256.0, 195 / 256.0, 74 / 256.0, 0.8)             # upstream's gown colour
     HELD = (11, 0, 1)                  # armhole vertices in the gripper: the top and its two neighbours
+    # where they are held, from the gripper's end effector (world axes, m): upstream's gown holds its
+    # sleeve this far towards the hand's end (sleeve centre at -0.076 m in y over 40 resets)
+    HOLD_OFFSET = (0.0, -0.075, 0.0)
     # The held vertices are points of their own (this mass, kg), each tied to the anchor by a connect
     # constraint: held back against the person, one gives way, with about 1.3 N per mm (MuJoCo scales
     # a constraint's stiffness with the mass it moves). Upstream's anchor is rigid; None gives that
     # (the vertices are then part of the anchor body). A contact beside such an immovable vertex has
-    # no give either: random actions then reached 330 N of cloth force, against 45 N with this grip.
+    # no give either: random actions then reached 326 N of cloth force, against 53 N with this grip.
     HOLD_MASS = 0.005
     RING = 4                           # the ring of the two triangles
     TRIANGLES = ((0, 4, 8), (2, 6, 10))
@@ -197,16 +199,19 @@ class Sleeve(Agent):
         adr, num = int(m.flex_vertadr[self.flex_id]), int(m.flex_vertnum[self.flex_id])
         self.vertex_slice = slice(adr, adr + num)
 
-    def place(self, held_point: np.ndarray):
-        """Put the undeformed sleeve at rest with the top of its armhole at ``held_point``."""
+    def place(self, gripper: np.ndarray):
+        """Put the undeformed sleeve at rest with the top of its armhole at :attr:`HOLD_OFFSET`
+        from ``gripper``, the end effector's position."""
         d = self.sim.data
+        held_point = gripper + np.array(self.HOLD_OFFSET)
         positions = self.vertices - self.top + held_point
         d.mocap_pos[self.anchor_mocap] = held_point
         d.qpos[self.qadr] = positions[self.moving] - (self.vertices[self.moving] - self.top + self.REFERENCE)
         d.qvel[self.dofadr] = 0.0
 
-    def move_anchor(self, held_point: np.ndarray):
-        self.sim.data.mocap_pos[self.anchor_mocap] = held_point
+    def move_anchor(self, gripper: np.ndarray):
+        """Take the anchor to its place by a gripper whose end effector is at ``gripper``."""
+        self.sim.data.mocap_pos[self.anchor_mocap] = gripper + np.array(self.HOLD_OFFSET)
 
     def set_gravity_scale(self, scale: float):
         """The fraction of gravity the fabric feels (upstream lets the cloth settle under half)."""

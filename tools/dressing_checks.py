@@ -42,8 +42,9 @@ def arm_points(env):
 
 
 def dressing_path(shoulder, elbow, wrist, hand_radius, start, height=0.09, up_upper_arm=0.24, past_elbow=-0.03):
-    """Waypoints of the anchor: from ``start`` to ``height`` above the arm's axis just beyond the
-    hand, along the forearm to the elbow, round it and ``up_upper_arm`` towards the shoulder."""
+    """Waypoints of the point the sleeve is held at: from ``start`` to ``height`` above the arm's axis
+    just beyond the hand, along the forearm to the elbow, round it and ``up_upper_arm`` towards the
+    shoulder. The gripper is :attr:`Sleeve.HOLD_OFFSET` from that point."""
     unit = lambda v: v / np.linalg.norm(v)
     forearm = unit(elbow - wrist)
     upper = unit(shoulder - elbow)
@@ -83,11 +84,13 @@ def pull(env, seed=0, height=0.09, step=0.005, options=None, record=None, **path
         env.reset(seed=seed, options=options)
         shoulder, elbow, wrist = arm_points(env)
         radius = human_params(env.gender).hand_radius
+        offset = np.array(env.sleeve.HOLD_OFFSET)
         start = env.start_ee_pos.copy()
         rows = []
         zero = np.zeros(env.action_space.shape)
-        for pos in waypoint_positions(dressing_path(shoulder, elbow, wrist, radius, start, height, **path_kwargs), step):
-            before = target.get('pos', start)
+        path = dressing_path(shoulder, elbow, wrist, radius, start + offset, height, **path_kwargs)
+        for held in waypoint_positions(path, step):
+            pos, before = held - offset, target.get('pos', start)     # the gripper's positions
             # move in equal parts over the control step's physics steps
             sub = {'k': 0}
 
@@ -118,7 +121,9 @@ def drive(env, seed=0, height=0.09, step=0.005, options=None, record=None, keep_
     start, quat = env.sim.site_pose(env.ee_site)
     gain = env.ACTION_SCALE * env.ACTION_REPEAT * np.asarray(env.action_scale())
     rows = []
-    targets = waypoint_positions(dressing_path(shoulder, elbow, wrist, radius, start, height, **path_kwargs), step)
+    offset = np.array(env.sleeve.HOLD_OFFSET)
+    path = dressing_path(shoulder, elbow, wrist, radius, start + offset, height, **path_kwargs)
+    targets = [held - offset for held in waypoint_positions(path, step)]     # the gripper's positions
     targets += [targets[-1]] * max(0, env.EPISODE_STEPS - len(targets))     # hold at the end of the path
     for pos in targets[:env.EPISODE_STEPS]:
         d = env.sim.data

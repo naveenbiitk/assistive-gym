@@ -74,7 +74,7 @@ class DressingEnv(AssistiveMujocoEnv):
     robot_class = Jaco
     tool_class = None                  # the robot holds the cloth itself
     sleeve_class = Sleeve
-    TIME_STEP = 0.01                   # the flex passes through the arm at the port's 0.02 s
+    TIME_STEP = 0.01                   # at the port's 0.02 s the dressing mostly fails
     N_SUBSTEPS = 10
     BULLET_SUBSTEPS = 8                # upstream: numSubSteps=8
     MOTOR_GAIN = 0.01                  # upstream: robot.motor_gains = human.motor_gains = 0.01
