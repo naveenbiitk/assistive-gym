@@ -27,11 +27,12 @@ dependencies = [
 # recorded number were made with 3.17.0; moving to a newer minor version means re-running them.
 mujoco = ["mujoco>=3.17,<3.18"]
 # torch: on a Jetson install NVIDIA's JetPack wheel first if you want the GPU (README)
-train = ["stable-baselines3>=2.3", "torch", "pyyaml", "pandas", "matplotlib"]
+# pillow: tools/record_mujoco_video.py writes its GIF with it (the render test calls that tool)
+train = ["stable-baselines3>=2.3", "torch", "pyyaml", "pandas", "matplotlib", "pillow"]
 # the PyBullet reference in legacy/ and the parity tests (no PyPI wheels for aarch64 or Python 3.12)
 pybullet = ["pybullet>=3.2.5", "screeninfo==0.6.1", "numpngw>=0.1.4"]
 rllib = ["ray[rllib]>=2.9"]
-test = ["pytest>=7"]
+test = ["pytest>=7", "pillow"]
 
 [project.urls]
 Homepage = "https://github.com/naveenbiitk/assistive-gym"
