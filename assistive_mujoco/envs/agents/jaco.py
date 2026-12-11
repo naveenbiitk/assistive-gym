@@ -26,10 +26,11 @@ import numpy as np
 import mujoco
 
 from ...core.scene import attach_asset, freeze_joints
+from .robot import Robot
 
 
 @dataclass
-class Jaco:
+class Jaco(Robot):
     name: str = 'jaco'
     asset: str = 'jaco/jaco.xml'
     prefix: str = 'robot/'
@@ -44,7 +45,7 @@ class Jaco:
         ['j2s7s300_link_finger_%d' % i for i in range(1, 4)] + ['j2s7s300_link_finger_tip_%d' % i for i in range(1, 4)]))
     # the mount and shoulder: base, link 1 (turns about the vertical joint-1 axis) and link 2
     # (turns about joint 2, whose axis is horizontal). Next to the seated person's right hand;
-    # ScratchItchEnv._initial_pose keeps them clear of the person when an IK solution allows it
+    # the reset's IK ranking (Robot.ik_random_restarts) keeps them clear of the person when an IK solution allows it
     mount_bodies: List[str] = field(default_factory=lambda: ['root', 'j2s7s300_link_base', 'j2s7s300_link_1',
                                                              'j2s7s300_link_2'])
     wheelchair_mounted: bool = True
@@ -71,46 +72,15 @@ class Jaco:
     # Reflected rotor inertia (kg m^2) per arm joint. Not in the URDF and not in upstream; the
     # real value is not known from a source (card #85 doc), so it stays 0 as upstream.
     joint_armature: float = 0.0
-    # the interface of robots/base.py URDFRobot that the tasks read (card #68); the Jaco keeps its
-    # own scene code (card #85) and these defaults reproduce it
+    # The Jaco keeps its own scene code (card #85, below); the rest is the base Robot's.
     placement: str = 'wheelchair'
-    mobile: bool = False
-    gravcomp: bool = True
-    wheel_joints: List[str] = field(default_factory=list)
-    action_duplication = None
-    base_frame_site = None             # the root body's frame is PyBullet's base frame (no offset)
     tool_body: str = 'j2s7s300_end_effector'
-    tool_mount_site = None             # link 8's frame is its centre-of-mass frame
-
-    @property
-    def servo_joints(self) -> List[str]:
-        return list(self.arm_joints)
-
-    @property
-    def obs_joints(self) -> List[str]:
-        return list(self.arm_joints)
-
-    @property
-    def servo_force_limit(self) -> np.ndarray:
-        return np.full(len(self.arm_joints), self.motor_force_limit)
-
-    @property
-    def action_scale(self) -> np.ndarray:
-        return np.full(len(self.arm_joints), float(self.action_multiplier))
-
-    @property
-    def duplication(self) -> np.ndarray:
-        return np.ones(len(self.arm_joints), dtype=int)
-
-    def finalize(self, model: mujoco.MjModel):
-        """No model changes after compiling (see URDFRobot.finalize)."""
+    tool_mount_site: str = None        # link 8's frame is its centre-of-mass frame
+    base_frame_site: str = None        # the root body's frame is PyBullet's base frame (no offset)
 
     @property
     def servo_rate(self) -> float:
         return self.pybullet_position_gain / self.pybullet_timestep
-
-    def n(self, local_name: str) -> str:
-        return self.prefix + local_name
 
     def add_to_scene(self, spec: mujoco.MjSpec, task: str, base_pos, base_quat):
         """Attach the arm at the base pose, freeze the fingers at the task's gripper opening,

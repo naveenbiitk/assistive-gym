@@ -21,7 +21,7 @@ for _robot, _env_id in zip(ROBOTS, SCRATCH_ITCH_IDS):
     if _env_id not in registry:
         register(
             id=_env_id,
-            entry_point='assistive_mujoco.envs.scratch_itch:ScratchItch%sEnv' % _robot,
+            entry_point='assistive_mujoco.envs.scratch_itch_envs:ScratchItch%sEnv' % _robot,
             max_episode_steps=200,
         )
 

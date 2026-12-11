@@ -1,47 +1,41 @@
-"""The full capsule human of upstream Assistive Gym (card #69): sizes, impairments, control.
+"""The person (upstream ``envs/agents/human.py``): joint tables, impairments, limits, targets.
 
 Upstream (``Healthcare-Robotics/assistive-gym`` ``fb799c3``) splits its human into
-``human_creation.py`` (the body, from gender, mass, radius and height scales and the joint-limit
-scale), ``agents/human.py`` (``Human``: the draws of ``init``, ``setup_joints``, the realistic arm
-limits) and the human's branch of ``env.py`` ``AssistiveEnv.take_step``. This module is the MuJoCo
-side of all three for any task; ``human/human.py`` attaches the body to a scene and poses it.
+``human_creation.py`` (the body; ``envs/human_creation.py`` here), ``agents/human.py`` (``Human``:
+the draws of ``init``, ``setup_joints``, the realistic arm limits) and the human's branch of
+``env.py`` ``AssistiveEnv.take_step``. This module is the MuJoCo side of the last two for any task.
 
-* Body: :class:`BodySize` (upstream ``create_human``'s ``mass``, ``radius_scale``,
-  ``height_scale``) and :func:`human_spec`, which builds the jointed human in code from
-  :mod:`assistive_mujoco.human.params` (the numbers of ``human_creation.py``). The default size is
-  the committed asset ``assets/human/human_<gender>.xml`` (a test checks they are the same model).
 * Draws: :func:`draw_human` makes ``Human.init``'s draws (gender, impairment, ``limit_scale``,
   ``strength``, tremors) and ``create_human``'s skin colour in upstream's order, from any NumPy
   generator. With ``np.random.RandomState(seed)`` it reproduces upstream's values exactly (test
   against card #69's upstream record).
 * Static joints: :func:`static_joint_indices` is ``Human.setup_joints``'s rule for which joints
-  become static (mass 0 upstream; welded in the port, see ``human/human.py``).
-* Control: :class:`HumanController` drives the live joints as upstream does: position servos
-  (Bullet's position motor, emulated as in ``tasks/base.py``), the tremor's alternating targets,
-  the action rule of ``take_step`` for a controllable human and its action space, upstream's joint
-  clamp after every physics substep, and ``Human.enforce_realistic_joint_limits`` with the fork's
-  NumPy evaluation of ``realistic_arm_limits_model.h5`` (``assistive_gym/envs/arm_limits_model.py``,
-  loaded by file path so the PyBullet package is not imported). Torque control is an addition the
-  card asked for; upstream has position control only.
+  become static (mass 0 upstream; welded in the port, see ``envs/human_creation.py``).
+* The person of a robot task: :class:`Human`, static except a few joints held by weak servos.
+* A controllable person: :class:`HumanController` drives the live joints as upstream does: position
+  servos (Bullet's position motor, emulated as in ``envs/env.py``), the tremor's alternating
+  targets, the action rule of ``take_step`` for a controllable human and its action space,
+  upstream's joint clamp after every physics substep, and ``Human.enforce_realistic_joint_limits``
+  with the fork's NumPy evaluation of ``realistic_arm_limits_model.h5``
+  (``assistive_gym/envs/arm_limits_model.py``, loaded by file path so the PyBullet package is not
+  imported). Torque control is an addition the card asked for; upstream has position control only.
 """
 import colorsys
 import importlib.util
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 import numpy as np
 import mujoco
 from gymnasium import spaces
 
-from ...core.scene import ASSET_DIR
-from ..human_creation import DEFAULT_SKIN_RGBA, build_human_spec
-from ..human_params import HumanParams, human_params
+from ...core.sim import geoms_of_bodies, subtree_body_ids
+from ..human_creation import GENDERS, PREFIX, SeatedPoser, add_human, body_name
+from ..human_params import RIGHT_ARM_JOINTS, human_params
+from .agent import Agent
 
-PREFIX = 'human/'
-GENDERS = ('male', 'female')
 IMPAIRMENTS = ('none', 'limits', 'weakness', 'tremor')
-DEFAULT_MASS = {'male': 78.4, 'female': 62.5}   # config.ini [human_male] / [human_female]
 
 # upstream agents/human.py index lists (PyBullet joint indices of the reference human)
 JOINT_GROUP_INDICES: Dict[str, Tuple[int, ...]] = {
@@ -58,7 +52,7 @@ ALL_JOINT_INDICES = tuple(j for j in range(42) if j != 24)   # 24 is upstream's 
 # upstream Human defaults (agents/human.py): take_step's gain and force for a human in env.agents
 MOTOR_GAIN = 0.05
 MOTOR_FORCE = 1.0
-PYBULLET_TIMESTEP = 0.02       # Bullet position gain is per physics step (see tasks/base.py set_servo_gains)
+PYBULLET_TIMESTEP = 0.02       # Bullet position gain is per physics step (see envs/env.py set_servo_gains)
 ACTION_MULTIPLIER = 0.05       # env.take_step's action_multiplier (a Human has no extra multiplier)
 FRAME_SKIP = 5
 
@@ -107,67 +101,6 @@ def live_joints(controllable_joints: Sequence[str], impairment: str, controllabl
     static = set(static_joint_indices([idx[n] for n in controllable_joints], impairment, controllable,
                                       reactive_force, use_static_joints))
     return tuple(names[j] for j in ALL_JOINT_INDICES if j not in static)
-
-
-# --------------------------------------------------------------------------- body
-@dataclass(frozen=True)
-class BodySize:
-    """Upstream ``create_human(mass, radius_scale, height_scale)``. ``mass`` None is the gender's
-    default (78.4 kg male, 62.5 kg female, config.ini). Upstream applies ``radius_scale`` to every
-    capsule and sphere radius and to the radius-dependent offsets, ``height_scale`` to lengths and
-    heights; the head mesh keeps its 0.89 scale."""
-    mass: Optional[float] = None
-    radius_scale: float = 1.0
-    height_scale: float = 1.0
-
-    def resolved_mass(self, gender: str) -> float:
-        return float(self.mass) if self.mass is not None else DEFAULT_MASS[gender]
-
-    def is_default(self, gender: str) -> bool:
-        return (self.resolved_mass(gender) == DEFAULT_MASS[gender] and self.radius_scale == 1.0
-                and self.height_scale == 1.0)
-
-    def key(self, gender: str) -> tuple:
-        return (self.resolved_mass(gender), float(self.radius_scale), float(self.height_scale))
-
-
-DEFAULT_SIZE = BodySize()
-HEAD_MESHDIR = os.path.join(ASSET_DIR, 'human', 'meshes')
-
-
-def head_mesh_files(gender: str) -> Tuple[List[str], str]:
-    """The generated head meshes (convex collision parts in order, visual mesh), file names in
-    :data:`HEAD_MESHDIR`."""
-    stem = 'head_%s_collision_' % gender
-    parts = sorted((f for f in os.listdir(HEAD_MESHDIR) if f.startswith(stem) and f.endswith('.obj')),
-                   key=lambda f: int(f[len(stem):-4]))
-    if not parts:
-        raise FileNotFoundError('no head meshes for %s in %s (run python -m assistive_mujoco.assets.build)'
-                                % (gender, HEAD_MESHDIR))
-    return parts, 'head_%s.obj' % gender
-
-
-def params_for(gender: str, size: Optional[BodySize] = None) -> HumanParams:
-    size = DEFAULT_SIZE if size is None else size
-    if gender not in GENDERS:
-        raise ValueError("gender must be 'male' or 'female', got %r" % (gender,))
-    return human_params(gender, mass=size.resolved_mass(gender), radius_scale=size.radius_scale,
-                        height_scale=size.height_scale)
-
-
-def human_spec(gender: str, size: Optional[BodySize] = None, limit_scale: float = 1.0,
-               rgba=DEFAULT_SKIN_RGBA) -> mujoco.MjSpec:
-    """The jointed human of this size at the zero pose, built in code (``human/builder.py``), with
-    absolute mesh paths so it can be attached to any scene. The chest is at upstream ``Human.init``'s
-    seated base position (0, 0.03, 0.89 male / 0.86 female)."""
-    parts, visual = head_mesh_files(gender)
-    spec = build_human_spec(params_for(gender, size), parts, visual, limit_scale=limit_scale, rgba=rgba,
-                            meshdir=HEAD_MESHDIR)
-    for m in spec.meshes:
-        if m.file and not os.path.isabs(m.file):
-            m.file = os.path.join(HEAD_MESHDIR, m.file)
-    spec.meshdir = ''
-    return spec
 
 
 # --------------------------------------------------------------------------- draws
@@ -256,7 +189,7 @@ def arm_pose_valid(shoulder_x, shoulder_y, shoulder_z, elbow, right: bool) -> bo
 # --------------------------------------------------------------------------- controller
 class HumanController:
     """Runtime part of upstream ``agents/human.py`` ``Human`` for a scene built with
-    :func:`assistive_mujoco.human.human.add_human`: the live joints' servos, targets, limits.
+    :func:`assistive_mujoco.envs.human_creation.add_human`: the live joints' servos, targets, limits.
 
     ``controllable_joints`` are upstream's ``controllable_joint_indices`` (by name); every one must
     be live in the model. ``controllable`` makes the human take actions (cooperative envs and
@@ -472,3 +405,84 @@ class HumanController:
     # ------------------------------------------------------------------ queries
     def joint_angles(self) -> np.ndarray:
         return self.sim.data.qpos[self.qadr].copy()
+
+
+# --------------------------------------------------------------------------- the person of a task
+# Upstream human servos (agents/human.py, scratch_itch.py), as PyBullet position gains at the 0.02 s step
+HUMAN_REACTIVE_GAIN = 0.01             # setup_joints(reactive_gain=0.01), force 1 * strength
+HUMAN_TREMOR_GAIN = 0.05               # Human.motor_gains, used by take_step for a tremor human
+HUMAN_TREMOR_FORCE = 1.0               # Human.motor_forces
+HUMAN_REACTIVE_FORCE = 1.0             # reactive_force=1 for a non-controllable human (times strength)
+
+
+class Human(Agent):
+    """The person of a robot task: upstream's non-controllable ``Human`` after
+    ``setup_joints(use_static_joints=True)``. ``live_joints`` stay live, held at the seated pose by
+    weak servos (shaken, with a tremor); every other joint is welded at it. A person who takes
+    actions is driven by :class:`HumanController` instead (``envs/human_testing.py``)."""
+    prefix = PREFIX
+
+    def __init__(self, live_joints: Sequence[str] = RIGHT_ARM_JOINTS):
+        self.live_joints = tuple(live_joints)
+        self.impairment = None
+        self.target_angles = np.zeros(len(self.live_joints))
+        self.tremors = np.zeros(len(self.live_joints))
+        self.poser: Optional[SeatedPoser] = None
+        self._posers: Dict[str, SeatedPoser] = {}
+
+    def add_to_scene(self, spec: mujoco.MjSpec, gender: str):
+        add_human(spec, gender, self.live_joints)
+
+    def bind(self, sim, gender: str):
+        super().bind(sim)
+        m = sim.model
+        J, B, A = mujoco.mjtObj.mjOBJ_JOINT, mujoco.mjtObj.mjOBJ_BODY, mujoco.mjtObj.mjOBJ_ACTUATOR
+        self.joint_ids = [self.name2id(J, j) for j in self.live_joints]
+        self.qadr = np.array([m.jnt_qposadr[j] for j in self.joint_ids])
+        self.dofadr = np.array([m.jnt_dofadr[j] for j in self.joint_ids])
+        self.actuators = np.array([self.name2id(A, 'servo_' + j) for j in self.live_joints])
+        if gender not in self._posers:
+            self._posers[gender] = SeatedPoser(gender, m, self.live_joints)
+        self.poser = self._posers[gender]
+        self.bodies = subtree_body_ids(m, self.name2id(B, 'chest'))
+        self.geoms = geoms_of_bodies(m, self.bodies)
+        self.visual_geoms = geoms_of_bodies(m, self.bodies, collision_only=False)
+        self.shoulder_id = mujoco.mj_name2id(m, B, body_name('right_shoulder'))
+        self.elbow_id = mujoco.mj_name2id(m, B, body_name('right_elbow'))
+        self.wrist_id = mujoco.mj_name2id(m, B, body_name('right_wrist'))
+
+    def set_skin_colour(self, rgb):
+        for g in self.visual_geoms:
+            self.sim.model.geom_rgba[g, :3] = rgb
+
+    def setup_joints(self, limit_scale: float, impairment: str, tremors: np.ndarray):
+        """Upstream ``Human.init`` + ``setup_joints`` for one reset: the seated pose for
+        ``limit_scale`` (limits scaled, pose clipped), the live joints set to it, the joint clamp
+        of a tremor human, and the servo targets."""
+        d = self.sim.data
+        self.impairment = impairment
+        self.target_angles = self.poser.apply(limit_scale)
+        d.qpos[self.qadr] = self.target_angles
+        # upstream enforce_joint_limits after every physics substep: live joints past a (scaled)
+        # limit are set back to it with velocity 0 (card #85 run 4). Upstream does this only for
+        # a human in env.agents, and a non-controllable human is added there only with a tremor
+        # (env.py:130; the loop is env.py:225-229). Every other impairment keeps the soft limits
+        # alone (card #85 run 5; run 4 clamped every impairment).
+        if impairment == 'tremor':
+            self.sim.set_joint_clamp(self.joint_ids)
+        d.ctrl[self.actuators] = self.target_angles
+        self.tremors = tremors
+
+    def update_targets(self, iteration: int):
+        """Upstream take_step for a tremor human: the seated pose plus the tremor offsets, with
+        the sign alternating every step (+ on even steps; ``iteration`` is already advanced)."""
+        if self.impairment == 'tremor':
+            sign = 1.0 if iteration % 2 == 0 else -1.0
+            self.sim.data.ctrl[self.actuators] = self.target_angles + self.tremors * sign
+
+    def close(self):
+        for poser in self._posers.values():
+            poser.close()
+        self._posers = {}
+        self.poser = None
+        self.unbind()

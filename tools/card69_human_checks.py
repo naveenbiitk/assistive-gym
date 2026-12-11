@@ -45,9 +45,9 @@ import mujoco  # noqa: E402
 from assistive_mujoco.core.sim import Simulator, SimulationUnstable  # noqa: E402
 from assistive_mujoco.core.transforms import quat_from_euler, wxyz_to_xyzw, xyzw_to_wxyz  # noqa: E402
 from assistive_mujoco.envs import human_setups as setups  # noqa: E402
-from assistive_mujoco.envs.agents.human import (BodySize, arm_limits_model, arm_pose_features, draw_human,  # noqa: E402
-                                          group_joints, joint_names_by_index, JOINT_GROUP_INDICES, params_for,
-                                          human_spec)
+from assistive_mujoco.envs.agents.human import (arm_limits_model, arm_pose_features, draw_human,  # noqa: E402
+                                                group_joints, joint_names_by_index, JOINT_GROUP_INDICES)
+from assistive_mujoco.envs.human_creation import BodySize, human_spec, params_for  # noqa: E402
 from assistive_mujoco.envs.human_params import SITTING_POSE  # noqa: E402
 from assistive_mujoco.envs.human_testing import HumanSceneEnv, HumanTestingEnv  # noqa: E402
 

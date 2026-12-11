@@ -1,10 +1,17 @@
-"""Base class of the MuJoCo tasks: seeding, control, human preferences, lifetime.
+"""Base class of the MuJoCo tasks (upstream ``envs/env.py``, ``AssistiveEnv``): seeding, control,
+servos, human preferences, the set-up and reset a robot task shares, rendering and lifetime.
 
-Mirrors ``assistive_gym/envs/env.py`` (``AssistiveEnv``) where the reference's
-behaviour defines the task: the action meaning (``take_step``), the human-preference
-reward (``human_preferences``) and the config weights. Physics goes through
+Mirrors ``assistive_gym/envs/env.py`` where the reference's behaviour defines the task: the
+action meaning (``take_step``), the human-preference reward (``human_preferences``), the
+config weights and the order of a reset's random draws. Physics goes through
 :class:`assistive_mujoco.core.sim.Simulator` only.
+
+A robot task (``envs/<task>.py``) sets ``task_name``, ``robot_class`` and ``tool_class``, builds
+its model with :meth:`AssistiveMujocoEnv.build_assistive_env` and, in ``reset``, calls
+:meth:`~AssistiveMujocoEnv.reset_assistive_env`, :meth:`~AssistiveMujocoEnv.init_robot_pose`,
+:meth:`~AssistiveMujocoEnv.hold_initial_pose` and :meth:`~AssistiveMujocoEnv.start_servos`.
 """
+import colorsys
 import configparser
 import copy
 import os
@@ -15,8 +22,16 @@ import gymnasium as gym
 from gymnasium import spaces
 import mujoco
 
+from ..core import contact, scene
+from ..core.ik import SiteIK
 from ..core.render import DEFAULT_HEIGHT, DEFAULT_WIDTH, RENDER_MODES, FrameRenderer, InteractiveViewer
 from ..core.sim import Simulator
+from ..core.transforms import wxyz_to_xyzw
+from .agents.agent import Agent
+from .agents.furniture import Wheelchair
+from .agents.human import (HUMAN_REACTIVE_FORCE, HUMAN_REACTIVE_GAIN, HUMAN_TREMOR_FORCE, HUMAN_TREMOR_GAIN,
+                           Human)
+from .agents.robot import InitialPoseError
 
 CONFIG_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'config.ini')
 
@@ -47,6 +62,25 @@ class AssistiveMujocoEnv(gym.Env):
     ACTION_SCALE = 0.05
     ACTION_REPEAT = 5
     EPISODE_STEPS = 200
+    # robot tasks: the agents (envs/agents), and the rules of the initial pose
+    robot_class = None
+    # keyword arguments of robot_class: {'arm': 'right'} gives the PR2's or the Baxter's right arm (card
+    # #68 review, finding 1). The registered envs keep upstream's left arm; no right-arm env is registered
+    # (upstream's ScratchItch attaches the tool to the left arm, scratch_itch.py:112, right=False).
+    robot_kwargs: dict = {}
+    tool_class = None
+    human = None        # agents.human.Human in a robot task (HumanSceneEnv: a HumanController)
+    tool = None
+    furniture = None
+    human_clearance = 0.05             # reference human_init_clearance (card #44)
+    # The reference allows 1000 restarts (x 3 outer attempts) of PyBullet's C++ IK. Here a
+    # reachable target needs 1-12 restarts (card #67 log), so 100 bounds the reset time when
+    # the target is out of reach.
+    ik_max_restarts = 100
+    ik_success_threshold = 0.01
+    # base searches (TOC) or random base draws before InitialPoseError: the fork's card #44
+    # init_pose_max_samples (upstream: 3, then it keeps the last sample)
+    init_pose_max_samples = 20
 
     def __init__(self, robot, task: str, obs_robot_len: int, time_step: float = TIME_STEP,
                  n_substeps: int = N_SUBSTEPS, gravity: float = GRAVITY, render_mode: Optional[str] = None,
@@ -150,7 +184,9 @@ class AssistiveMujocoEnv(gym.Env):
         return q
 
     def update_human_targets(self):
-        """Hook for tasks whose human moves (upstream's tremor targets); called before each control step."""
+        """Called before each control step: a tremor person's targets (upstream take_step)."""
+        if isinstance(self.human, Human):
+            self.human.update_targets(self.iteration)
 
     def set_servo_gains(self, actuator_ids, rate: float, force_limit):
         """Make position servos that behave like upstream's PyBullet POSITION_CONTROL motor:
@@ -222,6 +258,262 @@ class AssistiveMujocoEnv(gym.Env):
         return (self.C_v * reward_velocity + self.C_f * reward_force_nontarget + self.C_hf * reward_high_target_forces
                 + self.C_fd * reward_food_hit_human + self.C_fdv * reward_food_velocities + self.C_d * reward_dressing_force)
 
+    # ------------------------------------------------------------------ robot tasks: scene (upstream build_assistive_env)
+    @classmethod
+    def make_robot(cls):
+        return cls.robot_class(**cls.robot_kwargs)
+
+    @classmethod
+    def make_human(cls) -> Human:
+        return Human()
+
+    @classmethod
+    def robot_base_pose(cls, robot):
+        """The robot's base pose in the compiled model (:meth:`agents.robot.Robot.initial_base_pose`)."""
+        return robot.initial_base_pose(cls.task_name)
+
+    @classmethod
+    def add_task_objects(cls, spec: mujoco.MjSpec):
+        """Hook: bodies a task adds after the robot and the tool (ScratchItch's target)."""
+
+    @classmethod
+    def build_assistive_env(cls, gender: str) -> mujoco.MjModel:
+        """A seated task's compiled scene: floor, wheelchair, the person (static but for the right
+        arm), the robot, the task's tool and objects, and the port's contact settings."""
+        robot = cls.make_robot()
+        spec = scene.new_world(cls.TIME_STEP, (0, 0, cls.GRAVITY), name='%s_%s_%s' % (cls.task_name, robot.name, gender))
+        scene.add_floor(spec)
+        spec.worldbody.add_light(pos=[0, -1, 3], dir=[0, 0.3, -1], diffuse=[0.8, 0.8, 0.8])
+        Wheelchair.add_to_scene(spec, arm_mount=robot.wheelchair_mounted)
+        cls.make_human().add_to_scene(spec, gender)
+        base_pos, base_quat = cls.robot_base_pose(robot)
+        robot.add_to_scene(spec, cls.task_name, base_pos, base_quat)
+        cls.tool_class.attach_to_robot(spec, robot, cls.task_name)
+        cls.add_task_objects(spec)
+        model = spec.compile()
+        robot.finalize(model)  # the Stretch's mass overrides
+        contact.apply(model)   # solref, solimp, friction (card #81)
+        robot.contact_settings(model)  # a mobile robot's base and wheels
+        return model
+
+    def create_agents(self):
+        """The person, tool and wheelchair of a robot task (the robot is made before __init__)."""
+        self.human = self.make_human()
+        self.tool = self.tool_class()
+        self.furniture = Wheelchair()
+        self.gender = None
+        self.impairment = None
+        self.poser = None
+        self.human_target_angles = np.zeros(len(self.human.live_joints))
+        self.tremors = np.zeros(len(self.human.live_joints))
+
+    def _resolve_ids(self):
+        """Bind the agents to the current simulator's model, and keep their ids under the env's
+        names (used here, by the tasks, tests and tools)."""
+        m = self.sim.model
+        robot, human, tool = self.robot, self.human, self.tool
+        self.furniture.bind(self.sim)
+        tool.bind(self.sim)
+        robot.bind(self.sim, tool)
+        human.bind(self.sim, self.gender)
+
+        self.robot_joint_ids = robot.joint_ids
+        self.robot_actuators = robot.actuators
+        self.robot_qadr, self.robot_dofadr = robot.qadr, robot.dofadr
+        self.robot_lower, self.robot_upper = robot.lower, robot.upper
+        self.robot_obs_qadr = robot.obs_qadr
+        self.robot_base_id = robot.base_id
+        self.base_free_qadr = robot.base_free_qadr
+        if robot.mobile:
+            self.lift_qadr, self.wheel_geoms = robot.lift_qadr, robot.wheel_geoms
+        self.ee_site = robot.ee_site
+        self.robot_geoms = robot.geoms
+        self.robot_mount_geoms, self.robot_moving_geoms = robot.mount_geoms, robot.moving_geoms
+
+        self.tool_body, self.tool_tip_site = tool.body, tool.tip_site
+        self.tool_target_geoms, self.tool_geoms = tool.target_geoms, tool.geoms
+
+        self.human_joint_ids = human.joint_ids
+        self.human_qadr, self.human_dofadr = human.qadr, human.dofadr
+        self.human_actuators = human.actuators
+        self.human_bodies, self.human_geoms = human.bodies, human.geoms
+        self.human_visual_geoms = human.visual_geoms
+        self.shoulder_id, self.elbow_id, self.wrist_id = human.shoulder_id, human.elbow_id, human.wrist_id
+        self.poser = human.poser
+
+        self.furniture_geoms = self.furniture.geoms
+        self.floor_geom = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, 'floor')
+
+        self.servo_ids = np.concatenate([self.robot_actuators, self.human_actuators])
+        self.servo_dofs = np.array([m.jnt_dofadr[m.actuator_trnid[a, 0]] for a in self.servo_ids])
+        self.servo_rate = np.zeros(m.nu)
+        self._servo_unit = None
+        if self.ik is not None:
+            self.ik.close()  # the previous reset's solver (possibly on the other gender's simulator)
+        self.ik = None if robot.placement == 'mobile' else SiteIK(m, self.sim.data, self.ee_site, robot.joint_ids)
+
+    # ------------------------------------------------------------------ robot tasks: reset
+    def _sample_human(self):
+        """Draws of build_assistive_env / Human.init / create_human, in the reference's order."""
+        rng = self.np_random
+        floor_friction = rng.uniform(0.025, 0.5)
+        gender = rng.choice(['male', 'female'])
+        impairment = rng.choice(['none', 'limits', 'weakness', 'tremor'])
+        limit_scale = 1.0 if impairment != 'limits' else rng.uniform(0.5, 1.0)
+        strength = 1.0 if impairment != 'weakness' else rng.uniform(0.25, 1.0)
+        n_human_joints = 10  # human.right_arm_joints in the reference
+        tremors = np.zeros(n_human_joints) if impairment != 'tremor' else rng.uniform(np.deg2rad(-10), np.deg2rad(10), size=n_human_joints)
+        value = rng.uniform(0.4, 0.8)  # skin colour: HSV value of (0.8, 0.6, 0.4)
+        return dict(floor_friction=float(floor_friction), gender=str(gender), impairment=str(impairment),
+                    limit_scale=float(limit_scale), strength=float(strength), tremors=tremors, skin_value=float(value))
+
+    def reset_assistive_env(self, options=None) -> dict:
+        """The start of a robot task's reset (upstream ``build_assistive_env`` and
+        ``setup_joints``): draw the person, take the gender's model, set the floor's friction and
+        the skin colour, seat the person. Returns the draws. ``options['human_draws']`` replaces
+        some of them."""
+        draws = self._sample_human()
+        if options and 'human_draws' in options:
+            # parity tests replay a reference reset's human draws (the RNGs differ); the draws
+            # above are still made so the rest of the reset uses the same random stream
+            draws.update(options['human_draws'])
+            draws['tremors'] = np.asarray(draws['tremors'], dtype=np.float64)
+        self.gender, self.impairment = draws['gender'], draws['impairment']
+        self.human_draws = draws
+        self.sim = self._simulator(self.gender)
+        self._resolve_ids()
+        self.sim.reset()
+        m, d = self.sim.model, self.sim.data
+        m.geom_friction[self.floor_geom, 0] = draws['floor_friction']
+        self.robot.set_floor_friction(draws['floor_friction'])
+        h, s, _ = colorsys.rgb_to_hsv(0.8, 0.6, 0.4)
+        self.human.set_skin_colour(colorsys.hsv_to_rgb(h, s, draws['skin_value']))
+
+        # seated human (Human.init + setup_joints): limits scaled, pose clipped, right arm live
+        self.human.setup_joints(draws['limit_scale'], self.impairment, draws['tremors'])
+        self.human_target_angles = self.human.target_angles
+        self.tremors = self.human.tremors
+        mujoco.mj_kinematics(m, d)
+        return draws
+
+    # ------------------------------------------------------------------ robot tasks: initial pose
+    def _initial_pose_clearance(self, q):
+        """Collision test for an initial pose. ``None``: the pose is never used. Otherwise the
+        whole robot's and tool's clearance from the person, up to ``human_clearance`` (negative:
+        penetration depth), for :meth:`_initial_pose`'s ranking.
+
+        Never used: the moving arm (links 3-7, gripper) or the tool within ``human_clearance``
+        (5 cm, the fork's card #44 rule) of the person, or any part of the robot or tool
+        touching the furniture. The clearance includes the mount, base, link 1 and link 2
+        (``Jaco.mount_bodies``); above 0 the robot is clear of the person, upstream's own test
+        (``get_closest_points(human, distance=0)`` on every robot link). Needs the kinematics
+        of ``q`` (the IK solver leaves them)."""
+        if self.sim.min_distance(self.robot_moving_geoms + self.tool_geoms, self.human_geoms,
+                                 self.human_clearance) < self.human_clearance:
+            return None
+        if self.sim.min_distance(self.robot_geoms + self.tool_geoms, self.furniture_geoms, 1e-3) <= 0.0:
+            return None
+        if self._robot_self_penetration():
+            return None
+        # the moving arm keeps >= human_clearance here, so this is the whole robot's clearance up to it
+        return self.sim.min_distance(self.robot_mount_geoms, self.human_geoms, self.human_clearance)
+
+    def _initial_pose(self, target_pos, target_quat):
+        """The ranked IK restarts (:meth:`agents.robot.Robot.ik_random_restarts`) with this env's
+        clearance test."""
+        return self.robot.ik_random_restarts(self.np_random, self.ik, target_pos, target_quat,
+                                             self._initial_pose_clearance, self.human_clearance,
+                                             self.ik_max_restarts, self.ik_success_threshold)
+
+    def init_robot_pose(self, target_ee_pos, target_ee_quat, goals):
+        """Upstream ``init_robot_pose``: put the robot at its start pose, by its ``placement``.
+        ``goals`` are the (position, quaternion or None) the base search should reach, the first
+        being the start pose of the end effector (used by ``toc`` robots)."""
+        d = self.sim.data
+        self.init_pose_samples = 1
+        self.toc_goals_reached = None
+        if self.robot.placement == 'wheelchair':
+            self.ik_success, q, self.ik_restarts = self._initial_pose(target_ee_pos, target_ee_quat)
+            if q is None:
+                # Every restart's solution touched the wheelchair or brought the moving arm or the
+                # tool within human_clearance of the person. Not expected: on the 125 targets of
+                # seeds 0-999 the arm cannot reach, 98-100 of 100 restart solutions pass this test
+                # (card #67 run 4).
+                raise InitialPoseError('reset: no initial arm pose out of %d IK restarts keeps %.2f m from the '
+                                       'person and clear of the wheelchair (target %s)'
+                                       % (self.ik_max_restarts, self.human_clearance, np.round(target_ee_pos, 4)))
+            d.qpos[self.robot_qadr] = q
+        elif self.robot.placement == 'toc':
+            self.init_pose_samples, self.toc_goals_reached, attempts = self.robot.toc_initial_pose(
+                self.np_random, self.task, self.ik, goals, self._initial_pose_clearance,
+                self.init_pose_max_samples, self.human_clearance)
+            self.ik_success, self.ik_restarts = True, attempts
+        else:
+            self.init_pose_samples = self.robot.mobile_initial_pose(
+                self.np_random, self.task, self._initial_pose_clearance, self.init_pose_max_samples,
+                self.human_clearance)
+            # no IK runs for a mobile robot (upstream init_robot_pose, mobile branch), so reset's
+            # info reports ik_success None; mobile_reach checks the reach apart (card #68 review,
+            # finding 2)
+            self.ik_success, self.ik_restarts = None, 0
+
+    def hold_initial_pose(self):
+        """Zero velocity and servo targets at the initial pose (each driven joint's own angle)."""
+        m, d = self.sim.model, self.sim.data
+        d.qvel[:] = 0
+        d.ctrl[self.robot_actuators] = d.qpos[m.jnt_qposadr[m.actuator_trnid[self.robot_actuators, 0]]]
+
+    def start_servos(self, strength: float):
+        """Set the episode's servos and compute the state's forces (``forward``)."""
+        if self.servo_rule == 'coupled':
+            # the servo rows are part of the state's constraint solve: set them before forward()
+            self._set_episode_servos(strength)
+        self.sim.forward()
+        if self.servo_rule != 'coupled':
+            self._set_episode_servos(strength)   # card #85's order, kept for its numbers
+        self.refresh_servo_damping()
+
+    def reset_info(self, draws: dict) -> dict:
+        base_pos, base_quat = self.robot_base_frame()
+        return {'gender': self.gender, 'impairment': self.impairment, 'limit_scale': float(draws['limit_scale']),
+                'strength': float(draws['strength']), 'human_clearance': float(self.init_human_clearance),
+                # None for the mobile Stretch: no IK runs at its reset (see mobile_reach)
+                'ik_success': None if self.ik_success is None else bool(self.ik_success),
+                'ik_restarts': int(self.ik_restarts),
+                'init_pose_samples': int(self.init_pose_samples),
+                'toc_goals_reached': self.toc_goals_reached,
+                'robot_base_pos': base_pos, 'robot_base_quat': wxyz_to_xyzw(base_quat)}
+
+    def _set_episode_servos(self, strength):
+        """Servos: robot as upstream's Robot (gain 0.05, force 1; the Stretch's own lists); human as
+        setup_joints, or a tremor human as take_step drives it (gain 0.05, force 1, targets in
+        update_human_targets). A robot with gravity (the Stretch) gets card #68's gravity feedforward
+        under the ``independent`` rule only: a ``coupled`` servo is a velocity constraint that supplies
+        the holding force itself, up to its limit, as Bullet's motor does."""
+        self.set_servo_gains(self.robot_actuators, self.robot.servo_rate, self.robot.servo_force_limit)
+        if not self.robot.gravcomp and self.servo_rule != 'coupled':
+            self.robot.servo_gravity_feedforward()
+        if self.impairment == 'tremor':
+            self.set_servo_gains(self.human_actuators, HUMAN_TREMOR_GAIN / self.robot.pybullet_timestep,
+                                 HUMAN_TREMOR_FORCE)
+        else:
+            self.set_servo_gains(self.human_actuators, HUMAN_REACTIVE_GAIN / self.robot.pybullet_timestep,
+                                 HUMAN_REACTIVE_FORCE * strength)
+
+    # ------------------------------------------------------------------ robot queries (agents/robot.py)
+    def robot_base_frame(self):
+        """PyBullet's robot base pose, (w, x, y, z): the observation frame."""
+        return self.robot.base_pose()
+
+    def _robot_self_penetration(self) -> bool:
+        return self.robot.self_penetration()
+
+    def mobile_reach(self, goal_pos, **kwargs):
+        """The Stretch's reach check (:meth:`agents.stretch.Stretch.mobile_reach`)."""
+        if not self.robot.mobile:
+            raise ValueError('mobile_reach is for a mobile robot')
+        return self.robot.mobile_reach(goal_pos, **kwargs)
+
     # ------------------------------------------------------------------ rendering (card #82)
     def _init_rendering(self, render_mode: Optional[str], width: int, height: int):
         """``render_mode`` None (no rendering, the default), ``'rgb_array'`` (offscreen frames of
@@ -271,13 +563,16 @@ class AssistiveMujocoEnv(gym.Env):
         if self.ik is not None:
             self.ik.close()
         self.ik = None
+        for agent in (self.robot, self.human, self.tool, self.furniture):
+            if isinstance(agent, Agent):
+                agent.close()  # drops the agent's references to the model and data
         for sim in self._sims.values():
             sim.close()
         self._sims = {}
         self.sim = None
         self._closed = True
 
-    # ------------------------------------------------------------------ robot state (set by subclasses)
+    # ------------------------------------------------------------------ robot state (set by _resolve_ids)
     robot_qadr: np.ndarray          # the joint each action moves
     robot_actuators: np.ndarray     # the robot's servos, one per driven joint (more than actions on the Stretch)
     servo_ids: np.ndarray       # every position servo of the scene (set by the task)

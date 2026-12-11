@@ -13,11 +13,11 @@ import mujoco
 
 from assistive_mujoco.core.sim import SERVO_SOLIMP, SimulationUnstable
 from assistive_mujoco.core.transforms import to_frame, wxyz_to_xyzw
-from assistive_mujoco.envs import human_scene as human_mod
-from assistive_mujoco.envs.human_scene import SeatedPoser, upstream_self_collision
+from assistive_mujoco.envs import human_creation as human_mod
+from assistive_mujoco.envs.human_creation import SeatedPoser, upstream_self_collision
 from assistive_mujoco.envs.human_params import RIGHT_ARM_JOINTS, human_params
-from assistive_mujoco.envs.scratch_itch import ScratchItchJacoEnv
-from assistive_mujoco.envs.agents import tool as scratcher
+from assistive_mujoco.envs.scratch_itch_envs import ScratchItchJacoEnv
+from assistive_mujoco.envs.agents.tool import Scratcher as scratcher
 
 from conftest import REPO
 

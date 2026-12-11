@@ -10,7 +10,7 @@ import pytest
 import mujoco
 
 from assistive_mujoco.core import contact
-from assistive_mujoco.envs.scratch_itch import ScratchItchJacoEnv
+from assistive_mujoco.envs.scratch_itch_envs import ScratchItchJacoEnv
 
 UPSTREAM_LINK_FRICTION = 0.5          # Bullet's default lateral friction, on every robot, human, tool link
 UPSTREAM_PAIR_FRICTION = UPSTREAM_LINK_FRICTION * UPSTREAM_LINK_FRICTION

@@ -1,7 +1,7 @@
 """Envs with the human alone (card #69): upstream ``HumanTesting`` and the set-ups behind it.
 
-:class:`HumanSceneEnv` puts the full human (``human/model.py``) in one of the set-ups of
-``human/setups.py`` (standing, seated in the wheelchair, lying on the bed) and steps it as upstream's
+:class:`HumanSceneEnv` puts the full human (``envs/human_creation.py``) in one of the set-ups of
+``envs/human_setups.py`` (standing, seated in the wheelchair, lying on the bed) and steps it as upstream's
 ``AssistiveEnv.take_step`` steps a human agent. It has no robot and no task reward; tests and the
 card #69 checks use it, and tasks with a robot reuse its pieces (:class:`HumanController`,
 ``SeatedPoser``, :class:`BedSettler`).
@@ -25,11 +25,12 @@ import mujoco
 from gymnasium import spaces
 
 from ..core.sim import Simulator, geoms_of_bodies, subtree_body_ids
-from . import human_scene as human_mod
+from . import human_creation as human_mod
 from . import human_setups as setups
-from .agents.human import (BodySize, HumanController, MOTOR_FORCE, MOTOR_GAIN, draw_human, group_joints,
+from .agents.human import (HumanController, MOTOR_FORCE, MOTOR_GAIN, draw_human, group_joints,
                            joint_index_by_name, live_joints)
 from .env import AssistiveMujocoEnv
+from .human_creation import BodySize
 
 # compiled scene models, keyed by everything that changes the model; every env deep-copies its own
 _SCENE_CACHE: Dict[tuple, mujoco.MjModel] = {}

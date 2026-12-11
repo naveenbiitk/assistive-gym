@@ -21,10 +21,11 @@ import numpy as np
 import pytest
 import mujoco
 
-from assistive_mujoco.envs import human_scene as human_mod
+from assistive_mujoco.envs import human_creation as human_mod
 from assistive_mujoco.envs.human_params import human_params, RIGHT_ARM_JOINTS
-from assistive_mujoco.envs.scratch_itch import ScratchItchJacoEnv, HUMAN_REACTIVE_GAIN, HUMAN_REACTIVE_FORCE
-from assistive_mujoco.envs.agents import tool as scratcher
+from assistive_mujoco.envs.agents.human import HUMAN_REACTIVE_FORCE, HUMAN_REACTIVE_GAIN
+from assistive_mujoco.envs.scratch_itch_envs import ScratchItchJacoEnv
+from assistive_mujoco.envs.agents.tool import Scratcher as scratcher
 
 from conftest import REPO
 

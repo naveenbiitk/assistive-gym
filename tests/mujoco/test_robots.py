@@ -13,7 +13,9 @@ import mujoco
 import assistive_mujoco
 from assistive_mujoco.core.sim import SimulationUnstable
 from assistive_mujoco.core.transforms import multiply_transforms, quat_from_euler, rotate, xyzw_to_wxyz
-from assistive_mujoco.envs import scratch_itch as si
+from assistive_mujoco.envs.agents import furniture
+from assistive_mujoco.envs.agents import robot as robot_mod
+from assistive_mujoco.envs import scratch_itch_envs as sie
 
 from conftest import REPO
 from test_physics_and_model import _assert_settings
@@ -21,8 +23,8 @@ from test_seeding_and_actions import JOINT_LIMIT_TOL
 
 FORCE_LIMIT = 1000.0   # N, the card #44 threshold
 NEW_ROBOTS = ('PR2', 'Baxter', 'Sawyer', 'Panda', 'Stretch')
-ENVS = {'PR2': si.ScratchItchPR2Env, 'Baxter': si.ScratchItchBaxterEnv, 'Sawyer': si.ScratchItchSawyerEnv,
-        'Panda': si.ScratchItchPandaEnv, 'Stretch': si.ScratchItchStretchEnv}
+ENVS = {'PR2': sie.ScratchItchPR2Env, 'Baxter': sie.ScratchItchBaxterEnv, 'Sawyer': sie.ScratchItchSawyerEnv,
+        'Panda': sie.ScratchItchPandaEnv, 'Stretch': sie.ScratchItchStretchEnv}
 # actions, driven joints (servos), observed robot joints; upstream's action and observation sizes
 SIZES = {'PR2': (7, 7, 7), 'Baxter': (7, 7, 7), 'Sawyer': (7, 7, 7), 'Panda': (7, 7, 7), 'Stretch': (5, 8, 3)}
 PLACEMENT = {'PR2': 'toc', 'Baxter': 'toc', 'Sawyer': 'toc', 'Panda': 'wheelchair', 'Stretch': 'mobile'}
@@ -168,21 +170,21 @@ def test_placement(robot_env):
         # the model of this reset's simulator (read after the reset: the test can run alone; card #68
         # review, finding 4)
         m = env.sim.model
-        mount = [mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, g) for g in si.WHEELCHAIR_MOUNT_GEOMS]
+        mount = [mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, g) for g in furniture.WHEELCHAIR_MOUNT_GEOMS]
         assert all(g >= 0 for g in mount) == r.wheelchair_mounted and (r.wheelchair_mounted or all(g < 0 for g in mount))
         bp, bq = env.robot_base_frame()
         yaw = _yaw(bq)
         if r.placement == 'wheelchair':
-            np.testing.assert_allclose(bp, np.array(si.WHEELCHAIR_POS) + offset, atol=1e-9)
+            np.testing.assert_allclose(bp, np.array(furniture.WHEELCHAIR_POS) + offset, atol=1e-9)
             assert yaw == pytest.approx(-np.pi / 2, abs=1e-9)
             assert info['ik_success']   # the Panda's IK reached 20 of 20 targets (card #68 resets.csv)
         elif r.placement == 'toc':
-            rel = bp - (si.TOC_BASE_ORIGIN + offset)
+            rel = bp - (robot_mod.TOC_BASE_ORIGIN + offset)
             assert -0.5 <= rel[0] <= 0 and -0.5 <= rel[1] <= 0.5 and abs(rel[2]) < 1e-9, rel
             assert abs(np.degrees(yaw)) <= 30 + 1e-9
             # the end-effector goal is always among the reached ones (upstream's TOC rule)
             assert 1 <= info['toc_goals_reached'] <= 4
-            assert np.linalg.norm(env.sim.data.site_xpos[env.ee_site] - env.target_ee_pos) < si.TOC_IK_THRESHOLD
+            assert np.linalg.norm(env.sim.data.site_xpos[env.ee_site] - env.target_ee_pos) < robot_mod.TOC_IK_THRESHOLD
         else:
             rel = bp - offset
             assert np.all(np.abs(rel[:2]) <= 0.1) and abs(rel[2]) < 1e-9, rel
@@ -197,7 +199,7 @@ def test_stretch_action_mapping_and_hold():
     """The Stretch's 5 actions drive 8 joints (the 8-vs-5 bug): wheels, lift, the 4 telescoping
     arm joints with one target, wrist yaw; the observation leaves out the wheels. With zero actions
     the base and the lift hold (card #68: the base's frictionless contact uses condim 1)."""
-    env = si.ScratchItchStretchEnv()
+    env = sie.ScratchItchStretchEnv()
     try:
         r = env.robot
         assert len(r.arm_joints) == 5 and len(r.servo_joints) == 8
@@ -228,16 +230,16 @@ def test_stretch_reach():
     seeds 0-2, and with the base's planar pose free too, also the person's shoulder, elbow and wrist,
     within the TOC threshold of the other robots (3 cm). The check leaves the env's state alone.
     tools/card68_checks.py --only stretch_reach archives seeds 0-19."""
-    env = si.ScratchItchStretchEnv()
+    env = sie.ScratchItchStretchEnv()
     try:
         for seed in range(3):
             env.reset(seed=seed)
             d = env.sim.data
             qpos = d.qpos.copy()
             goals = [env.target_ee_pos] + [d.xpos[b].copy() for b in (env.shoulder_id, env.elbow_id, env.wrist_id)]
-            assert env.mobile_reach(goals[0], base_free=False) < si.TOC_IK_THRESHOLD, seed
+            assert env.mobile_reach(goals[0], base_free=False) < robot_mod.TOC_IK_THRESHOLD, seed
             for g in goals:
-                assert env.mobile_reach(g, base_free=True) < si.TOC_IK_THRESHOLD, (seed, g)
+                assert env.mobile_reach(g, base_free=True) < robot_mod.TOC_IK_THRESHOLD, (seed, g)
             np.testing.assert_array_equal(d.qpos, qpos)
     finally:
         env.close()
@@ -284,7 +286,7 @@ def test_right_arm_in_the_scene(name):
             assert m.body(parent).name == r.n(r.tool_body)
             assert m.site(env.ee_site).name == r.n('right_end_effector')
             assert info['toc_goals_reached'] == 4 and info['ik_success'] and info['human_clearance'] >= 0.0
-            assert np.linalg.norm(d.site_xpos[env.ee_site] - env.target_ee_pos) < si.TOC_IK_THRESHOLD
+            assert np.linalg.norm(d.site_xpos[env.ee_site] - env.target_ee_pos) < robot_mod.TOC_IK_THRESHOLD
             env.action_space.seed(seed)
             for _ in range(50):
                 obs, reward, _, _, step_info = env.step(env.action_space.sample())
@@ -298,7 +300,7 @@ def test_right_arm_in_the_scene(name):
 def test_stretch_base_contact_is_frictionless_condim1():
     """The cause of the card #68 Stretch blow-up: the frictionless base geoms keep condim 1 and
     priority 1 (zero friction in a pyramidal cone fed energy into the wheels)."""
-    env = si.ScratchItchStretchEnv()
+    env = sie.ScratchItchStretchEnv()
     try:
         env.reset(seed=0)
         m = env.sim.model
@@ -314,7 +316,7 @@ def test_sawyer_reset_pose_is_free_of_self_penetration():
     """The TOC search drops start poses inside the robot (card #68: without the rule the Sawyer's wrist
     started inside its pedestal on 10 of 20 seeds, and MuJoCo pushed it out at up to 5.3 rad/s or went
     unstable)."""
-    env = si.ScratchItchSawyerEnv()
+    env = sie.ScratchItchSawyerEnv()
     try:
         for seed in range(5):
             env.reset(seed=seed)

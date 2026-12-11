@@ -17,7 +17,7 @@ from typing import Dict, List, Optional
 
 import numpy as np
 
-from .robot import URDFRobot
+from .robot import Robot
 
 RIGHT_ARM = ['r_shoulder_pan_joint', 'r_shoulder_lift_joint', 'r_upper_arm_roll_joint', 'r_elbow_flex_joint',
              'r_forearm_roll_joint', 'r_wrist_flex_joint', 'r_wrist_roll_joint']
@@ -26,7 +26,7 @@ LEFT_ARM = ['l_shoulder_pan_joint', 'l_shoulder_lift_joint', 'l_upper_arm_roll_j
 
 
 @dataclass
-class PR2(URDFRobot):
+class PR2(Robot):
     name: str = 'pr2'
     asset: str = 'pr2/pr2.xml'
     base_body: str = 'base_footprint'

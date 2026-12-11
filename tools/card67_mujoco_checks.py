@@ -35,7 +35,7 @@ sys.path.insert(0, REPO)
 from assistive_mujoco.core.scene import asset_path  # noqa: E402
 from assistive_mujoco.core.transforms import quat_from_euler, xyzw_to_wxyz  # noqa: E402
 from assistive_mujoco.envs.human_params import SITTING_POSE, human_params  # noqa: E402
-from assistive_mujoco.envs.scratch_itch import ScratchItchJacoEnv  # noqa: E402
+from assistive_mujoco.envs.scratch_itch_envs import ScratchItchJacoEnv  # noqa: E402
 
 REF_ASSETS = os.path.join(REPO, 'assistive_gym', 'envs', 'assets')
 

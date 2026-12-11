@@ -11,7 +11,7 @@ import mujoco
 import assistive_mujoco  # noqa: F401
 from assistive_mujoco.envs.assets import build
 from assistive_mujoco.core.sim import PhysicsSettingsError
-from assistive_mujoco.envs.scratch_itch import ScratchItchJacoEnv
+from assistive_mujoco.envs.scratch_itch_envs import ScratchItchJacoEnv
 
 from conftest import ENV_ID, REPO
 

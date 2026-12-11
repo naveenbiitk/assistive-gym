@@ -12,11 +12,11 @@ from typing import Dict, List
 
 import numpy as np
 
-from .robot import URDFRobot
+from .robot import Robot
 
 
 @dataclass
-class Panda(URDFRobot):
+class Panda(Robot):
     name: str = 'panda'
     asset: str = 'panda/panda.xml'
     base_body: str = 'panda_link0'

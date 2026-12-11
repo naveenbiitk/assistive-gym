@@ -1,5 +1,5 @@
 """Card #69: the controllable human (HumanTesting), its action space and control, impairments at run
-time, upstream's joint clamp and the realistic arm limits (``human/model.py`` ``HumanController``)."""
+time, upstream's joint clamp and the realistic arm limits (``envs/agents/human.py`` ``HumanController``)."""
 import numpy as np
 import pytest
 

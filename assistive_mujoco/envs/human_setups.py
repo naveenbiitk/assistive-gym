@@ -29,14 +29,13 @@ import mujoco
 from ..core import contact, scene
 from ..core.sim import Simulator
 from ..core.transforms import quat_from_euler
-from . import human_scene as human_mod
-from .agents.human import ALL_JOINT_INDICES, JOINT_GROUP_INDICES, BodySize, joint_names_by_index, params_for
+from . import human_creation as human_mod
+from .agents.furniture import BED_FRICTION, BED_POS, Bed, Wheelchair  # BED_*: also read as human_setups.BED_*
+from .agents.human import ALL_JOINT_INDICES, JOINT_GROUP_INDICES, joint_names_by_index
+from .human_creation import BodySize, params_for
 from .human_params import SITTING_POSE
 
 SETUPS = ('standing', 'seated', 'lying')
-WHEELCHAIR_POS = (0.0, 0.0, 0.06)        # Furniture.init('wheelchair')
-BED_POS = (-0.1, 0.0, 0.0)               # Furniture.init('bed')
-BED_FRICTION = 2.5                       # bed 5 x human 0.5 in Bullet (bed_bathing.py:116)
 LYING_START_POS = (-0.15, 0.2, 0.95)     # bed_bathing.py:121
 LYING_START_EULER = (-np.pi / 2.0, 0.0, 0.0)
 SETTLE_GRAVITY = -1.0                    # bed_bathing.py:123
@@ -68,14 +67,14 @@ def build_scene(setup: str, gender: str, live_joints: Sequence[str], size: Optio
     scene.add_floor(spec)
     spec.worldbody.add_light(pos=[0, -1, 3], dir=[0, 0.3, -1], diffuse=[0.8, 0.8, 0.8])
     if setup == 'seated':
-        scene.attach_asset(spec, 'wheelchair/wheelchair.xml', 'furniture/', WHEELCHAIR_POS)
+        Wheelchair.add_to_scene(spec)
     elif setup == 'lying':
-        scene.attach_asset(spec, 'bed/bed.xml', 'furniture/', BED_POS)
+        Bed.add_to_scene(spec)
     human_mod.add_human(spec, gender, live_joints, pose=pose, size=size, gravcomp=human_gravcomp(setup, gravity))
     model = spec.compile()
     contact.apply(model)
     if setup == 'lying':
-        set_bed_friction(model)
+        Bed.set_friction(model)
     return model
 
 
@@ -96,9 +95,9 @@ def build_passive_scene(setup: str, gender: str, size: Optional[BodySize] = None
     spec = scene.new_world(timestep, (0, 0, gravity), name='human_passive_%s_%s' % (setup, gender))
     scene.add_floor(spec)
     if setup == 'seated':
-        scene.attach_asset(spec, 'wheelchair/wheelchair.xml', 'furniture/', WHEELCHAIR_POS)
+        Wheelchair.add_to_scene(spec)
     elif setup == 'lying':
-        scene.attach_asset(spec, 'bed/bed.xml', 'furniture/', BED_POS)
+        Bed.add_to_scene(spec)
     else:
         raise ValueError('passive scenes exist for seated and lying, got %r' % (setup,))
     human_mod.add_human(spec, gender, all_joints, pose=default_pose(setup) if setup == 'seated' else {}, size=size,
@@ -106,15 +105,8 @@ def build_passive_scene(setup: str, gender: str, size: Optional[BodySize] = None
     model = spec.compile()
     contact.apply(model)
     if setup == 'lying':
-        set_bed_friction(model)
+        Bed.set_friction(model)
     return model
-
-
-def set_bed_friction(model: mujoco.MjModel):
-    for g in range(model.ngeom):
-        name = model.geom(g).name
-        if name.startswith('furniture/bed_collision'):
-            model.geom_friction[g, 0] = BED_FRICTION
 
 
 def standing_root_height(poser: 'human_mod.SeatedPoser', q: np.ndarray) -> float:

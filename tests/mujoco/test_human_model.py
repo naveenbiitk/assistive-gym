@@ -16,10 +16,10 @@ import pytest
 mujoco = pytest.importorskip('mujoco')
 
 from assistive_mujoco.core.scene import asset_path  # noqa: E402
-from assistive_mujoco.envs.human_scene import asset_for  # noqa: E402
-from assistive_mujoco.envs.agents.human import (ALL_JOINT_INDICES, JOINT_GROUP_INDICES, BodySize, draw_human,  # noqa: E402
-                                          group_joints, human_spec, joint_names_by_index, live_joints, params_for,
-                                          static_joint_indices)
+from assistive_mujoco.envs.human_creation import BodySize, asset_for, human_spec, params_for  # noqa: E402
+from assistive_mujoco.envs.agents.human import (ALL_JOINT_INDICES, JOINT_GROUP_INDICES, draw_human,  # noqa: E402
+                                                group_joints, joint_names_by_index, live_joints,
+                                                static_joint_indices)
 
 REF = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'reference', 'upstream_fb799c3', 'card69')
 
@@ -155,7 +155,7 @@ def test_draw_rules():
 
 def test_scratch_itch_draws_are_the_same_rule():
     """ScratchItch keeps its own draws (card #85); after the floor friction they equal draw_human's."""
-    from assistive_mujoco.envs.scratch_itch import ScratchItchJacoEnv
+    from assistive_mujoco.envs.scratch_itch_envs import ScratchItchJacoEnv
     env = ScratchItchJacoEnv.__new__(ScratchItchJacoEnv)
     for seed in range(30):
         env.np_random = np.random.default_rng(seed)

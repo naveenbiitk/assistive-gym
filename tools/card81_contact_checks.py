@@ -68,11 +68,12 @@ import mujoco  # noqa: E402
 
 from assistive_mujoco.core import scene  # noqa: E402
 from assistive_mujoco.core.sim import SimulationUnstable, geoms_of_bodies  # noqa: E402
-from assistive_mujoco.envs import human_scene as human_mod  # noqa: E402
+from assistive_mujoco.envs import human_creation as human_mod  # noqa: E402
 from assistive_mujoco.envs.human_params import RIGHT_ARM_JOINTS  # noqa: E402
 from assistive_mujoco.envs import scratch_itch as si  # noqa: E402
-from assistive_mujoco.envs.scratch_itch import ScratchItchJacoEnv  # noqa: E402
-from assistive_mujoco.envs.agents import tool as scratcher  # noqa: E402
+from assistive_mujoco.envs.agents.furniture import WHEELCHAIR_POS  # noqa: E402
+from assistive_mujoco.envs.scratch_itch_envs import ScratchItchJacoEnv  # noqa: E402
+from assistive_mujoco.envs.agents.tool import Scratcher as scratcher  # noqa: E402
 
 try:
     from assistive_mujoco.core import contact as contact_mod  # noqa: E402  (card #81)
@@ -654,7 +655,7 @@ class ProbeEnv(ScratchItchJacoEnv):
         spec = scene.new_world(cls.TIME_STEP, (0, 0, cls.GRAVITY), name='card81_probe_%s' % gender)
         scene.add_floor(spec)
         spec.worldbody.add_light(pos=[0, -1, 3], dir=[0, 0.3, -1], diffuse=[0.8, 0.8, 0.8])
-        scene.attach_asset(spec, 'wheelchair/wheelchair.xml', 'furniture/', si.WHEELCHAIR_POS)
+        scene.attach_asset(spec, 'wheelchair/wheelchair.xml', 'furniture/', WHEELCHAIR_POS)
         human_mod.add_human(spec, gender, RIGHT_ARM_JOINTS)
         base_pos, base_quat = cls.robot_base_pose(robot)
         robot.add_to_scene(spec, cls.task_name, base_pos, base_quat)

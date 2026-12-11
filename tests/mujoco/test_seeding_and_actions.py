@@ -2,7 +2,7 @@
 import numpy as np
 
 from assistive_gym import train_sb3
-from assistive_mujoco.envs.scratch_itch import ScratchItchJacoEnv
+from assistive_mujoco.envs.scratch_itch_envs import ScratchItchJacoEnv
 
 from conftest import ENV_ID, rollout
 

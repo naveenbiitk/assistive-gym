@@ -12,7 +12,7 @@ mass is 0.1 m behind and 0.07 m above its frame, so the base offsets below place
 from dataclasses import dataclass, field
 from typing import Dict, List, Sequence, Tuple
 
-from .robot import URDFRobot
+from .robot import Robot
 from .baxter import (RETHINK_GRIPPER_POS, RETHINK_TOC_EE_ORIENT_RPY, RETHINK_TOOL_ORIENT_OFFSET,
                      RETHINK_TOOL_POS_OFFSET)
 
@@ -29,7 +29,7 @@ def _upstream_filter() -> List[Tuple[Sequence[str], Sequence[str]]]:
 
 
 @dataclass
-class Sawyer(URDFRobot):
+class Sawyer(Robot):
     name: str = 'sawyer'
     asset: str = 'sawyer/sawyer.xml'
     base_body: str = 'base'

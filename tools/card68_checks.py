@@ -39,12 +39,13 @@ import mujoco  # noqa: E402
 from assistive_mujoco.envs.assets.build import ROBOT_URDFS  # noqa: E402
 from assistive_mujoco.core.scene import attach_asset  # noqa: E402
 from assistive_mujoco.core.transforms import multiply_transforms, quat_from_euler, xyzw_to_wxyz  # noqa: E402
-from assistive_mujoco.envs import scratch_itch as si  # noqa: E402
+from assistive_mujoco.envs.agents import robot as robot_mod  # noqa: E402
+from assistive_mujoco.envs import scratch_itch_envs as sie  # noqa: E402
 
 from assistive_mujoco.envs.assets.build import ROBOT_RIGHT_ARMS  # noqa: E402
 
-ENVS = {'jaco': si.ScratchItchJacoEnv, 'pr2': si.ScratchItchPR2Env, 'baxter': si.ScratchItchBaxterEnv,
-        'sawyer': si.ScratchItchSawyerEnv, 'panda': si.ScratchItchPandaEnv, 'stretch': si.ScratchItchStretchEnv}
+ENVS = {'jaco': sie.ScratchItchJacoEnv, 'pr2': sie.ScratchItchPR2Env, 'baxter': sie.ScratchItchBaxterEnv,
+        'sawyer': sie.ScratchItchSawyerEnv, 'panda': sie.ScratchItchPandaEnv, 'stretch': sie.ScratchItchStretchEnv}
 # the right arm of the PR2 and the Baxter (not registered envs)
 for _name in ROBOT_RIGHT_ARMS:
     ENVS[_name + '_right'] = type(ENVS[_name].__name__.replace('Env', 'RightArmEnv'), (ENVS[_name],),
@@ -316,7 +317,7 @@ def check_stretch_contact(out, seeds=range(6), steps=200):
     rows = []
     for variant in ('condim1', 'condim3'):
         for seed in seeds:
-            env = si.ScratchItchStretchEnv()
+            env = sie.ScratchItchStretchEnv()
             env.reset(seed=seed)
             m, d = env.sim.model, env.sim.data
             bid = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, env.robot.n('base_link'))
@@ -360,7 +361,7 @@ def check_self_penetration(out, seeds=range(20)):
         for rule in ('on', 'off'):
             env = ENVS[name]()
             if rule == 'off':
-                env._robot_self_penetration = lambda: False
+                env.robot.self_penetration = lambda: False
             agg = []
             for seed in seeds:
                 env.reset(seed=seed)
@@ -395,7 +396,7 @@ def check_stretch_reach(out, seeds=range(20)):
     it, and with the base's planar pose free too (ScratchItchEnv.mobile_reach). Reached: within 3 cm (the
     TOC threshold)."""
     goal_names = ('start', 'shoulder', 'elbow', 'wrist')
-    env = si.ScratchItchStretchEnv()
+    env = sie.ScratchItchStretchEnv()
     rows = []
     for seed in seeds:
         env.reset(seed=seed)
@@ -404,11 +405,11 @@ def check_stretch_reach(out, seeds=range(20)):
         for gname, g in zip(goal_names, goals):
             for base in ('fixed', 'free'):
                 err = env.mobile_reach(g, base_free=(base == 'free'))
-                rows.append(dict(seed=seed, goal=gname, base=base, error='%.4f' % err, reached=int(err < si.TOC_IK_THRESHOLD)))
+                rows.append(dict(seed=seed, goal=gname, base=base, error='%.4f' % err, reached=int(err < robot_mod.TOC_IK_THRESHOLD)))
     env.close()
     lines = ['Stretch reach, seeds 0-%d: position IK of the end effector from each reset (ScratchItchEnv.mobile_reach),' % (len(seeds) - 1),
              'lift + arm extension + wrist yaw; base fixed where reset put it, or its planar pose (x, y, yaw) free too.',
-             'reached: error < %.2f m (the TOC threshold); seeds reached out of %d, and the largest error.' % (si.TOC_IK_THRESHOLD, len(seeds)),
+             'reached: error < %.2f m (the TOC threshold); seeds reached out of %d, and the largest error.' % (robot_mod.TOC_IK_THRESHOLD, len(seeds)),
              '%-10s %16s %16s' % ('goal', 'base fixed', 'base free')]
     for gname in goal_names:
         cells = []

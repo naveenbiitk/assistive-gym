@@ -2,10 +2,10 @@
 
 Run from the repository root:
 
-    python -m assistive_mujoco.assets.build            # writes assistive_mujoco/assets/*
-    python -m assistive_mujoco.assets.build --check    # rebuilds in a temp dir and diffs against the committed files
+    python -m assistive_mujoco.envs.assets.build            # writes assistive_mujoco/envs/assets/*
+    python -m assistive_mujoco.envs.assets.build --check    # rebuilds in a temp dir and diffs against the committed files
 
-Nothing under assistive_mujoco/assets/ is edited by hand: change this script and rerun it.
+Nothing under assistive_mujoco/envs/assets/ is edited by hand: change this script and rerun it.
 
 What it does
 ------------
@@ -30,7 +30,7 @@ What it does
 * Scratcher (``scratcher/scratcher.xml``): ``scratcher/tool_scratch.urdf`` as one body
   (handle frame = PyBullet base, site ``tool_tip`` = PyBullet link 1), 0.1 kg per part as
   in the URDF, inertia from the shapes.
-* Capsule human (``human/human_{male,female}.xml``): from ``human/params.py`` (the numbers
+* Capsule human (``human/human_{male,female}.xml``): from ``envs/human_params.py`` (the numbers
   of ``human_creation.py``), with joints, zero pose, the reference's link masses with
   centre of mass and inertia from the shapes. The head's VHACD mesh is split as above.
 * Bed (``bed/bed.xml``, card #69): ``bed/bed.urdf`` (mass 0, static). The VHACD collision OBJ

@@ -19,7 +19,7 @@ import mujoco.viewer
 
 from assistive_mujoco import env_viewer
 from assistive_mujoco.core import render
-from assistive_mujoco.envs.scratch_itch import ScratchItchJacoEnv
+from assistive_mujoco.envs.scratch_itch_envs import ScratchItchJacoEnv
 from conftest import ENV_ID, REPO
 
 
@@ -82,7 +82,7 @@ def test_render_without_gl_raises_with_hint():
     """No headless backend and no display: render() raises RenderingUnavailable with the
     MUJOCO_GL hint (child process, since mujoco fixes its backend on import)."""
     code = ('import assistive_mujoco.core.render as r\n'
-            'from assistive_mujoco.envs.scratch_itch import ScratchItchJacoEnv\n'
+            'from assistive_mujoco.envs.scratch_itch_envs import ScratchItchJacoEnv\n'
             'e = ScratchItchJacoEnv(render_mode="rgb_array"); e.reset(seed=0)\n'
             'try:\n'
             '    e.render(); print("RENDERED")\n'

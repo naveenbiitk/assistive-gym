@@ -1,5 +1,5 @@
 """Card #69: the standing, seated (wheelchair) and lying (bed) set-ups of the human
-(``human/setups.py``): gravity per set-up, the bed asset, upstream's settle on the bed, and 5 s of
+(``envs/human_setups.py``): gravity per set-up, the bed asset, upstream's settle on the bed, and 5 s of
 simulation under gravity with zero actions."""
 import json
 import os

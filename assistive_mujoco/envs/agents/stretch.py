@@ -30,7 +30,7 @@ from typing import Dict, List
 import numpy as np
 import mujoco
 
-from .robot import URDFRobot
+from .robot import Robot
 
 ARM_SEGMENTS = ['joint_arm_l3', 'joint_arm_l2', 'joint_arm_l1', 'joint_arm_l0']
 # every link of stretch_uncalibrated.urdf but base_link (PyBullet links 0-35)
@@ -48,7 +48,7 @@ HEAVY_BODIES = ('base_link', 'link_right_wheel', 'link_left_wheel')
 
 
 @dataclass
-class Stretch(URDFRobot):
+class Stretch(Robot):
     name: str = 'stretch'
     asset: str = 'stretch/stretch.xml'
     base_body: str = 'base_link'
@@ -110,3 +110,74 @@ class Stretch(URDFRobot):
             model.body_mass[b] = new
             model.body_inertia[b] *= ratio
         mujoco.mj_setConst(model, mujoco.MjData(model))
+
+    REACH_STARTS = 5   # mobile_reach: the current pose and 4 random ones
+
+    def mobile_reach(self, goal_pos, base_free: bool = True, max_iters: int = 200, damping: float = 1e-2,
+                     max_step: float = 0.1, seed: int = 0):
+        """A reach check for the mobile Stretch, not part of reset: upstream runs no IK for a mobile
+        robot (``init_robot_pose`` draws a random base and lift), and neither does
+        :meth:`mobile_initial_pose` (card #68 review, finding 2). Position-only damped least squares
+        of the end effector to ``goal_pos`` from the current state, on a copy of the data (the env's
+        state does not change). Variables: the lift, the arm extension (one value on the 4 telescoping
+        joints, as the action duplication drives them), the wrist yaw and, with ``base_free``, the
+        base's planar pose (x, y and yaw about the vertical, which the differential drive reaches given
+        time and room; nothing here checks the path). Joint limits are kept; the base's height, roll and
+        pitch stay. :attr:`REACH_STARTS` starts: the current pose, then random joint values in their
+        limits (base at the current pose). Returns the smallest position error (m)."""
+        m = self.sim.model
+        J = mujoco.mjtObj.mjOBJ_JOINT
+        groups, start = [], 0
+        for jname, dup in zip(self.arm_joints, self.duplication):
+            joints = self.servo_joints[start:start + dup]
+            start += dup
+            if jname not in self.wheel_joints:
+                groups.append([mujoco.mj_name2id(m, J, self.n(j)) for j in joints])
+        qadr = [np.array([m.jnt_qposadr[j] for j in g]) for g in groups]
+        dadr = [np.array([m.jnt_dofadr[j] for j in g]) for g in groups]
+        lower = np.array([m.jnt_range[g[0]][0] for g in groups])
+        upper = np.array([m.jnt_range[g[0]][1] for g in groups])
+        free_dof = m.jnt_dofadr[mujoco.mj_name2id(m, J, self.n('base_free'))]
+        fq = self.base_free_qadr
+        goal = np.asarray(goal_pos, dtype=np.float64)
+        rng = np.random.default_rng(seed)
+        jacp, jacr = np.zeros((3, m.nv)), np.zeros((3, m.nv))
+        d = mujoco.MjData(m)
+        best = np.inf
+        for k in range(self.REACH_STARTS):
+            d.qpos[:] = self.sim.data.qpos
+            if k > 0:
+                for a, x in zip(qadr, lower + (upper - lower) * rng.random(len(groups))):
+                    d.qpos[a] = x
+            for _ in range(max_iters):
+                mujoco.mj_kinematics(m, d)
+                mujoco.mj_comPos(m, d)
+                e = goal - d.site_xpos[self.ee_site]
+                if np.linalg.norm(e) < 1e-4:
+                    break
+                mujoco.mj_jacSite(m, d, jacp, jacr, self.ee_site)
+                cols = [jacp[:, a].sum(axis=1) for a in dadr]
+                if base_free:
+                    R = np.zeros(9)
+                    mujoco.mju_quat2Mat(R, d.qpos[fq + 3:fq + 7])
+                    # x, y translation (world frame dofs) and yaw about the world vertical (the free
+                    # joint's rotation dofs are in the body frame: their combination R^T e_z)
+                    cols += [jacp[:, free_dof], jacp[:, free_dof + 1], jacp[:, free_dof + 3:free_dof + 6] @ R.reshape(3, 3)[2]]
+                Jm = np.stack(cols, axis=1)
+                dz = Jm.T @ np.linalg.solve(Jm @ Jm.T + damping ** 2 * np.eye(3), e)
+                n = np.abs(dz).max()
+                if n > max_step:
+                    dz *= max_step / n
+                for i, a in enumerate(qadr):
+                    d.qpos[a] = np.clip(d.qpos[a[0]] + dz[i], lower[i], upper[i])
+                if base_free:
+                    g = len(groups)
+                    d.qpos[fq:fq + 2] += dz[g:g + 2]
+                    turn = np.zeros(4)
+                    mujoco.mju_axisAngle2Quat(turn, np.array([0.0, 0.0, 1.0]), dz[g + 2])
+                    q = np.zeros(4)
+                    mujoco.mju_mulQuat(q, turn, d.qpos[fq + 3:fq + 7].copy())
+                    d.qpos[fq + 3:fq + 7] = q
+            mujoco.mj_kinematics(m, d)
+            best = min(best, float(np.linalg.norm(goal - d.site_xpos[self.ee_site])))
+        return best

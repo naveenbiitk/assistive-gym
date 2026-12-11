@@ -238,7 +238,7 @@ def human_params(gender: str, mass: Optional[float] = None, radius_scale: float 
 # Seated pose of the ScratchItch task, as upstream's ScratchItchEnv.reset gives it to
 # Human.setup_joints (scratch_itch.py ``joints_positions``, in degrees there); every other
 # joint 0. setup_joints clips each value to the joint's limits, which limit_scale shrinks
-# (see SEATED_JOINT_RULES in human/human.py). The fork used rounded radians (0.5, -1.57, 1.4).
+# (see ``human_creation.SeatedPoser``). The fork used rounded radians (0.5, -1.57, 1.4).
 SITTING_POSE: Dict[str, float] = {
     'j_right_shoulder_x': float(np.deg2rad(30)), 'j_right_elbow': float(np.deg2rad(-90)),
     'j_left_elbow': float(np.deg2rad(-90)), 'j_right_hip_x': float(np.deg2rad(-90)),
