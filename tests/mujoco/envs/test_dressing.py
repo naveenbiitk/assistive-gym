@@ -30,11 +30,12 @@ import dressing_checks  # noqa: E402  (the scripted paths)
 
 ROBOTS = ('Jaco', 'PR2', 'Baxter', 'Sawyer', 'Stretch', 'Panda')
 FORCE_LIMIT = 1000.0         # N, the card #44 threshold, on every contact force in newtons
-CLOTH_FORCE_LIMIT = 100.0    # N of cloth on the person; with a rigid anchor random actions gave over 300 N
-# rollouts of the default run: PR2's and Baxter's seed 2 and the Stretch's 0 gave large cloth forces
-# while the cloth's anchor was rigid; with Baxter's 4 the cloth flew apart while it also collided with
-# the robot
-ROLLOUTS = (('Jaco', 0), ('PR2', 2), ('Baxter', 2), ('Baxter', 4), ('Sawyer', 0), ('Stretch', 0), ('Panda', 0))
+# N of cloth on the person: a bound that catches the cloth blowing up, not a safe force. Random actions can
+# drag the sleeve across the person's lap: the largest of these episodes' 60 is 212 N (Stretch, seed 5)
+CLOTH_FORCE_LIMIT = 300.0
+# rollouts of the default run: each robot's episodes with large cloth forces. With a rigid anchor
+# (Sleeve.HOLD_MASS None) the Stretch's seed 5 blows up
+ROLLOUTS = (('Jaco', 2), ('PR2', 8), ('Baxter', 2), ('Baxter', 8), ('Sawyer', 3), ('Stretch', 5), ('Panda', 2))
 REFERENCE = os.environ.get('ASSISTIVE_UPSTREAM_REFERENCE_CARD72',
                            os.path.join(REPO, 'tests', 'mujoco', 'reference', 'upstream_fb799c3', 'card72'))
 
@@ -340,7 +341,18 @@ def test_the_robot_can_pull_the_sleeve_onto_the_arm(envs):
     env = envs('Jaco').unwrapped
     dressed = 0
     for seed in (1, 2, 3):
-        rows = dressing_checks.drive(env, seed)
+        felt = []                      # (cloth force the reward counts, the observation's last value)
+
+        def feel(e, row):
+            counted = np.linalg.norm(e.cloth_forces, axis=-1).sum()
+            speed = np.linalg.norm(e.sim.site_linear_velocity(e.ee_site))
+            assert row['reward_terms']['preferences'] == pytest.approx(-0.25 * speed - 0.01 * counted)
+            felt.append((counted, e._get_obs()[-1]))
+        rows = dressing_checks.drive(env, seed, record=feel)
+        # the sleeve on the arm is felt: the force reaches the observation and the penalty
+        counted, observed = np.array(felt).T
+        assert counted.max() > 5.0
+        np.testing.assert_allclose(observed, counted, rtol=1e-5)
         progress = [r['progress'] for r in rows]
         assert progress[0] < 0.1 and max(r['cloth_force_on_human_newtons'] for r in rows) < CLOTH_FORCE_LIMIT
         if rows[-1]['task_success']:
@@ -367,8 +379,8 @@ def _rollout(env, seed, steps=200):
         q = u.sim.data.qpos[u.robot.qadr]
         assert np.all(q > u.robot.lower - JOINT_LIMIT_TOL) and np.all(q < u.robot.upper + JOINT_LIMIT_TOL)
         assert np.isfinite(u.sim.data.qpos).all() and np.abs(u.sim.data.qvel[u.sleeve.dofadr]).max() < 30.0
-        # the edges are soft: a sleeve caught on the forearm and dragged off stretches (up to 6 seen);
-        # the cloth flying apart read 15-20
+        # the edges are soft: a sleeve caught on the person and dragged off stretches (up to 4.2 in
+        # these actions' 60 episodes); cloth flying apart read 15 and more
         assert dressing_checks.edge_stretch(u) < 10.0
     assert [w.number for w in u.sim.data.warning] == warnings_before
 
