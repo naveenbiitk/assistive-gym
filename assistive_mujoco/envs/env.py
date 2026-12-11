@@ -325,7 +325,8 @@ class AssistiveMujocoEnv(gym.Env):
         (cls.make_human() if human is None else human).add_to_scene(spec, gender)
         base_pos, base_quat = cls.robot_base_pose(robot)
         robot.add_to_scene(spec, cls.task_name, base_pos, base_quat)
-        cls.tool_class.attach_to_robot(spec, robot, cls.task_name)
+        if cls.tool_class is not None:
+            cls.tool_class.attach_to_robot(spec, robot, cls.task_name)
         cls.add_task_objects(spec)
         model = spec.compile()
         robot.finalize(model)  # the Stretch's mass overrides
@@ -335,9 +336,10 @@ class AssistiveMujocoEnv(gym.Env):
         return model
 
     def create_agents(self):
-        """The person, tool and wheelchair of a robot task (the robot is made before __init__)."""
+        """The person, tool and wheelchair of a robot task (the robot is made before __init__).
+        Dressing has no tool (``tool_class`` None): the robot holds the cloth."""
         self.human = self.make_human()
-        self.tool = self.tool_class()
+        self.tool = None if self.tool_class is None else self.tool_class()
         self.furniture = Wheelchair()
         self.gender = None
         self.impairment = None
@@ -346,8 +348,9 @@ class AssistiveMujocoEnv(gym.Env):
         self.tremors = np.zeros(len(self.human.live_joints))
 
     def tools(self):
-        """The task's tools, the one in ``tool`` first (ArmManipulation: two with a two-armed robot)."""
-        return (self.tool,)
+        """The task's tools, the one in ``tool`` first (ArmManipulation: two with a two-armed robot;
+        Dressing: none)."""
+        return () if self.tool is None else (self.tool,)
 
     def _resolve_ids(self):
         """Bind the agents to the current simulator's model, and keep their ids under the env's
@@ -373,8 +376,11 @@ class AssistiveMujocoEnv(gym.Env):
         self.robot_geoms = robot.geoms
         self.robot_mount_geoms, self.robot_moving_geoms = robot.mount_geoms, robot.moving_geoms
 
-        self.tool_body, self.tool_tip_site = tool.body, tool.tip_site
-        self.tool_target_geoms, self.tool_geoms = tool.target_geoms, tool.geoms
+        if tool is None:
+            self.tool_body, self.tool_tip_site, self.tool_target_geoms, self.tool_geoms = None, None, set(), []
+        else:
+            self.tool_body, self.tool_tip_site = tool.body, tool.tip_site
+            self.tool_target_geoms, self.tool_geoms = tool.target_geoms, tool.geoms
 
         self.human_joint_ids = human.joint_ids
         self.human_qadr, self.human_dofadr = human.qadr, human.dofadr
@@ -481,11 +487,12 @@ class AssistiveMujocoEnv(gym.Env):
                                              self._initial_pose_clearance, self.human_clearance,
                                              self.ik_max_restarts, self.ik_success_threshold)
 
-    def init_robot_pose(self, target_ee_pos, target_ee_quat, goals, n_start: int = 1):
+    def init_robot_pose(self, target_ee_pos, target_ee_quat, goals, n_start: int = 1, right_side: bool = True):
         """Upstream ``init_robot_pose``: put the robot at its start pose, by its ``placement``.
         ``goals`` are the (position, quaternion or None) the base search should reach, the first
         being the start pose of the end effector (used by ``toc`` robots). The first ``n_start`` of them
-        are upstream's ``start_pos_orient``: a base pose that misses one does not count."""
+        are upstream's ``start_pos_orient``: a base pose that misses one does not count. ``right_side``
+        False (Dressing): the TOC search stands the robot at the person's left, as upstream's."""
         d = self.sim.data
         self.init_pose_samples = 1
         self.toc_goals_reached = None
@@ -503,7 +510,7 @@ class AssistiveMujocoEnv(gym.Env):
         elif self.robot.placement == 'toc':
             self.init_pose_samples, self.toc_goals_reached, attempts = self.robot.toc_initial_pose(
                 self.np_random, self.task, self.ik, goals, self._initial_pose_clearance,
-                self.init_pose_max_samples, self.human_clearance, n_start)
+                self.init_pose_max_samples, self.human_clearance, n_start, right_side)
             self.ik_success, self.ik_restarts = True, attempts
         else:
             self.init_pose_samples = self.robot.mobile_initial_pose(
