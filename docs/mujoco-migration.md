@@ -37,7 +37,7 @@ scripts, in `tools/`:
 | PyBullet reference (`assistive_gym/envs/`) | MuJoCo port (`assistive_mujoco/envs/`) |
 | --- | --- |
 | `env.py` `AssistiveEnv` (connect, reset, `take_step`, `human_preferences`, `init_robot_pose`) | `env.py` `AssistiveMujocoEnv`; physics in `core/sim.py`, IK in `core/ik.py` |
-| `agents/agent.py` `Agent` (per-body wrapper around a PyBullet body id) | `agents/agent.py` `Agent`: ids resolved once per model (`bind`), queries on `Simulator` |
+| `agents/agent.py` `Agent` (per-body wrapper around a PyBullet body id) | `agents/agent.py` `Agent`: ids resolved at every reset (`bind`), queries on `Simulator` |
 | `agents/robot.py` `Robot` (IK, TOC base placement) | `agents/robot.py` `Robot` (`ik_random_restarts`, `position_robot_toc`, JLWKI) |
 | `agents/jaco.py` and the other robots | `agents/jaco.py` and the others |
 | `agents/human.py`, `human_creation.py` | `agents/human.py`, `human_creation.py`, `human_params.py`, `human_setups.py` (docs/mujoco-human.md) |

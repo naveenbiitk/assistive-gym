@@ -21,7 +21,7 @@ assistive_mujoco/
     human_testing.py      HumanSceneEnv, HumanTestingEnv
     human_creation.py     the capsule human: MjSpec, body sizes, adding it to a scene, SeatedPoser
     human_params.py       the numbers of the human's body and joint table
-    human_setups.py       standing, seated and lying scenes; the settle onto the bed
+    human_setups.py       the person alone standing, seated or lying; the settle onto the bed
     util.py               geometry helpers
     agents/
       agent.py            Agent: the part of a scene that one robot, person, tool or furniture owns
@@ -53,9 +53,9 @@ Upstream paths are under `assistive_gym/` (card #74 moves that package to `legac
 | `envs/human_testing.py` | `envs/human_testing.py` | also `HumanSceneEnv`, which takes every set-up option |
 | `envs/human_creation.py` | `envs/human_creation.py` | |
 | `envs/human_params.py` | numbers inside `envs/human_creation.py` | kept apart: data, read by the builder, the tasks and the asset build |
-| `envs/human_setups.py` | set-up code in the tasks and `Furniture.init` | one place for standing, seated and lying scenes; the lying tasks share the bed settle |
+| `envs/human_setups.py` | set-up code in the tasks and `Furniture.init` | the person alone, standing, seated or lying, and the bed settle that the lying tasks will share. A robot task builds its seated scene in `env.build_assistive_env` |
 | `envs/util.py` | `envs/util.py` | only what a task uses so far |
-| `envs/agents/agent.py` | `envs/agents/agent.py` | ids are looked up once per compiled model (`bind`); poses are read from `core/sim.py` |
+| `envs/agents/agent.py` | `envs/agents/agent.py` | ids are looked up at every reset (`bind`), in that reset's model; poses are read from `core/sim.py` |
 | `envs/agents/robot.py` | `envs/agents/robot.py` | `Robot` as upstream's, including the TOC base search |
 | `envs/agents/<robot>.py` | `envs/agents/<robot>.py` | `kinova_gen3.py` is not ported |
 | `envs/agents/human.py` | `envs/agents/human.py`, the human part of `env.py` `take_step` | `HumanController` (a person who takes actions) is apart from `Human` (a static person in a robot task) |
@@ -95,19 +95,26 @@ which the tasks, tests and tools read. The same values are on the agents (`env.r
    * class attributes `task_name = 'feeding'`, `robot_class`, `tool_class`;
    * `__init__`: `robot = self.make_robot()`, then `super().__init__(robot=robot,
      task=self.task_name, obs_robot_len=...)` and `self.create_agents()`;
-   * `build_model(gender)`: `return cls.build_assistive_env(gender)`;
-   * `add_task_objects(spec)` for the task's own bodies, and `_resolve_ids` (call `super()` first);
+   * the classmethod `build_model(gender)`: `return cls.build_assistive_env(gender)`;
+   * the classmethod `add_task_objects(spec)` for the task's own bodies, and `_resolve_ids`
+     (call `super()` first);
    * `reset`: `super().reset(seed=...)`, `draws = self.reset_assistive_env(options)`,
      `self.init_robot_pose(pos, quat, goals)`, `self.hold_initial_pose()`, the target,
-     `self.start_servos(draws['strength'])`, and return `obs, self.reset_info(draws)`;
+     `self.start_servos(draws['strength'])`, `self.render_human()`, and return
+     `obs, self.reset_info(draws)`;
    * `step`: `self.take_step(action)`, observation, reward terms including
-     `self.human_preferences(...)`.
+     `self.human_preferences(...)`, `self.render_human()`.
 2. `envs/feeding_envs.py`: one class per robot, setting `robot_class`.
 3. `config.ini`: copy upstream's `[feeding]` section.
 4. `__init__.py`: register the ids.
 5. A tool and any furniture the task needs (below). The robot files already carry upstream's
    Feeding offsets, copied and untested.
 6. `tests/mujoco/envs/`.
+
+Feeding differs from ScratchItch in two more ways. Upstream uses the right arm
+(`feeding_envs.py` `robot_arm`): set `robot_kwargs = {'arm': 'right'}`. And its person moves the
+head, not the right arm: override `make_human` to return `Human(live_joints=...)` with the head
+joints. Neither has been tried in the port.
 
 `build_assistive_env` and `create_agents` set up the **seated** scene (wheelchair, static person).
 The first lying task (BedBathing, ArmManipulation) has to add the bed case to `envs/env.py`, using
@@ -127,7 +134,8 @@ The first lying task (BedBathing, ArmManipulation) has to add the bed case to `e
 
 1. `envs/assets/build.py`: a build function for its MJCF; call it from `build_all` and add its
    folder to `GENERATED`.
-2. `envs/agents/tool.py`: a `Tool` subclass naming `ASSET`, `BODY`, `TIP_SITE`, `TARGET_GEOMS`.
+2. `envs/agents/tool.py`: a `Tool` subclass naming `ASSET`, `BODY`, `TIP_SITE`, `TARGET_GEOMS`. The
+   three names are those in the scene, with the `tool/` prefix (a `Furniture.BODY` has none).
 3. The task sets `tool_class`; each robot file has `tool_pos_offset[task]` and
    `tool_orient_offset[task]`.
 
@@ -136,7 +144,9 @@ The first lying task (BedBathing, ArmManipulation) has to add the bed case to `e
 1. `envs/assets/build.py`: as for a tool.
 2. `envs/agents/furniture.py`: a `Furniture` subclass naming `ASSET`, `BODY`, `POS`.
 3. The task adds it in `add_task_objects` (`<Class>.add_to_scene(spec)`) and binds it in
-   `_resolve_ids`. `env.furniture` is the wheelchair.
+   `_resolve_ids`. `env.furniture` is the wheelchair, and only it is closed by `env.close()` and
+   kept clear of the arm by the start-pose search (`env.furniture_geoms`): a task with a table
+   has to extend both.
 
 ## What card #118 renamed
 
@@ -158,11 +168,24 @@ records a fork commit still runs at that commit.
 | `Jaco.finger_joints` | `Jaco.gripper_joints`, as on every robot |
 | `human.params` | `envs.human_params` |
 | `human.builder`, `human.human` | `envs.human_creation` |
-| `human.model` | `envs.agents.human`; `BodySize`, `params_for`, `human_spec`, `head_mesh_files`, `DEFAULT_MASS`, `DEFAULT_SIZE` are in `envs.human_creation` |
-| `human.setups` | `envs.human_setups`; `set_bed_friction(model)` is `envs.agents.furniture.Bed.set_friction(model)` |
-| `tools.scratcher` (module functions and constants) | `envs.agents.tool.Scratcher` (`attach_to_robot` and class attributes) |
+| `human.model` | `envs.agents.human`; `BodySize`, `params_for`, `human_spec`, `head_mesh_files`, `HEAD_MESHDIR`, `DEFAULT_MASS`, `DEFAULT_SIZE` are in `envs.human_creation` |
+| `human.setups` | `envs.human_setups`; `WHEELCHAIR_POS` is in `envs.agents.furniture`; `set_bed_friction(model)` is `Bed.set_friction(model)` there |
+| `tools.scratcher` (module functions and constants) | `envs.agents.tool.Scratcher` (`attach_to_robot` and class attributes; `PREFIX` is `Scratcher.prefix`) |
 | `training` | `learn` |
 | `assets`, `python -m assistive_mujoco.assets.build` | `envs.assets`, `python -m assistive_mujoco.envs.assets.build` |
+
+Attributes of a ScratchItch env that moved to its agents:
+
+| Before | Now |
+| --- | --- |
+| `env.set_robot_base(pos, quat)` | `env.robot.set_base_pos_orient(pos, quat)` |
+| `env.base_frame_offset`, `env.base_frame_site` | `env.robot.base_offset`, `env.robot.base_site` |
+| `env.ee_dofs`, `env.jlw_lower`, `env.jlw_upper` | the same names on `env.robot` |
+| `env.REACH_STARTS` | `env.robot.REACH_STARTS` (the Stretch) |
+| `env.furniture` (the string `'wheelchair'`) | the `Wheelchair` object |
+
+Private methods of the start-pose search moved to `Robot` too; overriding
+`env._robot_self_penetration` no longer changes the TOC search (override `Robot.self_penetration`).
 
 | Script before | Now (`tools/`) |
 | --- | --- |

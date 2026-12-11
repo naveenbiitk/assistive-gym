@@ -92,7 +92,7 @@ class ScratchItchEnv(AssistiveMujocoEnv):
     def reset(self, *, seed=None, options=None):
         super().reset(seed=seed, options=options)
         draws = self.reset_assistive_env(options)
-        m, d = self.sim.model, self.sim.data
+        d = self.sim.data
 
         # initial robot pose (ScratchItchEnv.reset -> init_robot_pose): IK from the wheelchair mount
         # (Jaco, Panda), TOC base search (PR2, Baxter, Sawyer) or a random base (Stretch)
@@ -102,9 +102,6 @@ class ScratchItchEnv(AssistiveMujocoEnv):
         goals = [(np.asarray(target_ee_pos), np.asarray(target_ee_quat))] + [(p, None) for p in arm]
         self.init_robot_pose(target_ee_pos, target_ee_quat, goals)
         self.target_ee_pos = target_ee_pos
-        mujoco.mj_kinematics(m, d)
-        # clearance of the whole robot and tool, mount included (see Robot.ik_random_restarts)
-        self.init_human_clearance = self.sim.min_distance(self.robot_geoms + self.tool_geoms, self.human_geoms, 1.0)
         self.hold_initial_pose()
         self.generate_target()
         self.start_servos(draws['strength'])

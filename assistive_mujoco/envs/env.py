@@ -361,7 +361,7 @@ class AssistiveMujocoEnv(gym.Env):
         impairment = rng.choice(['none', 'limits', 'weakness', 'tremor'])
         limit_scale = 1.0 if impairment != 'limits' else rng.uniform(0.5, 1.0)
         strength = 1.0 if impairment != 'weakness' else rng.uniform(0.25, 1.0)
-        n_human_joints = 10  # human.right_arm_joints in the reference
+        n_human_joints = len(self.make_human().live_joints)  # ScratchItch: the reference's 10 right arm joints
         tremors = np.zeros(n_human_joints) if impairment != 'tremor' else rng.uniform(np.deg2rad(-10), np.deg2rad(10), size=n_human_joints)
         value = rng.uniform(0.4, 0.8)  # skin colour: HSV value of (0.8, 0.6, 0.4)
         return dict(floor_friction=float(floor_friction), gender=str(gender), impairment=str(impairment),
@@ -456,6 +456,10 @@ class AssistiveMujocoEnv(gym.Env):
             # info reports ik_success None; mobile_reach checks the reach apart (card #68 review,
             # finding 2)
             self.ik_success, self.ik_restarts = None, 0
+        mujoco.mj_kinematics(self.sim.model, d)
+        # clearance of the whole robot and tool, mount included (see Robot.ik_random_restarts);
+        # reset_info reports it
+        self.init_human_clearance = self.sim.min_distance(self.robot_geoms + self.tool_geoms, self.human_geoms, 1.0)
 
     def hold_initial_pose(self):
         """Zero velocity and servo targets at the initial pose (each driven joint's own angle)."""
@@ -508,11 +512,11 @@ class AssistiveMujocoEnv(gym.Env):
     def _robot_self_penetration(self) -> bool:
         return self.robot.self_penetration()
 
-    def mobile_reach(self, goal_pos, **kwargs):
+    def mobile_reach(self, goal_pos, *args, **kwargs):
         """The Stretch's reach check (:meth:`agents.stretch.Stretch.mobile_reach`)."""
         if not self.robot.mobile:
             raise ValueError('mobile_reach is for a mobile robot')
-        return self.robot.mobile_reach(goal_pos, **kwargs)
+        return self.robot.mobile_reach(goal_pos, *args, **kwargs)
 
     # ------------------------------------------------------------------ rendering (card #82)
     def _init_rendering(self, render_mode: Optional[str], width: int, height: int):
