@@ -274,3 +274,97 @@ def test_joint_order_does_not_change_the_pose(setup):
     for start, qpos in runs[1:]:
         assert start == pytest.approx(runs[0][0], abs=1e-12)
         np.testing.assert_allclose(qpos, runs[0][1], atol=1e-10)
+
+
+# ---- card #69 review 2: the realistic arm limit with only part of the arm live ----
+SHOULDER_ONLY = ('j_right_shoulder_x',)
+
+
+@pytest.mark.parametrize('setup', ['standing', 'seated', 'lying'])
+@pytest.mark.parametrize('controllable', [True, False])
+@pytest.mark.parametrize('joints, side, live', [
+    (SHOULDER_ONLY, 'right', [True, False, False, False]),
+    (('j_left_shoulder_x',), 'left', [True, False, False, False]),
+    (('j_right_shoulder_x', 'j_right_elbow'), 'right', [True, False, False, True]),
+])
+def test_part_of_the_arm_resets_steps_and_classifies_the_whole_arm(setup, controllable, joints, side, live):
+    """A selection with the shoulder x but not the whole arm (``('j_right_shoulder_x',)``, the left shoulder,
+    shoulder and elbow) resets and steps in every set-up, as upstream does (a ``KeyError`` at reset before
+    the fix). The classifier then reads the live joints from ``qpos`` and the welded ones at their fixed
+    angles: the same four angles as when the whole arm is live, from the same seed."""
+    impairment = 'none' if controllable else 'tremor'
+    env = HumanSceneEnv(setup=setup, controllable_joints=joints, controllable=controllable, gender='male',
+                        human_impairment=impairment)
+    full = HumanSceneEnv(setup=setup, controllable_joints=group_joints(side + '_arm'), controllable=True,
+                         gender='male', human_impairment='none')
+    try:
+        env.reset(seed=3)
+        full.reset(seed=3)
+        h = env.human
+        assert h.arm_side == side and list(h.arm_live) == live
+        assert (h._hook is not None) == controllable      # upstream runs the classifier for a controllable human only
+        if controllable:
+            # same draws and pose (impairment 'none' draws the same values): the same classifier input
+            np.testing.assert_allclose(h.arm_angles(), full.human.arm_angles(), atol=1e-9)
+        n = env.action_space.shape[0]
+        rng = np.random.RandomState(0)
+        for _ in range(10):
+            env.step(rng.uniform(-1, 1, n))
+        assert np.all(np.isfinite(env.sim.data.qpos))
+        assert arm_pose_valid(*h.arm_angles(), right=side == 'right') or not controllable
+    finally:
+        env.close()
+        full.close()
+
+
+def test_shoulder_only_arm_limit_uses_the_welded_elbow():
+    """The seated elbow is welded at -90 degrees, which makes shoulder x beyond about 2.1 rad an invalid arm
+    pose (with the elbow at 0 only the very end of the range is). A shoulder pushed up by a constant action
+    is therefore set back to its last valid pose, and no step ends in an invalid pose."""
+    env = HumanSceneEnv(setup='seated', controllable_joints=SHOULDER_ONLY, controllable=True, gender='male',
+                        human_impairment='none')
+    try:
+        env.reset(seed=0)
+        h = env.human
+        assert h.arm_angles()[1:] == pytest.approx([0.0, 0.0, np.deg2rad(-90)], abs=1e-12)
+        highest = 0.0
+        for _ in range(30):
+            env.step(np.ones(1))
+            assert arm_pose_valid(*h.arm_angles(), right=True)
+            highest = max(highest, h.arm_angles()[0])
+        assert h.realistic_limit_resets > 0
+        assert highest < 2.2      # with the elbow read as 0 the shoulder would reach 3.3 rad
+        # the welded joints did not move
+        assert h.arm_angles()[1:] == pytest.approx([0.0, 0.0, np.deg2rad(-90)], abs=1e-12)
+    finally:
+        env.close()
+
+
+def test_arm_limit_needs_the_welded_angles_only_when_it_runs():
+    """A controllable shoulder-only human must be given the welded arm joints' angles at reset (a clear
+    ``KeyError`` there); a human without the classifier, or with the whole arm live, needs none."""
+    env = HumanSceneEnv(setup='seated', controllable_joints=SHOULDER_ONLY, controllable=True, gender='male',
+                        human_impairment='none')
+    tremor = HumanSceneEnv(setup='seated', controllable_joints=SHOULDER_ONLY, controllable=False, gender='male',
+                           human_impairment='tremor')
+    whole = HumanSceneEnv(setup='seated', controllable_joints=group_joints('right_arm'), controllable=True,
+                          gender='male', human_impairment='none')
+    try:
+        for e in (env, tremor, whole):
+            e.reset(seed=0)
+        h = env.human
+        h.detach()
+        with pytest.raises(KeyError, match='fixed_angles'):
+            h.reset(env.sim, env.draws, h.joint_angles())
+        assert h._hook is None
+        h.reset(env.sim, env.draws, h.joint_angles(), fixed_angles={'j_right_shoulder_y': 0.0, 'j_right_shoulder_z': 0.0,
+                                                                   'j_right_elbow': -1.0})
+        assert h.arm_angles()[1:] == pytest.approx([0.0, 0.0, -1.0])
+        h.detach()
+        tremor.human.reset(tremor.sim, tremor.draws, tremor.human.joint_angles())      # no classifier, no angles needed
+        whole.human.detach()
+        whole.human.reset(whole.sim, whole.draws, whole.human.joint_angles())          # every arm joint live
+        whole.step(np.zeros(10))
+    finally:
+        for e in (env, tremor, whole):
+            e.close()
