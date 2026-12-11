@@ -85,10 +85,11 @@ class Nightstand(Furniture):
     @classmethod
     def set_contacts(cls, model: mujoco.MjModel):
         """A soft contact (after ``core.contact.apply``; ``priority`` 1, so it holds for the robot's pairs).
-        Upstream puts the nightstand after the arm is placed, often overlapping it (ArmManipulation's Jaco:
-        its links 3 and 4 by 13 cm on seed 0), and Bullet eases the arm out. With the port's default
-        contact MuJoCo flung the Jaco's second joint 0.4 rad in one step; with this one it follows
-        upstream's recorded joints within 0.07 rad (card #71, ``tools/check_card71_parity.py motion``)."""
+        Upstream puts the nightstand after the arm is placed, and it can overlap the arm (ArmManipulation's
+        Jaco by 12 to 13 cm on seeds 0-2); Bullet eases the arm out. With the port's default contact the
+        Jaco's second joint ends the first step 0.24 to 0.26 rad from upstream's; with this one the port
+        follows upstream's recorded joints within 0.07 rad (card #71,
+        ``tools/check_card71_parity.py motion``)."""
         geom = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, cls.prefix + 'nightstand_collision')
         model.geom_solref[geom] = cls.SOLREF
         model.geom_priority[geom] = 1

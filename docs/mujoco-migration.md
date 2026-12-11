@@ -767,8 +767,9 @@ parity bound since card #102 (difference 2): the coupled servos differ from upst
 * Dressing on MuJoCo flex, with cloth: #72. The other five tasks are ported (sections 4, 9, 10
   and 11).
 * ArmManipulation with the Stretch (section 11, difference 6).
-* Cooperative `*Human` envs: Feeding's and Drinking's exist (section 10), ScratchItch's does
-  not; none has been trained (SB3 is single-agent).
+* Cooperative `*Human` envs: Feeding's and Drinking's exist (section 10); ScratchItch's,
+  BedBathing's and ArmManipulation's do not (upstream registers them); none has been trained
+  (SB3 is single-agent).
 * Rendering is ported (card #82, `docs/mujoco-rendering.md`); camera observations and depth
   images (the reference's `setup_camera`, `get_camera_image_depth`) are not.
 * GPU backends (MJX, Warp): later, behind `core/sim.py`.
@@ -1058,6 +1059,8 @@ their base; the Stretch draws a base pose. Observation, reward terms and weights
   the pressure penalty of `human_preferences` (force over the number of tool-person pairs within
   1 cm).
 
+Not ported for these two tasks: upstream's cooperative `...Human` envs.
+
 **Differences, with the reason.**
 
 1. **The settle's contacts and the bed's friction (card #123).** Upstream's settle starts with
@@ -1072,18 +1075,28 @@ their base; the Stretch draws a base pose. Observation, reward terms and weights
    upstream's swing. A settled pose still differs from upstream's (numbers below).
 2. **Wiping takes one contact per pair, the deepest.** PyBullet reports one new contact point per
    pair of shapes per step. MuJoCo gives two for the cloth lying along a capsule, and counting both
-   wiped more points than upstream does from the same placement (numbers below).
+   wiped more points than upstream does from the same placement (numbers below). PyBullet also
+   keeps earlier points of a pair while it stays in contact, so a wiper that moves along the arm
+   or rests just above it need not wipe the same points in both. The pressure term of
+   ArmManipulation counts tool-person pairs within 1 cm, one per pair, in both (numbers below).
 3. **A robot with one arm keeps upstream's 14 actions and 45 observations** in ArmManipulation.
    Upstream lists its joints twice: only actions 7-13 move the arm, actions 0-6 only cost reward,
    the one scooper counts as both, and the reward has the elbow term twice and no wrist term. It is
    odd, and it is the task's definition.
-4. **The Jaco and the Panda refuse a start pose with the arm inside itself**, as upstream loads
-   them with self-collision. Without this a start pose of the Jaco penetrated itself by
-   centimetres and MuJoCo threw the wrist (seen on one seed while the card was worked).
+4. **The start-pose test.** Upstream takes the first of at most 3 placements in which robot and
+   tool touch neither the person nor the bed, and keeps the third if all do. The port keeps the
+   fork's way, as in the other tasks: up to 20 placements, then `InitialPoseError`. BedBathing
+   also keeps its 5 cm from the person; ArmManipulation asks only for no contact, as upstream
+   does, because its tools start close to the person. Two of upstream's 32 recorded BedBathing
+   start poses touch the bed in the port (PR2 1 of 10, Baxter 1 of 3; why was not looked at), so
+   the port would draw again. A Sawyer start pose with the arm inside itself is refused (section 9), and for the
+   Jaco and the Panda too, which upstream also loads with self-collision: without this a start
+   pose of the Jaco penetrated itself by centimetres and MuJoCo threw the wrist (seen on one
+   seed while the card was worked).
 5. **Overlaps at the start, and the force reading at reset.** The base search's poses can start with
    the PR2's scooper inside its own shoulder link or a Jaco link inside the nightstand, as in
-   upstream. MuJoCo reports that contact's force at reset (220 N with the PR2 in upstream's reset
-   state of seed 1, `parity.txt`); PyBullet's `getContactPoints` there still holds the step before
+   upstream. MuJoCo reports that contact's force at reset (220 N with the PR2 in one of upstream's
+   reset states of seeds 0-2, `parity.txt`); PyBullet's `getContactPoints` there still holds the step before
    the tool was placed, and upstream reads 0 N until the first step.
 6. **No Stretch in ArmManipulation.** Upstream registers `ArmManipulationStretch-v1`, but its
    `wheel_both` joints are 8 for 5 actions and the env raises at its first step. The port's class
@@ -1094,6 +1107,11 @@ their base; the Stretch draws a base pose. Observation, reward terms and weights
 8. **The nightstand waits at (-5, -5) m while the arm falls**, and goes beside the robot after the
    base search. Upstream creates it only then.
 9. **The falling arm ends a few centimetres from upstream's** (numbers below).
+10. **A soft contact between the nightstand and the arm** (time constant 0.1 s, critically
+    damped). In ArmManipulation upstream's Jaco starts 12-13 cm inside the nightstand
+    (`parity.txt`, motion). Bullet eases the arm out; with the port's default contact the second
+    joint is 0.24-0.26 rad from upstream's after one control step, with the soft one 0.07 rad at
+    most over ten.
 
 ### Checks
 
@@ -1107,16 +1125,30 @@ hub's record, `experiments/2026-12-11-card71-bed-tasks.md`. Files in the hub,
   ArmManipulation (difference 5: 220 N).
 - **Steps.** The port's reward formula applied to upstream's recorded states gives upstream's
   rewards (`test_reward_terms_match_upstream_steps`).
-- **Wiping.** Upstream's 32 scripted placements: upstream wipes 55 points, the port 55 (every
-  contact instead of the deepest per pair: 67).
-- **The settle** (`settle_check.txt`; elbows' and wrists' distance from upstream's, median / max):
+- **Robot motion** (`parity.txt`; upstream's 10 recorded random actions from its reset state,
+  seeds 0-2, Jaco and PR2): the largest joint difference is 0.069 rad in ArmManipulation, where
+  upstream's joints move up to 0.45 rad, and 0.017 rad in BedBathing.
+- **Wiping, placed anew** (upstream's 32 scripted placements): upstream wipes 55 points, the
+  port 55 (every contact instead of the deepest per pair: 67).
+- **Wiping, moving or hovering** (`parity.txt`). Moved along the arm in 1 cm moves the port
+  wipes 15 and 18 points to upstream's 17 and 19 (2 seeds). Placed afresh above wiping points,
+  both wipe the same within 2 of 61 when 1-3 mm into the surface; at 0 mm upstream wipes 49 and
+  the port 27; 1-5 mm above it upstream 3 and the port 7-8; at 20 mm neither wipes any.
+- **The pressure term's count** (`parity.txt`; 448 recorded upstream tool poses, Jaco and PR2):
+  equal in 376, within one in 441; upstream's mean is 5.4, the port's 5.2, and in 10 poses the
+  port finds no pair.
+- **The settle** (`settle_check.txt`; elbows' and wrists' distance from upstream's, median / max;
+  the chest at most):
 
 | Settles | Before card #71 | Now | Chest, mm / deg (before; now) |
 | --- | --- | --- | --- |
 | seeds 0-9 (chosen on) | 110.6 / 716.1 mm | 8.7 / 47.7 mm | 17.4 / 9.9; 8.1 / 12.8 |
 | seeds 100-131 (held out) | 109.9 / 714.9 mm | 9.8 / 55.1 mm | 16.4 / 14.8; 12.9 / 12.1 |
 
-  A self-contact time constant of 0.08 s is about as good as the 0.10 s used.
+  A self-contact time constant of 0.08 s does slightly better than the 0.10 s used on the elbows
+  and wrists (8.6 / 30.8 mm on seeds 0-9, 7.0 / 39.2 mm held out). 0.10 s is kept: it is further
+  from 0.06 s, where the error doubles. One held-out settle ends with a joint still turning at
+  1.81 rad/s. Card #123's head joints and largest joint error were not measured again.
 - **The falling arm** (`parity.txt`, ArmManipulationJaco, seeds 0-9, both settles in the port with
   upstream's draws): the elbow ends a median 18 mm and at most 57 mm from upstream's, the wrist
   38 and 118 mm.
@@ -1126,6 +1158,10 @@ hub's record, `experiments/2026-12-11-card71-bed-tasks.md`. Files in the hub,
   person): it moves 4-6 mm, upstream's 0-7 mm.
 - **Random actions** (`sweep.txt`, `sweep.csv`; 11 envs x 20 seeds x 200 steps): 220 of 220
   episodes without a failed start pose, instability or non-finite value; the largest force on the
-  person at a step end was 266 N (ArmManipulation, Sawyer); median step 1.4-2.4 ms, reset at most
-  6 s. Random actions wiped no point and never reached ArmManipulation's success distance.
-- **Tests** (`tests/mujoco/envs/test_bed_tasks.py` and the rest): 338 passed in 9 min 43 s.
+  person at a step end was 242 N (ArmManipulation, Sawyer); median step 1.4-2.5 ms, reset at most
+  4.5 s. Random actions wiped no point and never reached ArmManipulation's success distance.
+- **Rewards.** No recorded upstream step has force on the person, a wiped point or a success, so
+  those terms are tested by scripted contacts and the formula, not against upstream's values.
+- **Tests** (`tests/mujoco/envs/test_bed_tasks.py` and the rest, `920e35a`): all of `tests/` 351
+  passed in 9 min 48 s, `tests/mujoco` alone 332 in 8 min 24 s. The 10-minute limit is 11 s away
+  for all of `tests/` with another training job beside.
