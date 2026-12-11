@@ -3,8 +3,8 @@
 Card #67 (research hub `naveenbiitk/research-hub`), first migration step; card #85, the
 switch to upstream physics; card #68, the other five robots (section 9); card #70, Feeding and Drinking
 (section 10); card #71, BedBathing and ArmManipulation (section 11). Owner decision of 2026-12-09: the project moves to MuJoCo. The
-PyBullet package `assistive_gym/` stays untouched as the reference until parity is shown;
-the port lives beside it in `assistive_mujoco/`. Task definitions stay Assistive Gym's, so
+PyBullet package `assistive_gym` is kept, untouched, as the reference, under `legacy/`
+(card #74, section 13); the port is `assistive_mujoco/`. Task definitions stay Assistive Gym's, so
 results stay comparable.
 
 Physics: card #67 ported the fork's ScratchItchJaco (servo force 200, frozen mass-0 human,
@@ -31,12 +31,13 @@ scripts, in `tools/`:
 | `contact_checks.py` | contact probe and force comparisons (card #81, docs/mujoco-contact.md) |
 | `servo_checks.py` | arm response under the two servo rules (card #102) |
 | `robot_checks.py` | FK parity in the scene, joint limits, resets and rollouts of all six robots |
+| `env_sweep.py` | every registered env of the port (or of the reference): load, reset, step; API, space, seed and rollout counts (card #74) |
 | `upstream_sawyer_self_contact.py` | upstream's Sawyer self-contact at reset (runs in the upstream env) |
 | `human_checks.py` | the human against upstream's (card #69, docs/mujoco-human.md) |
 | `check_card71_settle.py`, `check_card71_parity.py`, `check_card71_envs.py` | BedBathing and ArmManipulation (section 11): the bed settle, the port beside upstream's recorded states, random actions on all eleven envs |
 | `ppo_compare_*.py`, `ppo_compare_run_all.sh`, `upstream_gym_env.py` | the PPO comparison of MuJoCo and PyBullet (card #73) |
 
-| PyBullet reference (`assistive_gym/envs/`) | MuJoCo port (`assistive_mujoco/envs/`) |
+| PyBullet reference (`legacy/assistive_gym/envs/`) | MuJoCo port (`assistive_mujoco/envs/`) |
 | --- | --- |
 | `env.py` `AssistiveEnv` (connect, reset, `take_step`, `human_preferences`, `init_robot_pose`) | `env.py` `AssistiveMujocoEnv`; physics in `core/sim.py`, IK in `core/ik.py` |
 | `agents/agent.py` `Agent` (per-body wrapper around a PyBullet body id) | `agents/agent.py` `Agent`: ids resolved at every reset (`bind`), queries on `Simulator` |
@@ -51,7 +52,7 @@ scripts, in `tools/`:
 | `human_testing.py` `HumanTestingEnv` | `human_testing.py` |
 | `util.py` (`point_on_capsule` and others) | `util.py` (the rest when a task needs it) |
 | `assistive_gym/__init__.py` (registration) | `assistive_mujoco/__init__.py` (namespace `assistive_mujoco/`, version `-v0`) |
-| `assistive_gym/train_sb3.py` | same file, extended: config key `env_module` imports the registering package in the trainer and every worker; `assistive_mujoco/learn.py` is the entry point |
+| `assistive_gym/train_sb3.py` | `assistive_mujoco/train_sb3.py` (moved by card #74): config key `env_module` imports the registering package in the trainer and every worker; `assistive_mujoco/learn.py` is the entry point |
 | `assistive_gym/config.ini` | `assistive_mujoco/config.ini` (copy, checked by a test) |
 
 ## 2. PyBullet calls and their MuJoCo equivalents
@@ -136,7 +137,7 @@ scripts, in `tools/`:
   inertial frame, the parent frame of upstream's tool constraint) and `end_effector`. No
   visual geoms: the robots render with their collision hulls.
 
-Provenance: all source assets come from the fork's `assistive_gym/envs/assets/`
+Provenance: all source assets come from the fork's `legacy/assistive_gym/envs/assets/`
 (Assistive Gym, MIT). The Jaco description was generated from Kinova's
 `j2s7s300_standalone.xacro` (named in the URDF header; its licence was not checked on
 this card). Assistax's MJCF assets and MuJoCo Menagerie were not used.
@@ -1312,3 +1313,24 @@ only comments and docs). Files in the hub,
 - **Physics step** (`choices.txt`): the deepest cloth contact in a scripted episode was a median 7 mm
   at 0.02 s, 5 mm at 0.01 s and 4 mm at 0.005 s. A 0.02 s step ran 1.3 to 1.5 times as many steps/s in
   the variant runs and is not ruled out.
+
+## 13. Packaging, CI and the PyBullet package (card #74)
+
+**Install.** `pip install -e ".[mujoco,train]"`. The base dependencies are gymnasium, NumPy, SciPy and
+h5py; PyBullet, screeninfo and numpngw are in the `pybullet` extra (PyBullet has no PyPI wheel for
+aarch64 or Python 3.12). MuJoCo is held to 3.17: the committed assets, the test bounds and the recorded
+numbers were made with 3.17.0, so a newer minor version is a change to check, not a free upgrade.
+
+**The reference.** `assistive_gym/` is now `legacy/assistive_gym/`, moved without edits except that its
+`train_sb3.py` became a two-line alias of `assistive_mujoco/train_sb3.py`. It is installed under its old
+import name. The port still reads from it (`assistive_mujoco/reference.py`): at run time
+`envs/arm_limits_model.py` and `realistic_arm_limits_model.h5`; to build assets, its URDFs and meshes.
+A wheel built from this repository installs both packages side by side, but only the editable install
+has been run.
+
+**Checks.** `tools/env_sweep.py` (counts API, observation space, same-seed reset and same-seed rollout
+apart); `tests/mujoco/test_packaging.py`, `test_env_sweep.py`, `test_readme.py`.
+
+**CI.** `.github/workflows/mujoco-tests.yml` runs `pytest tests/mujoco` (the default set, without the
+`slow` sweeps) on Python 3.10 and 3.12, x86-64, after a fresh `pip install` in a new venv. PyBullet is
+not installed there, so the tests that compare with it are skipped.
