@@ -75,8 +75,8 @@ class Sleeve(Agent):
     HELD = (11, 0, 1)                  # armhole vertices in the gripper: the top and its two neighbours
     # Where they are held, from the gripper's end effector (world axes, m): the top of the sleeve hangs
     # where the top of upstream's does. Upstream's gown is anchored at the end effector, but its sleeve
-    # is centred 0.076 m towards the hand's end (40 resets) and its highest triangle point is 0.065 m
-    # below it. The depth matters: upstream's force rule ignores contacts above the end effector less
+    # is centred 0.076 m towards the hand's end (40 resets) and its highest triangle point is about
+    # 0.065 m below it. The depth matters: upstream's force rule ignores contacts above the end effector less
     # 5 cm, and held at the end effector's height the sleeve's contacts with the arm were above that.
     HOLD_OFFSET = (0.0, -0.075, -0.065)
     # The held vertices are points of their own (this mass, kg), each tied to the anchor by a connect
