@@ -3,7 +3,7 @@
 How `assistive_mujoco` renders: offscreen frames (`render_mode='rgb_array'`), MuJoCo's
 interactive viewer (`render_mode='human'`), `python -m assistive_mujoco.env_viewer`, and
 videos of policies (`tools/record_mujoco_video.py`). Code: `assistive_mujoco/core/render.py`,
-the rendering section of `assistive_mujoco/tasks/base.py`, `assistive_mujoco/env_viewer.py`.
+the rendering section of `assistive_mujoco/envs/env.py`, `assistive_mujoco/env_viewer.py`.
 Rendering is not needed for training and is off by default (`render_mode=None`). The
 port's other differences from the PyBullet reference are in `docs/mujoco-migration.md`.
 

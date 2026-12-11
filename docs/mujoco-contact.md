@@ -32,7 +32,7 @@ outputs are `contact/step_overlap_card113.*` and `contact/probe_metrics_card113.
 
 `assistive_mujoco/core/contact.py`, applied by `ScratchItchEnv.build_model` to every colliding
 geom except the floor (robot, tool, human, wheelchair; 87 geoms). The floor's friction is drawn
-at every reset. These are simulator choices, not asset data, so `assets/build.py` does not
+at every reset. These are simulator choices, not asset data, so `envs/assets/build.py` does not
 write them.
 
 | Setting | Value | Before card #81 | Why |
