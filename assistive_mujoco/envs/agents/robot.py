@@ -21,8 +21,10 @@ review, finding 1). What the port takes from upstream, per robot module:
 * zero per-body gravity on every robot that is not mobile (``robot.set_gravity(0, 0, 0)`` at the
   end of ``ScratchItchEnv.reset``): ``gravcomp = 1`` on every robot body. The mobile Stretch keeps
   gravity, as upstream;
-* self-collision: upstream loads the Sawyer and the Panda with ``URDF_USE_SELF_COLLISION`` (and
-  filters the Sawyer's pairs), the others without it.
+* self-collision: upstream loads the Jaco, the Sawyer and the Panda with ``URDF_USE_SELF_COLLISION``
+  (and filters the Sawyer's pairs), the others without it. The Jaco's own scene code leaves MuJoCo's
+  self-contacts on; its ``self_collision`` flag, which makes a self-penetrating start pose unusable, is
+  set only by the bed tasks (card #71), where its base is searched.
 
 Start pose (upstream ``env.init_robot_pose``), by :attr:`Robot.placement`:
 

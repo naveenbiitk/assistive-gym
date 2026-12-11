@@ -95,6 +95,9 @@ class BedTaskEnv(AssistiveMujocoEnv):
             # upstream wheelchair_enabled=False: a mounted arm's base is searched like the others'
             robot.placement = 'toc'
             robot.mount_bodies = []
+            # upstream loads the Jaco and the Panda with URDF_USE_SELF_COLLISION: a start pose with the arm
+            # inside itself is not used (``Robot.self_penetration``; the Jaco's threw its wrist 0.4 rad)
+            robot.self_collision = True
         return robot
 
     @classmethod
