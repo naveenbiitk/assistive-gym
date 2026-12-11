@@ -326,7 +326,8 @@ class Simulator:
 
     def contact_points(self, geoms_a: Iterable[int], geoms_b: Iterable[int]):
         """As :meth:`contacts` between the two sets, with the point of the contact on geom B's surface
-        (PyBullet's ``positionOnB``) in place of MuJoCo's midpoint: (geom_a, geom_b, point, force)."""
+        (PyBullet's ``positionOnB``) in place of MuJoCo's midpoint: (geom_a, geom_b, point, force,
+        signed distance, negative in penetration)."""
         set_a, set_b = set(geoms_a), set(geoms_b)
         d = self.data
         for i in range(d.ncon):
@@ -342,7 +343,7 @@ class Simulator:
             if c.efc_address < 0:
                 continue
             mujoco.mj_contactForce(self.model, d, i, self._force)
-            yield ga, gb, c.pos + side * c.dist * c.frame[:3], float(self._force[0])
+            yield ga, gb, c.pos + side * c.dist * c.frame[:3], float(self._force[0]), float(c.dist)
 
     def min_distance(self, geoms_a: Iterable[int], geoms_b: Iterable[int], distmax: float) -> float:
         """Smallest signed distance between the two geom sets, capped at ``distmax``.

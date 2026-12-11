@@ -111,13 +111,21 @@ class BedBathingEnv(BedTaskEnv):
         total = self.robot_force_on_person()
         tool_force = float(sum(f for _, _, _, f in self.sim.contacts(self.tool_geoms)))
         on_person, new_points = 0.0, 0
-        for tool_geom, human_geom, point, force in self.sim.contact_points(self.tool_geoms, self.human_geoms):
+        wiping = {}                    # (cloth, part of the person) -> (distance, point) of the deepest contact
+        for tool_geom, human_geom, point, force, distance in self.sim.contact_points(self.tool_geoms, self.human_geoms):
             total += force
             if tool_geom not in self.cloth_geoms:
                 continue
             on_person += force
             if human_geom in self.chest_geoms:     # upstream: the person's base link (linkB < 0) cleans nothing
                 continue
+            pair = (tool_geom, human_geom)
+            if pair not in wiping or distance < wiping[pair][0]:
+                wiping[pair] = (distance, point)
+        # One point per pair, as PyBullet gives (its narrowphase finds the deepest one). MuJoCo gives two
+        # for the cloth lying along a capsule; counting both wiped 67 points where upstream wiped 55
+        # over card #71's 32 scripted placements (one per pair: 56).
+        for _, point in wiping.values():
             near = self.target_remaining & (np.linalg.norm(self.target_positions() - point, axis=1) < WIPE_RADIUS)
             if near.any():
                 new_points += int(near.sum())
