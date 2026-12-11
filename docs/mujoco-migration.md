@@ -998,10 +998,12 @@ water inside the cup is neither), success at 75 % of the particles, 200 steps, t
 
 ### Checks
 
-Fork `7c85d51`, MuJoCo 3.17.0, jetson CPU with another training job beside (load about 5). Files in
+Fork `b4fa71b`, MuJoCo 3.17.0, jetson CPU with another training job beside (load about 5). Files in
 the hub, `projects/hri-assistive-sim/experiments/files/`: `2026-12-10-card70-port-checks/` and
 `2026-12-10-card70-probes/`.
 
+- **Reset.** With the port's own reset, the spoon holds all 8 pieces on seeds 0-9 with every robot
+  (`-probes/settle.txt`).
 - **Counts.** Particles placed at the mouth, spilled, on the face, and untouched give the same
   reward, hits, successes and removals as upstream's own reward code.
 - **Reset states.** At upstream's reset states the mouth target agrees within 9e-8 m. Jaco, PR2,
@@ -1012,19 +1014,19 @@ the hub, `projects/hri-assistive-sim/experiments/files/`: `2026-12-10-card70-por
 
 | Robot | Food, of 8 | Water, of 64 | Feeding steps/s | Drinking steps/s |
 | --- | --- | --- | --- | --- |
-| Jaco | 4.0 / 4.6 | 64 / 64 | 160 | 12.6 |
-| PR2 | 4.4 / 4.0 | 64 / 64 | 114 | 12.1 |
-| Baxter | 3.4 / 3.4 | 64 / 64 | 116 | 12.0 |
-| Sawyer | 3.6 / 3.8 | 64 / 64 | 186 | 13.4 |
-| Stretch | 0.0 / 0.6 | 36.8 / 47.8 | 213 | 14.6 |
-| Panda | 1.8 / 3.2 | 64 / 64 | 125 | 13.2 |
+| Jaco | 4.0 / 4.6 | 64 / 64 | 154 | 12.9 |
+| PR2 | 4.6 / 4.0 | 64 / 64 | 112 | 12.2 |
+| Baxter | 3.4 / 3.4 | 64 / 64 | 105 | 11.8 |
+| Sawyer | 3.8 / 3.8 | 64 / 64 | 166 | 13.3 |
+| Stretch | 0.0 / 0.6 | 36.8 / 47.8 | 222 | 14.6 |
+| Panda | 1.8 / 3.2 | 64 / 64 | 126 | 12.9 |
 
   Upstream's Jaco on the same machine: 85.8 (Feeding) and 13.7 (Drinking) steps/s. No run, in
   either simulator, scored a success.
-- **Water that turns** (`--water rolling`): Jaco 2.9 and Stretch 6.5 steps/s, and the Stretch keeps
+- **Water that turns** (`--water rolling`): Jaco 2.9 and Stretch 6.4 steps/s, and the Stretch keeps
   20.8 of 64. Frictionless water, measured before the elliptic cone, left it 2.0 of 64.
 - **Force on the person** stayed under 1000 N: the largest step-end reading in these runs was 147 N
   (Stretch Feeding; upstream 52 N).
-- **Tests** (`tests/mujoco/envs/test_mouth_tasks.py` and the rest): 285 passed in 8 min 39 s in a
+- **Tests** (`tests/mujoco/envs/test_mouth_tasks.py` and the rest): 291 passed in 9 min 2 s in a
   fresh checkout on the jetson.
 
