@@ -12,6 +12,7 @@ if REPO not in sys.path:
 
 mujoco = pytest.importorskip('mujoco')
 
+from assistive_mujoco.envs.agents import robot as robot_module  # noqa: E402
 from assistive_mujoco.envs.scratch_itch_envs import ScratchItchJacoEnv  # noqa: E402
 
 ENV_ID = 'assistive_mujoco/ScratchItchJaco-v0'
@@ -51,6 +52,14 @@ def shared_env():
     e = ScratchItchJacoEnv()
     yield e
     e.close()
+
+
+@pytest.fixture
+def first_base_pose(monkeypatch):
+    """For one test that replaces the robot's base after reset(), or holds for any base pose: the base
+    search stops at the first pose that reaches the goals instead of taking the best of 50, which is
+    most of a PR2, Baxter or Sawyer reset's time (card #140)."""
+    monkeypatch.setattr(robot_module, 'TOC_ATTEMPTS', 1)
 
 
 def rollout(env, seed, actions):

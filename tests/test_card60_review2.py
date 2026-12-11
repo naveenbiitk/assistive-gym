@@ -71,11 +71,12 @@ def test_first_rollout_uses_worker_seeds_new_and_resumed():
         path = os.path.join(d, 'model.zip')
         model.save(path)
         venv.close()
-        # Resume with another run seed: load() would queue the checkpoint's seed (2, 3, 4); we expect 5000+rank
-        venv2 = _recorded_venv(5, n)
-        model2 = train_sb3.build_model(TINY, 5, venv2, resume_from=path)
+        # Resume with another run seed: load() would queue the checkpoint's seed (2, 3, 4); we expect 6000+rank.
+        # (6, not 5: resetting the scene of seed 5002 takes 14 s against 1 s, and it is reset twice, card #140)
+        venv2 = _recorded_venv(6, n)
+        model2 = train_sb3.build_model(TINY, 6, venv2, resume_from=path)
         model2.learn(8 * n, reset_num_timesteps=False)
-        assert [e.seeds[0] for e in venv2.envs] == [5000, 5001, 5002]
+        assert [e.seeds[0] for e in venv2.envs] == [6000, 6001, 6002]
         assert model2.num_timesteps == 2 * 8 * n
         venv2.close()
 

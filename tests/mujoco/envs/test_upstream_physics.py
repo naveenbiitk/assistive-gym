@@ -659,17 +659,16 @@ def test_observation_uses_the_tool_tip_link(env):
 
 
 # --------------------------------------------------------------------------- force bound
-def test_force_bound_100_seeds_200_random_steps(shared_env):
-    """100 seeds x 200 random steps: no NaN, no unstable step, total force on the person under
+def _force_bound_200_random_steps(env, n_seeds):
+    """Seeds 0 .. n_seeds - 1 x 200 random steps: no NaN, no unstable step, total force on the person under
     1000 N (card #44's threshold) in every sample, read three ways and reported apart (card #85
     review 2, finding 2): the reset state's force (what reset() computes, before any action),
     every physics substep (``Simulator.on_substep``; the first one starts from the reset state
     but its force is recomputed with the first action's servo targets) and every control-step
     end (card #85 review, finding 2). Measured peaks: experiments/2026-12-09-card85-upstream-physics.md
     in the hub."""
-    env = shared_env
     reset_peak, first_peak, sub_peak, end_peak = [], [], [], []
-    for seed in range(100):
+    for seed in range(n_seeds):
         obs, _ = env.reset(seed=seed)
         env.action_space.seed(seed)
         reset_peak.append(env.total_force_on_human)
@@ -693,6 +692,16 @@ def test_force_bound_100_seeds_200_random_steps(shared_env):
     for name, values in (('reset state', reset_peak), ('first substep', first_peak), ('every substep', sub_peak),
                          ('control-step ends', end_peak)):
         values = np.array(values)
-        print('peak total force on the person over 100 x 200 steps, %s: %.2f N (seed %d)' % (
-            name, values.max(), values.argmax()))
+        print('peak total force on the person over %d x 200 steps, %s: %.2f N (seed %d)' % (
+            n_seeds, name, values.max(), values.argmax()))
         assert values.max() < FORCE_LIMIT, (name, np.flatnonzero(values >= FORCE_LIMIT))
+
+
+def test_force_bound_10_seeds_200_random_steps(shared_env):
+    """The default run's part of the sweep below (card #140)."""
+    _force_bound_200_random_steps(shared_env, 10)
+
+
+@pytest.mark.slow
+def test_force_bound_100_seeds_200_random_steps(shared_env):
+    _force_bound_200_random_steps(shared_env, 100)
