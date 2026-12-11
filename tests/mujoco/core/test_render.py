@@ -299,3 +299,35 @@ def test_env_viewer_stops_when_window_closed(fake_viewer, capsys):
     assert env_viewer.viewer(ENV_ID, seed=0, episodes=None, env=env) == 0
     assert 'Viewer window closed.' in capsys.readouterr().out
     assert len(calls) == 10 and handles[-1].closed
+
+
+def test_viewer_close_waits_for_the_window_thread(monkeypatch):
+    """``handle.close()`` only asks MuJoCo's viewer thread to stop. The viewer must wait for it:
+    on a real display the process aborted at exit, inside GLFW, when the interpreter ran
+    mujoco's ``glfw.terminate`` while that thread was still destroying the window (card #106)."""
+    import threading
+    stop, destroyed = threading.Event(), threading.Event()
+
+    class Handle(_FakeHandle):
+        def close(self):
+            super().close()
+            stop.set()
+
+    def window_thread():
+        stop.wait(30)
+        threading.Event().wait(0.3)  # the window takes a moment to go away
+        destroyed.set()
+
+    def launch_passive(model, data, **kwargs):
+        threading.Thread(target=window_thread, daemon=True).start()
+        return Handle(model, data, [])
+
+    monkeypatch.setattr(mujoco.viewer, 'launch_passive', launch_passive)
+    monkeypatch.setattr(render, 'check_viewer_display', lambda *a, **k: None)
+    viewer = render.InteractiveViewer(period=0.0)
+    model = mujoco.MjModel.from_xml_string('<mujoco><worldbody><geom size="0.1"/></worldbody></mujoco>')
+    assert viewer.sync(model, mujoco.MjData(model))
+    assert not destroyed.is_set()
+    viewer.close()
+    assert destroyed.is_set(), 'close() returned before the window thread had finished'
+    viewer.close()  # idempotent

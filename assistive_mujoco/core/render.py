@@ -24,6 +24,7 @@ import atexit
 import os
 import subprocess
 import sys
+import threading
 import time
 import weakref
 from typing import Optional
@@ -149,19 +150,31 @@ class InteractiveViewer:
         self.closed_by_user = False
         self._last = None
         self._camera = reference_camera()
+        self._thread = None
 
     def _launch(self, model, data):
         import mujoco.viewer  # imports GLFW; only needed for the window
+        before = set(threading.enumerate())
         try:
             handle = mujoco.viewer.launch_passive(model, data, show_left_ui=self.show_ui,
                                                   show_right_ui=self.show_ui)
         except Exception as e:
             raise RenderingUnavailable('cannot open the MuJoCo viewer (it needs a display): %s' % e) from e
+        # launch_passive runs the window in a thread of its own and keeps no reference to it
+        self._thread = next((t for t in threading.enumerate() if t not in before), None)
         with handle.lock():
             _copy_camera(self._camera, handle.cam)
         self.handle, self.model = handle, model
         _LIVE.add(self)
         _register_exit_hook()
+
+    def _join(self, timeout: float = 10.0):
+        """Wait for the window's thread to finish. ``handle.close()`` only asks it to stop; if
+        the process exits (mujoco's ``glfw.terminate`` at exit) or a new window opens while it
+        is still destroying the old one, GLFW aborts the process."""
+        thread, self._thread = self._thread, None
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout)
 
     def _drop(self):
         if self.handle is not None:
@@ -169,6 +182,7 @@ class InteractiveViewer:
                 with self.handle.lock():
                     _copy_camera(self.handle.cam, self._camera)
             self.handle.close()
+            self._join()
         self.handle = None
         self.model = None
 
@@ -177,6 +191,7 @@ class InteractiveViewer:
             return False
         if self.handle is not None and not self.handle.is_running():
             self.handle.close()  # lets the viewer thread finish; harmless when it has
+            self._join()
             self.handle = None
             self.model = None
             self.closed_by_user = True
