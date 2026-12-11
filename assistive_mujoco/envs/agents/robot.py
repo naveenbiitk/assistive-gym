@@ -302,7 +302,7 @@ class Robot(Agent):
         zero-friction pyramid has four identical edges, and the solver then fed energy into
         the free wheels and the base yaw: in 200 zero-action steps the robot tipped over on all
         6 seeds tried, drifting up to 11.6 m, one seed unstable; with ``condim=1`` the base
-        moves under 7 mm and tilts under 0.3 degrees (card #68, ``tools/card68_checks.py
+        moves under 7 mm and tilts under 0.3 degrees (card #68, ``tools/robot_checks.py
         --only stretch_contact``)."""
         if not self.mobile:
             return
@@ -391,7 +391,7 @@ class Robot(Agent):
         ``URDF_USE_SELF_COLLISION`` and their filters) overlap. Upstream does not test this. On the
         Sawyer the TOC search's IK solution put the forearm and wrist 2-16 cm into the pedestal on
         10 of 20 reset seeds; MuJoCo's contacts then pushed the arm out at up to 5.3 rad/s in five
-        zero-action steps, and one seed went unstable (card #68, ``tools/card68_checks.py --only
+        zero-action steps, and one seed went unstable (card #68, ``tools/robot_checks.py --only
         self_penetration``). The fork rejects such a pose like one touching the person.
         Robots without self-collision (and the Jaco, whose port keeps #67's rule): never. Needs
         the kinematics of the pose; overwrites the contact list (``reset`` recomputes it)."""

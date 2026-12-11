@@ -1,6 +1,6 @@
 """Numbers for card #102: upstream's Bullet position motors emulated as coupled servo rows.
 
-    python tools/card102_checks.py --out runs/2026-12-10-card102/checks [--only response,chatter,hold,cost]
+    python tools/servo_checks.py --out runs/2026-12-10-card102/checks [--only response,chatter,hold,cost]
                                    [--reference DIR]
 
 Every check runs the env's two servo rules: 'coupled' (card #102, the default: each servo a bounded velocity row

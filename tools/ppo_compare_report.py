@@ -1,8 +1,8 @@
 """Card #73: the figure and the table, from the saved run files only.
 
-    python tools/card73_report.py --runs RUNS_DIR --paper-csv paper_results.csv --out <new folder>
+    python tools/ppo_compare_report.py --runs RUNS_DIR --paper-csv paper_results.csv --out <new folder>
 
-RUNS_DIR (made by tools/card73_run_all.sh) holds the run folders <sim>-s<seed> and the evaluation files
+RUNS_DIR (made by tools/ppo_compare_run_all.sh) holds the run folders <sim>-s<seed> and the evaluation files
 eval_<sim>_s<seed>_<deterministic|sampled>.csv and eval_<sim>_random.csv. <sim> is upstream or mujoco; a
 simulator or seed that is not there is left out and named in table.md. The paper's numbers are read from card #84's
 paper_results.csv (ScratchItch, Jaco, static). Writes binned.csv, per_seed.csv, table.md, figure.pdf and figure.png.

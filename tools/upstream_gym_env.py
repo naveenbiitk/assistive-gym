@@ -4,7 +4,7 @@ The env is upstream ``fb799c3``, unmodified, on the old ``gym`` API and Zackory'
 (venv ``~/venvs/agym-upstream-sb3``; ``assistive_gym`` there is the upstream checkout, not this fork).
 Importing this module registers ``Upstream/ScratchItchJaco-v1`` with Gymnasium, so
 ``assistive_gym/train_sb3.py`` trains it through the same code as the MuJoCo port
-(config keys ``env_id`` and ``env_module: card73_upstream_env``). Only the API is adapted:
+(config keys ``env_id`` and ``env_module: upstream_gym_env``). Only the API is adapted:
 
 * ``reset(seed=s)`` calls upstream's ``set_seed(s)`` (``np_random.seed``; card #84), then ``reset()``;
 * ``step`` returns upstream's observation, reward and info; its ``done`` (200 control steps) is ``truncated``.
@@ -52,4 +52,4 @@ class UpstreamEnv(gym.Env):
 
 
 if ENV_ID not in registry:
-    register(id=ENV_ID, entry_point='card73_upstream_env:UpstreamEnv', max_episode_steps=200)
+    register(id=ENV_ID, entry_point='upstream_gym_env:UpstreamEnv', max_episode_steps=200)

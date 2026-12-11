@@ -1,7 +1,7 @@
 """The PR2, Baxter, Sawyer, Panda and Stretch in ScratchItch (card #68), in the style of the Jaco tests.
 
 One env per robot for the module (resets of the base-search robots take 1-3 s). The FK parity tests
-need pybullet (marker ``parity``). tools/card68_checks.py writes the longer runs (20 reset seeds, 5
+need pybullet (marker ``parity``). tools/robot_checks.py writes the longer runs (20 reset seeds, 5
 rollout seeds per robot)."""
 import os
 
@@ -229,7 +229,7 @@ def test_stretch_reach():
     and the wrist yaw from where reset put the base reaches the start goal (-0.6, 0, 0.8) +- 5 cm on
     seeds 0-2, and with the base's planar pose free too, also the person's shoulder, elbow and wrist,
     within the TOC threshold of the other robots (3 cm). The check leaves the env's state alone.
-    tools/card68_checks.py --only stretch_reach archives seeds 0-19."""
+    tools/robot_checks.py --only stretch_reach archives seeds 0-19."""
     env = sie.ScratchItchStretchEnv()
     try:
         for seed in range(3):

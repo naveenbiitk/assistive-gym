@@ -1,6 +1,6 @@
 """Card #67: numbers for the MuJoCo port's experiment note, compared with the PyBullet reference.
 
-    python tools/card67_mujoco_checks.py --out runs/2026-12-09-card67/checks [--only meshes,fk,human,servo,servo_step,ik,forces,forces_ref,speed,summary] [--ppo-run DIR]
+    python tools/pybullet_parity_checks.py --out runs/2026-12-09-card67/checks [--only meshes,fk,human,servo,servo_step,ik,forces,forces_ref,speed,summary] [--ppo-run DIR]
 
 Writes one file per check into --out:
   meshes.txt      Jaco collision boxes in PyBullet with the URDF's .dae meshes vs the .STL twins the MJCF uses

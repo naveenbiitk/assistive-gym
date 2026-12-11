@@ -1,8 +1,8 @@
 """Card #73: train, evaluate and describe the physics of ScratchItchJaco with one code path for both simulators.
 
-    python tools/card73_run.py train   --config configs/card73_ppo_scratchitch_jaco_<sim>.yaml --seed 0 --out <new dir> [--timesteps N]
-    python tools/card73_run.py eval    --config <same> --out <new>.csv [--model <dir>/model.zip] [--policy deterministic|sampled|random]
-    python tools/card73_run.py physics --config <same> --out <new>.json
+    python tools/ppo_compare_run.py train   --config configs/card73_ppo_scratchitch_jaco_<sim>.yaml --seed 0 --out <new dir> [--timesteps N]
+    python tools/ppo_compare_run.py eval    --config <same> --out <new>.csv [--model <dir>/model.zip] [--policy deterministic|sampled|random]
+    python tools/ppo_compare_run.py physics --config <same> --out <new>.json
 
 <sim> is ``mujoco`` (venv ``~/venvs/assistive-mj``) or ``upstream`` (``~/venvs/agym-upstream-sb3``). Run from any
 folder except the fork root, so that ``assistive_gym`` in the upstream venv is upstream's, not this fork's.
@@ -21,7 +21,7 @@ import yaml
 
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(TOOLS)
-UPSTREAM_MODULE = 'card73_upstream_env'
+UPSTREAM_MODULE = 'upstream_gym_env'
 
 
 def setup(config_path):

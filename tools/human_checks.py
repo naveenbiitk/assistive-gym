@@ -1,6 +1,6 @@
 """Numbers for card #69 (the full human model), MuJoCo port against upstream's own human.
 
-    python tools/card69_human_checks.py --out <new folder>
+    python tools/human_checks.py --out <new folder>
         [--only table,draws,settle,tremor,pinch,damping,setups,limits,control,speed] [--reference DIR]
 
 ``--reference`` is the folder with upstream's files from the hub script

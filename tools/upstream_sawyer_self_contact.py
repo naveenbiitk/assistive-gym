@@ -1,7 +1,7 @@
 """Card #68: upstream fb799c3 ScratchItchSawyer-v1, does the reset pose put the robot into itself, and how
 fast does the arm move in the first step? Runs in the upstream environment (Zackory's bullet3), not the port:
 
-    python -I tools/card68_upstream_self_contact.py N_SEEDS UPSTREAM_CHECKOUT
+    python -I tools/upstream_sawyer_self_contact.py N_SEEDS UPSTREAM_CHECKOUT
 
 "self contact pts at reset" counts getClosestPoints(robot, robot) below 0 over every link pair, parent-child
 pairs included (Bullet does not collide those; their overlap is the same on every seed). "contact pts after 1

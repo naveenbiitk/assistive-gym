@@ -1,13 +1,13 @@
 """Card #73: check from the runs' own records that no two episodes started in the same state.
 
-    python tools/card73_seedcheck.py --out <new>.txt RUN_DIR... [--eval EVAL.csv ...]
+    python tools/ppo_compare_seedcheck.py --out <new>.txt RUN_DIR... [--eval EVAL.csv ...]
 
 RUN_DIR is a training run of ``assistive_gym/train_sb3.py`` with ``log_episode_starts: true``: ``starts/<rank>.csv``
 holds one row per stepped episode with a hash of its start observation. The check, per simulator (``env_id``):
 
 * every worker's first training episode (the start of the first rollout) is distinct across all runs and workers;
 * every training episode's start is distinct across all runs, workers and episodes;
-* no evaluation start (``tools/card73_run.py eval``, column start_sha256) is a training start. The same evaluation
+* no evaluation start (``tools/ppo_compare_run.py eval``, column start_sha256) is a training start. The same evaluation
   seeds are used for every policy, so evaluation starts repeat between files and are counted once.
 
 Exits 1 on any repeat.

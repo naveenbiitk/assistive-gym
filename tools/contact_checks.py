@@ -1,6 +1,6 @@
 """Card #81: contact forces on the human, MuJoCo port vs upstream Assistive Gym (fb799c3 on Zackory's bullet3).
 
-    python tools/card81_contact_checks.py --out DIR --only forces[,touch,probe] [--variant NAME[,NAME...]]
+    python tools/contact_checks.py --out DIR --only forces[,touch,probe] [--variant NAME[,NAME...]]
         [--reference DIR] [--upstream DIR]
 
 --reference: card #84's output folder (resets.jsonl), default $ASSISTIVE_UPSTREAM_REFERENCE.

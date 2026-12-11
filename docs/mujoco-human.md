@@ -7,7 +7,7 @@ male and female, body sizes, the controllable human with its action space, the i
 set-ups. The owner's rule for the port (card #69 comment, 2026-12-09) holds: upstream's physics is
 the specification. Real gravity, `gravcomp` where upstream zeroes a body's gravity, no mass-0
 bodies, upstream's actuator gains and limits, and card #85's conventions
-(`docs/mujoco-migration.md`). The numbers below come from `tools/card69_human_checks.py`; the
+(`docs/mujoco-migration.md`). The numbers below come from `tools/human_checks.py`; the
 hub's `experiments/2026-12-10-card69-human-model.md` gives the commit and output files.
 
 ## 1. Modules
@@ -181,7 +181,7 @@ independent one with `servo_rule='independent'`.
 
 ## 7. Checks (card #69)
 
-All from `tools/card69_human_checks.py`. The tremor, set-up, arm-limit, control and speed numbers
+All from `tools/human_checks.py`. The tremor, set-up, arm-limit, control and speed numbers
 below are card #102's rerun with the coupled servos (hub
 `experiments/files/2026-12-10-card102-coupled-servos/merged/card69/`). Card #69's own numbers, with
 card #85's servos, are in hub `experiments/files/2026-12-10-card69-human/`.

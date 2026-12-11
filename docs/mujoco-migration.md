@@ -54,13 +54,13 @@ assistive_mujoco/
                        committed, never edited by hand
   training/            notes and config lookup; training itself runs through assistive_gym/train_sb3.py
 tests/mujoco/          pytest suite (parity tests marked `parity`, skipped without pybullet)
-tools/card67_mujoco_checks.py  numbers for the card #67 experiment note (fork physics; its servo
+tools/pybullet_parity_checks.py  numbers for the card #67 experiment note (fork physics; its servo
                                check no longer runs against the card #85 robot settings)
-tools/card85_checks.py         numbers for the card #85 experiment note (upstream physics)
-tools/card81_contact_checks.py contact probe and force comparisons for card #81 (docs/mujoco-contact.md)
-tools/card68_checks.py         FK parity in the scene, joint limits, resets and rollouts of all six robots
-tools/card68_upstream_self_contact.py  upstream's Sawyer self-contact at reset (runs in the upstream env)
-tools/card69_human_checks.py   numbers for card #69 (the human against upstream's; docs/mujoco-human.md)
+tools/upstream_physics_checks.py         numbers for the card #85 experiment note (upstream physics)
+tools/contact_checks.py contact probe and force comparisons for card #81 (docs/mujoco-contact.md)
+tools/robot_checks.py         FK parity in the scene, joint limits, resets and rollouts of all six robots
+tools/upstream_sawyer_self_contact.py  upstream's Sawyer self-contact at reset (runs in the upstream env)
+tools/human_checks.py   numbers for card #69 (the human against upstream's; docs/mujoco-human.md)
 ```
 
 | PyBullet reference (`assistive_gym/envs/`) | MuJoCo port (`assistive_mujoco/`) |
@@ -556,7 +556,7 @@ both simulators peak at 0.542 rad/s (card #84 `arm_response.csv`,
 
 ## 5. Checks against upstream (card #85)
 
-Produced by `tools/card85_checks.py` and the test suite on the jetson (Orin Nano, CPU),
+Produced by `tools/upstream_physics_checks.py` and the test suite on the jetson (Orin Nano, CPU),
 MuJoCo 3.17.0. The files are in the research hub under
 `projects/hri-assistive-sim/experiments/files/`. In this document `checks/` means
 `2026-12-09-card85-run5-checks/`: every check was rerun on card #85 run 5 at fork `8781322`,
@@ -908,7 +908,7 @@ opening, tool offsets, base offsets, gains, forces and action multipliers (copie
   started with its wrist in its pedestal on 10 of 20 seeds (up to 15.9 cm); MuJoCo pushed the
   arm out at up to 5.3 rad/s in five zero-action steps, and seed 2 went unstable
   (`self_penetration.txt`). Upstream starts in self-contact about as often (9 of its 20 seeds
-  after one step, up to 6.5 cm; `tools/card68_upstream_self_contact.py`), but Bullet moves the
+  after one step, up to 6.5 cm; `tools/upstream_sawyer_self_contact.py`), but Bullet moves the
   arm out at most at 0.72 rad/s. With the rule
   every Sawyer reset of seeds 0–19 needs one search (about 1 s); the Panda never started in
   self-contact.
@@ -927,7 +927,7 @@ opening, tool offsets, base offsets, gains, forces and action multipliers (copie
 * **IK solver.** The port's damped least squares (`core/ik.py`) instead of PyBullet's
   `calculateInverseKinematics`, with upstream's thresholds and iteration counts.
 
-**Checks** (hub `experiments/2026-12-10-card68-five-robots.md`, `tools/card68_checks.py`,
+**Checks** (hub `experiments/2026-12-10-card68-five-robots.md`, `tools/robot_checks.py`,
 `tests/mujoco/test_robots.py`):
 
 * FK in the ScratchItch scene, 20 random settings of the driven joints, every link, the base
@@ -962,7 +962,7 @@ feedforward applies under the independent rule only, since a coupled servo suppl
 force itself up to its limit, as Bullet's motor does.
 
 Card #102 reran the resets, rollouts and Stretch-contact checks with the coupled servos
-(`tools/card68_checks.py`): no instability or non-finite value on the six robots or the two right
+(`tools/robot_checks.py`): no instability or non-finite value on the six robots or the two right
 arms; peak force on the person (step ends / substeps) Jaco 17.9 / 47.7 N, Panda 10.3 / 17.2 N, 0
 for the others; joints at most 0.0089 rad past a limit (Panda); the Stretch's base within 3.7 mm of
 its height; under zero actions with `condim 1` its base moves at most 0.2 mm and its lift sags

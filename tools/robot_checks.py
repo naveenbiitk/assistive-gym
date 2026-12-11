@@ -1,6 +1,6 @@
 """Numbers for card #68 (Sawyer, Baxter, PR2, Panda and Stretch in ScratchItch), MuJoCo port.
 
-    python tools/card68_checks.py --out DIR [--only fk,limits,resets,rollouts,...] [--robots jaco,pr2,...]
+    python tools/robot_checks.py --out DIR [--only fk,limits,resets,rollouts,...] [--robots jaco,pr2,...]
                                   [--reset-seeds 20] [--rollout-seeds 5]
 
 Robots: jaco, pr2, baxter, sawyer, panda, stretch (the registered ScratchItch envs) and pr2_right,

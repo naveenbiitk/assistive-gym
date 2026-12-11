@@ -2,7 +2,7 @@
 # Card #73: all training, evaluation and the report. One simulator at a time (8 GB RAM); its three seeds side by
 # side, 2 workers each (each env's reset blocks only its own run, and the original code's resets are slow).
 #
-#   tools/card73_run_all.sh OUT_DIR COMMIT PAPER_CSV
+#   tools/ppo_compare_run_all.sh OUT_DIR COMMIT PAPER_CSV
 #
 # Run from a checkout of this fork at COMMIT that nobody edits while it runs (each training run loads the code
 # anew). Safe to start again: finished runs and evaluations are kept; a run folder without model.zip is renamed to
@@ -19,7 +19,7 @@ OUT=$(realpath "$1"); PAPER=$(realpath "$3")
 COMMIT=$(git -C "$ROOT" rev-parse --verify "$2^{commit}") || exit 2
 # one driver per output folder; the training processes inherit the lock, so it also holds if only the driver died
 exec 9> "$OUT/lock"
-flock -n 9 || { echo "another card73_run_all.sh (or its training) is still running on $OUT"; exit 1; }
+flock -n 9 || { echo "another ppo_compare_run_all.sh (or its training) is still running on $OUT"; exit 1; }
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 cd "$OUT"
 rm -f DONE FAILED
@@ -39,7 +39,7 @@ say "start: commit $(git -C "$ROOT" rev-parse HEAD), upstream $(git -C "$HOME/sr
 for sim in upstream mujoco; do
     PY=$(python_of $sim); CFG="$ROOT/configs/card73_ppo_scratchitch_jaco_$sim.yaml"
     "$PY" -m pip freeze > "pip_freeze_$sim.txt" 2>/dev/null
-    [ -f "physics_$sim.json" ] || "$PY" "$ROOT/tools/card73_run.py" physics --config "$CFG" --out "physics_$sim.json" > "physics_$sim.log" 2>&1 ||
+    [ -f "physics_$sim.json" ] || "$PY" "$ROOT/tools/ppo_compare_run.py" physics --config "$CFG" --out "physics_$sim.json" > "physics_$sim.log" 2>&1 ||
         { say "FAILED: physics dump $sim"; touch FAILED; exit 1; }
 done
 
@@ -50,14 +50,14 @@ one_seed() {
     if [ ! -f "$run/model.zip" ]; then
         [ -d "$run" ] && mv "$run" "$run.interrupted-$(date +%s)"
         say "train $run (load: $(cut -d' ' -f1-3 /proc/loadavg))"
-        "$PY" "$ROOT/tools/card73_run.py" train --config "$CFG" --seed $seed --out "$run" ${CARD73_TIMESTEPS:+--timesteps $CARD73_TIMESTEPS} > "$run.log" 2>&1 ||
+        "$PY" "$ROOT/tools/ppo_compare_run.py" train --config "$CFG" --seed $seed --out "$run" ${CARD73_TIMESTEPS:+--timesteps $CARD73_TIMESTEPS} > "$run.log" 2>&1 ||
             { say "FAILED: train $run, see $run.log"; return 1; }
         say "trained $run (load: $(cut -d' ' -f1-3 /proc/loadavg))"
     fi
     for policy in deterministic sampled; do
         csv=eval_${sim}_s${seed}_$policy.csv
         [ -f "$csv" ] && continue
-        "$PY" "$ROOT/tools/card73_run.py" eval --config "$CFG" --model "$run/model.zip" --policy $policy --out "$csv" ${CARD73_EPISODES:+--episodes $CARD73_EPISODES} >> "eval_${sim}_s$seed.log" 2>&1 ||
+        "$PY" "$ROOT/tools/ppo_compare_run.py" eval --config "$CFG" --model "$run/model.zip" --policy $policy --out "$csv" ${CARD73_EPISODES:+--episodes $CARD73_EPISODES} >> "eval_${sim}_s$seed.log" 2>&1 ||
             { say "FAILED: $csv"; return 1; }
     done
 }
@@ -73,7 +73,7 @@ first_rollout_check() {
         for pid in "${pids[@]}"; do kill -0 "$pid" 2>/dev/null || return 0; done  # one ended early: the final check covers it
         sleep 30
     done
-    "$(python_of mujoco)" "$ROOT/tools/card73_seedcheck.py" $sim-s0 $sim-s1 $sim-s2 --out "seedcheck_first_$sim.txt" > "seedcheck_first_$sim.log" 2>&1
+    "$(python_of mujoco)" "$ROOT/tools/ppo_compare_seedcheck.py" $sim-s0 $sim-s1 $sim-s2 --out "seedcheck_first_$sim.txt" > "seedcheck_first_$sim.log" 2>&1
 }
 
 for sim in upstream mujoco; do
@@ -83,7 +83,7 @@ for sim in upstream mujoco; do
     for seed in $SEEDS; do one_seed $sim $seed & pids+=($!); done
     first_rollout_check $sim || { say "FAILED: start states after the first update, see seedcheck_first_$sim.txt"; failed=1; }
     for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
-    [ -f "eval_${sim}_random.csv" ] || "$PY" "$ROOT/tools/card73_run.py" eval --config "$CFG" --policy random --out "eval_${sim}_random.csv" ${CARD73_EPISODES:+--episodes $CARD73_EPISODES} >> "eval_${sim}_random.log" 2>&1 ||
+    [ -f "eval_${sim}_random.csv" ] || "$PY" "$ROOT/tools/ppo_compare_run.py" eval --config "$CFG" --policy random --out "eval_${sim}_random.csv" ${CARD73_EPISODES:+--episodes $CARD73_EPISODES} >> "eval_${sim}_random.log" 2>&1 ||
         { say "FAILED: eval_${sim}_random.csv"; failed=1; }
 done
 
@@ -96,8 +96,8 @@ for sim in upstream mujoco; do
 done
 PY=$(python_of mujoco)
 rm -f seedcheck.txt
-"$PY" "$ROOT/tools/card73_seedcheck.py" "${runs[@]}" --eval "${evals[@]}" --out seedcheck.txt > seedcheck.log 2>&1 || { say "FAILED: seed check"; failed=1; }
+"$PY" "$ROOT/tools/ppo_compare_seedcheck.py" "${runs[@]}" --eval "${evals[@]}" --out seedcheck.txt > seedcheck.log 2>&1 || { say "FAILED: seed check"; failed=1; }
 rm -rf report
-"$PY" "$ROOT/tools/card73_report.py" --runs . --paper-csv "$PAPER" --out report > report.log 2>&1 || { say "FAILED: report"; failed=1; }
+"$PY" "$ROOT/tools/ppo_compare_report.py" --runs . --paper-csv "$PAPER" --out report > report.log 2>&1 || { say "FAILED: report"; failed=1; }
 
 if [ $failed = 0 ]; then say "DONE"; touch DONE; else say "finished with failures"; touch FAILED; fi

@@ -48,7 +48,7 @@ over 100 random-action episodes (run 2, before card #85's clamp: `port/forces_st
 
 ## 2. How it was measured
 
-`tools/card81_contact_checks.py` (port) and the hub's `contact/upstream_contact.py` (upstream,
+`tools/contact_checks.py` (port) and the hub's `contact/upstream_contact.py` (upstream,
 unmodified; `pybullet.stepSimulation` is wrapped pass-through to read every substep). The
 wrapped upstream run reproduces card #84's `forces.csv` and `touch.csv` exactly.
 
@@ -310,7 +310,7 @@ came from card #85's servos.
   0–999. The bound in `tests/mujoco/test_upstream_physics.py` catches blow-ups, not
   calibration errors; this card's probe and comparisons are the calibration check. They need
   upstream's pybullet build and its output files, and take about a minute per variant (the
-  upstream side 11 minutes), so they are a tool (`tools/card81_contact_checks.py`), not tests;
+  upstream side 11 minutes), so they are a tool (`tools/contact_checks.py`), not tests;
   the tests pin the settings instead (`tests/mujoco/test_contact.py`).
 
 ## 6. Reproduce
@@ -320,7 +320,7 @@ cd <fork checkout at this card's merge>
 source ~/venvs/assistive-mj/bin/activate
 export ASSISTIVE_UPSTREAM_REFERENCE=<hub>/projects/hri-assistive-sim/experiments/files/2026-12-09-card84-upstream-ref
 C=<hub>/projects/hri-assistive-sim/experiments/files/2026-12-10-card81-contact
-python tools/card81_contact_checks.py --out runs/<new> --only forces,replay,touch,probe,pairs \
+python tools/contact_checks.py --out runs/<new> --only forces,replay,touch,probe,pairs \
     --upstream $C/upstream-r3,$C/upstream --variant default,stock,imp0.99,nomulticcd,rkv20,hkv20,rkv20+hkv20
 ```
 

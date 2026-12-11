@@ -1,6 +1,6 @@
 """Card #69: a tremor human trembles without the solver diverging (the card #44 failure): 200 steps,
 forces bounded at every physics substep, no NaN, over 100 seeds for the seated right arm and head and
-25 for the seated left and lying right arms (``tools/card69_human_checks.py`` ``tremor`` runs every
+25 for the seated left and lying right arms (``tools/human_checks.py`` ``tremor`` runs every
 case with 100 seeds, beside upstream's step-end numbers).
 
 The force bound holds for the non-controllable cases only. A controllable tremor arm with random
@@ -88,7 +88,7 @@ def test_tremor_amplitude_matches_the_servo_rule(servo_rule, low, high):
 
 def _upstream_draws(env, seed):
     """The human upstream draws for ``seed`` (``RandomState(seed)``: floor friction, then
-    ``Human.init``), as ``tools/card69_human_checks.py`` pairs its runs with upstream's."""
+    ``Human.init``), as ``tools/human_checks.py`` pairs its runs with upstream's."""
     rs = np.random.RandomState(seed)
     rs.uniform(0.025, 0.5)
     d = draw_human(rs, env.controllable_indices, env.gender_arg, env.impairment_arg)
