@@ -352,11 +352,15 @@ class SeatedPoser:
         q = np.clip(self.ref_joint_value, rng[:, 0], rng[:, 1])
         return {self.ref.joint(i).name: float(q[i]) for i in range(self.ref.njnt)}
 
-    def apply(self, limit_scale: float) -> np.ndarray:
+    def apply(self, limit_scale: float, angles: Optional[Dict[str, float]] = None) -> np.ndarray:
         """Write the seated pose for ``limit_scale`` into the task model; return the live joint
-        angles (in ``live_joints`` order). The caller writes them to ``qpos``."""
+        angles (in ``live_joints`` order). The caller writes them to ``qpos``. ``angles`` replaces
+        the pose's value of the named joints (clipped like them)."""
         rng = self.joint_ranges(limit_scale)
-        q = np.clip(self.ref_joint_value, rng[:, 0], rng[:, 1])
+        value = self.ref_joint_value.copy()
+        for name, angle in (angles or {}).items():
+            value[self.ref_index[name]] = angle
+        q = np.clip(value, rng[:, 0], rng[:, 1])
         return self.apply_configuration(q, limit_scale)
 
     def configuration(self, angles: Dict[str, float]) -> np.ndarray:

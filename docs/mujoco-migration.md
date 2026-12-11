@@ -1,7 +1,8 @@
 # Moving Assistive Gym from PyBullet to MuJoCo
 
 Card #67 (research hub `naveenbiitk/research-hub`), first migration step; card #85, the
-switch to upstream physics; card #68, the other five robots (section 9). Owner decision of 2026-12-09: the project moves to MuJoCo. The
+switch to upstream physics; card #68, the other five robots (section 9); card #70, Feeding and Drinking
+(section 10). Owner decision of 2026-12-09: the project moves to MuJoCo. The
 PyBullet package `assistive_gym/` stays untouched as the reference until parity is shown;
 the port lives beside it in `assistive_mujoco/`. Task definitions stay Assistive Gym's, so
 results stay comparable.
@@ -44,6 +45,7 @@ scripts, in `tools/`:
 | `agents/tool.py` | `agents/tool.py` |
 | `agents/furniture.py` | `agents/furniture.py`; the meshes are built by `assets/build.py` |
 | `scratch_itch.py`, `scratch_itch_envs.py` | the same two files |
+| `feeding.py`, `drinking.py` and their `*_envs.py` | the same four files; what the two tasks share is `mouth_task.py` |
 | `human_testing.py` `HumanTestingEnv` | `human_testing.py` |
 | `util.py` (`point_on_capsule` and others) | `util.py` (the rest when a task needs it) |
 | `assistive_gym/__init__.py` (registration) | `assistive_mujoco/__init__.py` (namespace `assistive_mujoco/`, version `-v0`) |
@@ -760,10 +762,10 @@ parity bound since card #102 (difference 2): the coupled servos differ from upst
 * The robots' second arm (PR2 and Baxter use the left arm, as upstream's ScratchItch does; the
   other arm is frozen in upstream's pose), the Stretch's gripper and head, and the placements
   of the other tasks (their offsets are copied but untested): with those tasks.
-* Other tasks (Feeding, Drinking: #70; BedBathing, ArmManipulation: #71; Dressing on
-  MuJoCo flex: #72); food particles and cloth with them.
-* Cooperative `*Human` envs: the controllable human exists (#69), the cooperative envs and
-  their training do not (SB3 is single-agent anyway).
+* Other tasks (BedBathing, ArmManipulation: #71; Dressing on MuJoCo flex: #72); cloth with
+  Dressing. Feeding and Drinking are ported (section 10).
+* Cooperative `*Human` envs: Feeding's and Drinking's exist (section 10), ScratchItch's does
+  not; none has been trained (SB3 is single-agent).
 * Rendering is ported (card #82, `docs/mujoco-rendering.md`); camera observations and depth
   images (the reference's `setup_camera`, `get_camera_image_depth`) are not.
 * GPU backends (MJX, Warp): later, behind `core/sim.py`.
@@ -938,3 +940,93 @@ arms; peak force on the person (step ends / substeps) Jaco 17.9 / 47.7 N, Panda 
 for the others; joints at most 0.0089 rad past a limit (Panda); the Stretch's base within 3.7 mm of
 its height; under zero actions with `condim 1` its base moves at most 0.2 mm and its lift sags
 0.4 mm. The new robots still have no upstream arm-response reference.
+
+## 10. Feeding and Drinking (card #70)
+
+`Feeding<Robot>-v0` and `Drinking<Robot>-v0` for Jaco, PR2, Baxter, Sawyer, Stretch and Panda, and
+the cooperative `...<Robot>Human-v0` of each (24 ids). The specification is upstream `fb799c3`'s
+`envs/feeding.py` and `envs/drinking.py`.
+
+**Same as upstream.** Tools (the spoon and the cup, from upstream's meshes: mass 1 kg, Bullet's
+inertia, convex parts with Bullet's 1 mm margin), table and bowl, 8 food or 64 water spheres of
+radius 5 mm and 1 g under gravity, the person's head (head x, y, z drawn at +-30 degrees, neck 0,
+tremor +-20 degrees, neck and head controllable in the `Human` envs), the start-pose search with the mouth as a
+goal, observation, reward terms and weights, particle counting (within 3 cm of the mouth: rewarded
+and removed; more than 10 cm from the tool: penalised once; touching the person: penalised once;
+water inside the cup is neither), success at 75 % of the particles, 200 steps, the settle at reset
+(0.5 s food, 1 s water).
+
+**Differences, with the reason.**
+
+1. **Feeding's physics step is 0.01 s, upstream's 0.02 s, and 0.0025 s in the settle at reset.**
+   At 0.02 s a piece of food left the spoon during reset on most seeds. At 0.01 s it still did with
+   the PR2 and the Stretch (one piece, 8 of 10 seeds for the PR2 and 8 of 80 pieces for the
+   Stretch), where upstream keeps all 8: MuJoCo's soft contacts let the landing stack spread. So the
+   0.5 s settle alone runs at 0.0025 s with the food's `solref` at 2 such steps
+   (`Simulator.finer_physics`, `Particles.stiffness`); no piece was lost over 10 seeds with any of
+   the six robots. The motors' rate and force and the 0.1 s control step are upstream's.
+2. **Drinking's `numSubSteps=4` is emulated, not only reproduced as a smaller step.** Probes on
+   upstream's engine (hub `experiments/files/2026-12-10-card70-upstream-ref/bullet_probes.json`):
+   with four sub-steps a position motor acts with four times the rate and may use four times its
+   force limit, and `getContactPoints` reports a quarter of the true force. The port's servos get
+   both factors, and observation, reward and `info['total_force_on_human']` use the quarter
+   reading (`REPORTED_FORCE_SCALE`), so they stay comparable with upstream's.
+   `info['total_force_on_human_newtons']` is the true force.
+3. **A drop of water does not turn** (three translation joints; upstream's spheres are free
+   bodies), for speed: with free bodies the 64 drops dominate the constraint solve. Friction
+   stays upstream's 0.25, so a drop slides where upstream's can also roll. Frictionless water is
+   faster still and was rejected: it leaves a fast-moving cup far more readily (checks below).
+4. **Particle contacts** have priority 1, `solref` (2 time steps, 1), card #81's `solimp` and
+   friction 0.25 against everything. Upstream multiplies the two bodies' values, which gives 0.25
+   against spoon, cup, person and bowl, but 0.5 against the table and 0.5 times the drawn floor
+   friction on the floor, where a piece is already spilled.
+5. **An eaten particle** goes 1–2 km away, as upstream's, and also loses collisions and weight:
+   MuJoCo's floor plane is infinite and would catch it.
+6. **PyBullet's default velocity damping** on bodies is not emulated; its effect was not measured.
+7. **Cooperative interface.** `action_space` is one Box (the robot's actions, then the head's
+   four) and `step` also takes upstream's `{'robot', 'human'}` dict; the observation is a `Dict`
+   with the same two keys; the reward, which upstream gives to both, is one float.
+8. **Spills** are tested by centre distance first, then `mj_geomDistance`: the same 10 cm rule.
+9. **Elliptic friction cone** in these two tasks (ScratchItch keeps the pyramidal one). With the
+   pyramidal cone a sliding contact also pushes along its normal: the cup's convex parts squeezed
+   the person's forearm from above and below (true force peak 4903 N with the Stretch, 367 N with
+   the elliptic cone), and more food and water were lost. The price is Feeding's speed (177 to
+   143 steps/s).
+10. **The Stretch loses food and water faster than upstream's** (table below). Under random
+    actions its base tilts up to 2.2 degrees, upstream's 0.39 (Drinking, seed 0); a stiffer floor
+    contact halves the mean tilt but keeps no more water. The cause is not established.
+
+### Checks
+
+Fork `b4fa71b`, MuJoCo 3.17.0, jetson CPU with another training job beside (load about 5). Files in
+the hub, `projects/hri-assistive-sim/experiments/files/`: `2026-12-10-card70-port-checks/` and
+`2026-12-10-card70-probes/`.
+
+- **Reset.** With the port's own reset, the spoon holds all 8 pieces on seeds 0-9 with every robot
+  (`-probes/settle.txt`).
+- **Counts.** Particles placed at the mouth, spilled, on the face, and untouched give the same
+  reward, hits, successes and removals as upstream's own reward code.
+- **Reset states.** At upstream's reset states the mouth target agrees within 9e-8 m. Jaco, PR2,
+  Baxter, Sawyer and Panda: tool within 0.05 mm, observation within 1.3e-4. Stretch: tool within
+  0.6 mm (Feeding) and 2.5 mm (Drinking).
+- **Random actions and speed.** Particles still in play after 200 actions from upstream's reset
+  states (port / upstream, mean of seeds 0-4), and the port's env steps per second:
+
+| Robot | Food, of 8 | Water, of 64 | Feeding steps/s | Drinking steps/s |
+| --- | --- | --- | --- | --- |
+| Jaco | 4.0 / 4.6 | 64 / 64 | 154 | 12.9 |
+| PR2 | 4.6 / 4.0 | 64 / 64 | 112 | 12.2 |
+| Baxter | 3.4 / 3.4 | 64 / 64 | 105 | 11.8 |
+| Sawyer | 3.8 / 3.8 | 64 / 64 | 166 | 13.3 |
+| Stretch | 0.0 / 0.6 | 36.8 / 47.8 | 222 | 14.6 |
+| Panda | 1.8 / 3.2 | 64 / 64 | 126 | 12.9 |
+
+  Upstream's Jaco on the same machine: 85.8 (Feeding) and 13.7 (Drinking) steps/s. No run, in
+  either simulator, scored a success.
+- **Water that turns** (`--water rolling`): Jaco 2.9 and Stretch 6.4 steps/s, and the Stretch keeps
+  20.8 of 64. Frictionless water, measured before the elliptic cone, left it 2.0 of 64.
+- **Force on the person** stayed under 1000 N: the largest step-end reading in these runs was 147 N
+  (Stretch Feeding; upstream 52 N).
+- **Tests** (`tests/mujoco/envs/test_mouth_tasks.py` and the rest): 291 passed in 9 min 2 s in a
+  fresh checkout on the jetson.
+

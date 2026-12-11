@@ -30,6 +30,18 @@ def quat_from_euler(rpy):
     ])
 
 
+def euler_from_quat(q) -> np.ndarray:
+    """PyBullet getEulerFromQuaternion (roll, pitch, yaw) of a MuJoCo (w, x, y, z) quaternion."""
+    w, x, y, z = (float(a) for a in q)
+    sarg = -2.0 * (x * z - w * y)
+    if sarg <= -0.99999:
+        return np.array([0.0, -0.5 * np.pi, 2.0 * np.arctan2(x, -y)])
+    if sarg >= 0.99999:
+        return np.array([0.0, 0.5 * np.pi, 2.0 * np.arctan2(-x, y)])
+    return np.array([np.arctan2(2.0 * (y * z + w * x), w * w - x * x - y * y + z * z), np.arcsin(sarg),
+                     np.arctan2(2.0 * (x * y + w * z), w * w + x * x - y * y - z * z)])
+
+
 def wxyz_to_xyzw(q):
     q = np.asarray(q, dtype=np.float64)
     return np.array([q[1], q[2], q[3], q[0]])

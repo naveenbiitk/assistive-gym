@@ -422,8 +422,10 @@ class Human(Agent):
     actions is driven by :class:`HumanController` instead (``envs/human_testing.py``)."""
     prefix = PREFIX
 
-    def __init__(self, live_joints: Sequence[str] = RIGHT_ARM_JOINTS):
+    def __init__(self, live_joints: Sequence[str] = RIGHT_ARM_JOINTS, pose: Optional[Dict[str, float]] = None):
+        """``pose``: the task's ``joints_positions`` in radians (default ScratchItch's ``SITTING_POSE``)."""
         self.live_joints = tuple(live_joints)
+        self.pose = None if pose is None else dict(pose)
         self.impairment = None
         self.target_angles = np.zeros(len(self.live_joints))
         self.tremors = np.zeros(len(self.live_joints))
@@ -431,18 +433,19 @@ class Human(Agent):
         self._posers: Dict[str, SeatedPoser] = {}
 
     def add_to_scene(self, spec: mujoco.MjSpec, gender: str):
-        add_human(spec, gender, self.live_joints)
+        add_human(spec, gender, self.live_joints, pose=self.pose)
 
     def bind(self, sim, gender: str):
         super().bind(sim)
         m = sim.model
         J, B, A = mujoco.mjtObj.mjOBJ_JOINT, mujoco.mjtObj.mjOBJ_BODY, mujoco.mjtObj.mjOBJ_ACTUATOR
         self.joint_ids = [self.name2id(J, j) for j in self.live_joints]
-        self.qadr = np.array([m.jnt_qposadr[j] for j in self.joint_ids])
-        self.dofadr = np.array([m.jnt_dofadr[j] for j in self.joint_ids])
-        self.actuators = np.array([self.name2id(A, 'servo_' + j) for j in self.live_joints])
-        if gender not in self._posers:
-            self._posers[gender] = SeatedPoser(gender, m, self.live_joints)
+        # integer arrays also with no live joint (Feeding and Drinking without a tremor)
+        self.qadr = np.array([m.jnt_qposadr[j] for j in self.joint_ids], dtype=int)
+        self.dofadr = np.array([m.jnt_dofadr[j] for j in self.joint_ids], dtype=int)
+        self.actuators = np.array([self.name2id(A, 'servo_' + j) for j in self.live_joints], dtype=int)
+        if gender not in self._posers or self._posers[gender].model is not m:
+            self._posers[gender] = SeatedPoser(gender, m, self.live_joints, pose=self.pose)
         self.poser = self._posers[gender]
         self.bodies = subtree_body_ids(m, self.name2id(B, 'chest'))
         self.geoms = geoms_of_bodies(m, self.bodies)
@@ -450,18 +453,20 @@ class Human(Agent):
         self.shoulder_id = mujoco.mj_name2id(m, B, body_name('right_shoulder'))
         self.elbow_id = mujoco.mj_name2id(m, B, body_name('right_elbow'))
         self.wrist_id = mujoco.mj_name2id(m, B, body_name('right_wrist'))
+        self.head_id = mujoco.mj_name2id(m, B, body_name('head'))
 
     def set_skin_colour(self, rgb):
         for g in self.visual_geoms:
             self.sim.model.geom_rgba[g, :3] = rgb
 
-    def setup_joints(self, limit_scale: float, impairment: str, tremors: np.ndarray):
+    def setup_joints(self, limit_scale: float, impairment: str, tremors: np.ndarray,
+                     angles: Optional[Dict[str, float]] = None):
         """Upstream ``Human.init`` + ``setup_joints`` for one reset: the seated pose for
         ``limit_scale`` (limits scaled, pose clipped), the live joints set to it, the joint clamp
-        of a tremor human, and the servo targets."""
+        of a tremor human, and the servo targets. ``angles`` (rad): joints the task draws per reset (the head)."""
         d = self.sim.data
         self.impairment = impairment
-        self.target_angles = self.poser.apply(limit_scale)
+        self.target_angles = self.poser.apply(limit_scale, angles)
         d.qpos[self.qadr] = self.target_angles
         # upstream enforce_joint_limits after every physics substep: live joints past a (scaled)
         # limit are set back to it with velocity 0 (card #85 run 4). Upstream does this only for

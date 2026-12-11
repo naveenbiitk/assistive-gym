@@ -35,7 +35,7 @@ from .agents.robot import InitialPoseError
 
 CONFIG_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'config.ini')
 
-# compiled models, one per (task class, gender); every env works on its own deep copy
+# compiled models, one per (task class, gender, variant); every env works on its own deep copy
 _MODEL_CACHE: Dict[tuple, mujoco.MjModel] = {}
 
 
@@ -62,6 +62,14 @@ class AssistiveMujocoEnv(gym.Env):
     ACTION_SCALE = 0.05
     ACTION_REPEAT = 5
     EPISODE_STEPS = 200
+    # upstream tasks that change Bullet's engine or motor settings (Feeding and Drinking, card #70):
+    # their ``numSubSteps`` (1: none) and the position gain they give the robot and the person
+    # (``motor_gains``; None keeps the robot's own 0.05). With n sub-steps Bullet's motor drives
+    # towards the target n times faster and may apply n times its force limit (one limit's impulse
+    # per sub-step), and it reports contact forces as impulse / 0.02 s, 1/n of the true value
+    # (measured, card #70 upstream reference).
+    BULLET_SUBSTEPS = 1
+    MOTOR_GAIN: Optional[float] = None
     # robot tasks: the agents (envs/agents), and the rules of the initial pose
     robot_class = None
     # keyword arguments of robot_class: {'arm': 'right'} gives the PR2's or the Baxter's right arm (card
@@ -82,8 +90,8 @@ class AssistiveMujocoEnv(gym.Env):
     # init_pose_max_samples (upstream: 3, then it keeps the last sample)
     init_pose_max_samples = 20
 
-    def __init__(self, robot, task: str, obs_robot_len: int, time_step: float = TIME_STEP,
-                 n_substeps: int = N_SUBSTEPS, gravity: float = GRAVITY, render_mode: Optional[str] = None,
+    def __init__(self, robot, task: str, obs_robot_len: int, time_step: Optional[float] = None,
+                 n_substeps: Optional[int] = None, gravity: float = GRAVITY, render_mode: Optional[str] = None,
                  width: int = DEFAULT_WIDTH, height: int = DEFAULT_HEIGHT, servo_rule: Optional[str] = None):
         super().__init__()
         self.servo_rule = self.SERVO_RULE if servo_rule is None else servo_rule
@@ -91,8 +99,8 @@ class AssistiveMujocoEnv(gym.Env):
             raise ValueError('servo_rule must be one of %s, got %r' % (self.SERVO_RULES, servo_rule))
         self.robot = robot
         self.task = task
-        self.time_step = float(time_step)
-        self.n_substeps = int(n_substeps)
+        self.time_step = float(self.TIME_STEP if time_step is None else time_step)
+        self.n_substeps = int(self.N_SUBSTEPS if n_substeps is None else n_substeps)
         self.gravity = float(gravity)
         self.configp = configparser.ConfigParser()
         self.configp.read(CONFIG_PATH)
@@ -111,7 +119,7 @@ class AssistiveMujocoEnv(gym.Env):
         self.action_space = spaces.Box(low=-1.0, high=1.0, shape=(self.action_robot_len,), dtype=np.float32)
         self.observation_space = spaces.Box(low=-1e9, high=1e9, shape=(obs_robot_len,), dtype=np.float32)
 
-        self._sims: Dict[str, Simulator] = {}
+        self._sims: Dict[object, Simulator] = {}   # by gender, or (gender, model variant)
         self.sim: Optional[Simulator] = None
         self.ik = None  # a task's IK solver; it refers to the current simulator's model and data
         self._servo_unit = None
@@ -125,23 +133,26 @@ class AssistiveMujocoEnv(gym.Env):
         return float(self.configp[self.task if section is None else section][tag])
 
     @classmethod
-    def build_model(cls, gender: str) -> mujoco.MjModel:
+    def build_model(cls, gender: str, variant: Optional[str] = None) -> mujoco.MjModel:
         raise NotImplementedError
 
     @classmethod
-    def compiled_model(cls, gender: str) -> mujoco.MjModel:
-        key = (cls.__module__, cls.__qualname__, gender)
+    def compiled_model(cls, gender: str, variant: Optional[str] = None) -> mujoco.MjModel:
+        """``variant``: a task that needs more than one model per gender (Feeding and Drinking: the
+        person's head live or welded) names it; None for the task's only model."""
+        key = (cls.__module__, cls.__qualname__, gender, variant)
         if key not in _MODEL_CACHE:
-            _MODEL_CACHE[key] = cls.build_model(gender)
+            _MODEL_CACHE[key] = cls.build_model(gender) if variant is None else cls.build_model(gender, variant)
         return _MODEL_CACHE[key]
 
-    def _simulator(self, gender: str) -> Simulator:
+    def _simulator(self, gender: str, variant: Optional[str] = None) -> Simulator:
         if self._closed:
             raise RuntimeError('environment is closed')
-        if gender not in self._sims:
-            model = copy.deepcopy(self.compiled_model(gender))
-            self._sims[gender] = Simulator(model, self.time_step, (0.0, 0.0, self.gravity), self.n_substeps)
-        return self._sims[gender]
+        key = gender if variant is None else (gender, variant)
+        if key not in self._sims:
+            model = copy.deepcopy(self.compiled_model(gender, variant))
+            self._sims[key] = Simulator(model, self.time_step, (0.0, 0.0, self.gravity), self.n_substeps)
+        return self._sims[key]
 
     @property
     def control_dt(self) -> float:
@@ -164,7 +175,9 @@ class AssistiveMujocoEnv(gym.Env):
         if a.shape[0] != self.action_robot_len:
             raise ValueError('Action length mismatch: got %d, expected %d' % (a.shape[0], self.action_robot_len))
         # upstream: actions *= 0.05, then each robot's action_multiplier (a list for the Stretch)
-        a = np.clip(a, self.action_space.low, self.action_space.high) * self.ACTION_SCALE * self.robot.action_scale
+        # the robot's part of the space: a cooperative env's also holds the person's actions
+        n = self.action_robot_len
+        a = np.clip(a, self.action_space.low[:n], self.action_space.high[:n]) * self.ACTION_SCALE * self.robot.action_scale
         q = self.robot_joint_angles()
         lo, hi = self.robot_lower, self.robot_upper
         for _ in range(self.ACTION_REPEAT):
@@ -277,15 +290,20 @@ class AssistiveMujocoEnv(gym.Env):
         """Hook: bodies a task adds after the robot and the tool (ScratchItch's target)."""
 
     @classmethod
-    def build_assistive_env(cls, gender: str) -> mujoco.MjModel:
-        """A seated task's compiled scene: floor, wheelchair, the person (static but for the right
-        arm), the robot, the task's tool and objects, and the port's contact settings."""
+    def finalize_task_model(cls, model: mujoco.MjModel):
+        """Hook: a task's own settings of the compiled model, after the port's contact settings."""
+
+    @classmethod
+    def build_assistive_env(cls, gender: str, human: Optional[Human] = None) -> mujoco.MjModel:
+        """A seated task's compiled scene: floor, wheelchair, the person (``human``, default
+        :meth:`make_human`: static but for the live joints), the robot, the task's tool and objects,
+        and the port's contact settings."""
         robot = cls.make_robot()
         spec = scene.new_world(cls.TIME_STEP, (0, 0, cls.GRAVITY), name='%s_%s_%s' % (cls.task_name, robot.name, gender))
         scene.add_floor(spec)
         spec.worldbody.add_light(pos=[0, -1, 3], dir=[0, 0.3, -1], diffuse=[0.8, 0.8, 0.8])
         Wheelchair.add_to_scene(spec, arm_mount=robot.wheelchair_mounted)
-        cls.make_human().add_to_scene(spec, gender)
+        (cls.make_human() if human is None else human).add_to_scene(spec, gender)
         base_pos, base_quat = cls.robot_base_pose(robot)
         robot.add_to_scene(spec, cls.task_name, base_pos, base_quat)
         cls.tool_class.attach_to_robot(spec, robot, cls.task_name)
@@ -294,6 +312,7 @@ class AssistiveMujocoEnv(gym.Env):
         robot.finalize(model)  # the Stretch's mass overrides
         contact.apply(model)   # solref, solimp, friction (card #81)
         robot.contact_settings(model)  # a mobile robot's base and wheels
+        cls.finalize_task_model(model)
         return model
 
     def create_agents(self):
@@ -353,6 +372,11 @@ class AssistiveMujocoEnv(gym.Env):
         self.ik = None if robot.placement == 'mobile' else SiteIK(m, self.sim.data, self.ee_site, robot.joint_ids)
 
     # ------------------------------------------------------------------ robot tasks: reset
+    def human_tremor_spec(self):
+        """(joints, half range in rad) of the person's tremor draw (upstream ``Human.init``): one
+        value per controllable joint, +-10 degrees. ScratchItch: the 10 right arm joints."""
+        return len(self.make_human().live_joints), np.deg2rad(10)
+
     def _sample_human(self):
         """Draws of build_assistive_env / Human.init / create_human, in the reference's order."""
         rng = self.np_random
@@ -361,11 +385,19 @@ class AssistiveMujocoEnv(gym.Env):
         impairment = rng.choice(['none', 'limits', 'weakness', 'tremor'])
         limit_scale = 1.0 if impairment != 'limits' else rng.uniform(0.5, 1.0)
         strength = 1.0 if impairment != 'weakness' else rng.uniform(0.25, 1.0)
-        n_human_joints = len(self.make_human().live_joints)  # ScratchItch: the reference's 10 right arm joints
-        tremors = np.zeros(n_human_joints) if impairment != 'tremor' else rng.uniform(np.deg2rad(-10), np.deg2rad(10), size=n_human_joints)
+        n_human_joints, tremor_range = self.human_tremor_spec()
+        tremors = np.zeros(n_human_joints) if impairment != 'tremor' else rng.uniform(-tremor_range, tremor_range, size=n_human_joints)
         value = rng.uniform(0.4, 0.8)  # skin colour: HSV value of (0.8, 0.6, 0.4)
         return dict(floor_friction=float(floor_friction), gender=str(gender), impairment=str(impairment),
                     limit_scale=float(limit_scale), strength=float(strength), tremors=tremors, skin_value=float(value))
+
+    def model_variant(self, draws: dict) -> Optional[str]:
+        """Which of the task's models this reset's draws need (:meth:`compiled_model`)."""
+        return None
+
+    def pose_human(self, draws: dict):
+        """The seated pose of this reset (upstream ``setup_joints``)."""
+        self.human.setup_joints(draws['limit_scale'], self.impairment, draws['tremors'])
 
     def reset_assistive_env(self, options=None) -> dict:
         """The start of a robot task's reset (upstream ``build_assistive_env`` and
@@ -380,7 +412,7 @@ class AssistiveMujocoEnv(gym.Env):
             draws['tremors'] = np.asarray(draws['tremors'], dtype=np.float64)
         self.gender, self.impairment = draws['gender'], draws['impairment']
         self.human_draws = draws
-        self.sim = self._simulator(self.gender)
+        self.sim = self._simulator(self.gender, self.model_variant(draws))
         self._resolve_ids()
         self.sim.reset()
         m, d = self.sim.model, self.sim.data
@@ -390,7 +422,7 @@ class AssistiveMujocoEnv(gym.Env):
         self.human.set_skin_colour(colorsys.hsv_to_rgb(h, s, draws['skin_value']))
 
         # seated human (Human.init + setup_joints): limits scaled, pose clipped, right arm live
-        self.human.setup_joints(draws['limit_scale'], self.impairment, draws['tremors'])
+        self.pose_human(draws)
         self.human_target_angles = self.human.target_angles
         self.tremors = self.human.tremors
         mujoco.mj_kinematics(m, d)
@@ -425,10 +457,11 @@ class AssistiveMujocoEnv(gym.Env):
                                              self._initial_pose_clearance, self.human_clearance,
                                              self.ik_max_restarts, self.ik_success_threshold)
 
-    def init_robot_pose(self, target_ee_pos, target_ee_quat, goals):
+    def init_robot_pose(self, target_ee_pos, target_ee_quat, goals, n_start: int = 1):
         """Upstream ``init_robot_pose``: put the robot at its start pose, by its ``placement``.
         ``goals`` are the (position, quaternion or None) the base search should reach, the first
-        being the start pose of the end effector (used by ``toc`` robots)."""
+        being the start pose of the end effector (used by ``toc`` robots). The first ``n_start`` of them
+        are upstream's ``start_pos_orient``: a base pose that misses one does not count."""
         d = self.sim.data
         self.init_pose_samples = 1
         self.toc_goals_reached = None
@@ -446,7 +479,7 @@ class AssistiveMujocoEnv(gym.Env):
         elif self.robot.placement == 'toc':
             self.init_pose_samples, self.toc_goals_reached, attempts = self.robot.toc_initial_pose(
                 self.np_random, self.task, self.ik, goals, self._initial_pose_clearance,
-                self.init_pose_max_samples, self.human_clearance)
+                self.init_pose_max_samples, self.human_clearance, n_start)
             self.ik_success, self.ik_restarts = True, attempts
         else:
             self.init_pose_samples = self.robot.mobile_initial_pose(
@@ -488,21 +521,38 @@ class AssistiveMujocoEnv(gym.Env):
                 'toc_goals_reached': self.toc_goals_reached,
                 'robot_base_pos': base_pos, 'robot_base_quat': wxyz_to_xyzw(base_quat)}
 
+    def robot_servo_settings(self):
+        """(rate, force limit) of the robot's servos: upstream's gains and forces, with the task's
+        ``motor_gains`` and Bullet's behaviour under ``numSubSteps`` (see :attr:`BULLET_SUBSTEPS`). A
+        robot with duplicated actions (the Stretch) keeps its own gains, as upstream's ``take_step``
+        passes them instead of ``motor_gains``."""
+        rate = self.robot.servo_rate
+        if self.MOTOR_GAIN is not None and self.robot.action_duplication is None:
+            rate = np.full_like(rate, self.MOTOR_GAIN / self.robot.pybullet_timestep)
+        n = self.BULLET_SUBSTEPS
+        return rate * n, self.robot.servo_force_limit * n
+
+    def human_servo_settings(self, strength: float):
+        """(rate, force limit) of the person's servos: as ``setup_joints``, or a tremor person as
+        ``take_step`` drives them (gain 0.05 or the task's, force 1)."""
+        n = self.BULLET_SUBSTEPS
+        if self.impairment == 'tremor':
+            gain = HUMAN_TREMOR_GAIN if self.MOTOR_GAIN is None else self.MOTOR_GAIN
+            force = HUMAN_TREMOR_FORCE
+        else:
+            gain, force = HUMAN_REACTIVE_GAIN, HUMAN_REACTIVE_FORCE * strength
+        return gain / self.robot.pybullet_timestep * n, force * n
+
     def _set_episode_servos(self, strength):
         """Servos: robot as upstream's Robot (gain 0.05, force 1; the Stretch's own lists); human as
         setup_joints, or a tremor human as take_step drives it (gain 0.05, force 1, targets in
         update_human_targets). A robot with gravity (the Stretch) gets card #68's gravity feedforward
         under the ``independent`` rule only: a ``coupled`` servo is a velocity constraint that supplies
         the holding force itself, up to its limit, as Bullet's motor does."""
-        self.set_servo_gains(self.robot_actuators, self.robot.servo_rate, self.robot.servo_force_limit)
+        self.set_servo_gains(self.robot_actuators, *self.robot_servo_settings())
         if not self.robot.gravcomp and self.servo_rule != 'coupled':
             self.robot.servo_gravity_feedforward()
-        if self.impairment == 'tremor':
-            self.set_servo_gains(self.human_actuators, HUMAN_TREMOR_GAIN / self.robot.pybullet_timestep,
-                                 HUMAN_TREMOR_FORCE)
-        else:
-            self.set_servo_gains(self.human_actuators, HUMAN_REACTIVE_GAIN / self.robot.pybullet_timestep,
-                                 HUMAN_REACTIVE_FORCE * strength)
+        self.set_servo_gains(self.human_actuators, *self.human_servo_settings(strength))
 
     # ------------------------------------------------------------------ robot queries (agents/robot.py)
     def robot_base_frame(self):

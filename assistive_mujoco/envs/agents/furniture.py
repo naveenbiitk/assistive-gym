@@ -1,4 +1,5 @@
-"""Furniture (upstream ``envs/agents/furniture.py``): the wheelchair and the bed.
+"""Furniture (upstream ``envs/agents/furniture.py``): the wheelchair, the bed, and Feeding's table
+and bowl (card #70).
 
 Each is one static generated asset (``envs/assets/build.py``) placed where upstream's
 ``Furniture.init`` puts it.
@@ -15,6 +16,9 @@ WHEELCHAIR_POS = (0.0, 0.0, 0.06)        # Furniture.init('wheelchair'): base po
 WHEELCHAIR_MOUNT_GEOMS = ('furniture/wheelchair_mount_post', 'furniture/wheelchair_mount_bar')
 BED_POS = (-0.1, 0.0, 0.0)               # Furniture.init('bed')
 BED_FRICTION = 2.5                       # bed 5 x human 0.5 in Bullet (bed_bathing.py:116)
+TABLE_POS = (0.25, -1.0, 0.0)            # Furniture.init('table')
+TABLE_FRICTION = 0.5                     # table_tall.urdf lateral_friction 1.0 x 0.5 of the other body
+BOWL_POS = (-0.15, -0.65, 0.75)          # Furniture.init('bowl'), before its +-5 cm draw in x and y
 
 
 class Furniture(Agent):
@@ -59,3 +63,37 @@ class Bed(Furniture):
             name = model.geom(g).name
             if name.startswith('furniture/bed_collision'):
                 model.geom_friction[g, 0] = BED_FRICTION
+
+
+class Table(Furniture):
+    ASSET = 'table/table.xml'
+    BODY = 'table'
+    POS = TABLE_POS
+
+    @classmethod
+    def set_friction(cls, model: mujoco.MjModel):
+        """Upstream's table friction (after ``core.contact.apply``)."""
+        model.geom_friction[mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, cls.prefix + 'table_top'), 0] = TABLE_FRICTION
+
+
+class Bowl(Furniture):
+    """The bowl on the table: unlike the other furniture a free body (0.1 kg), as upstream's."""
+    ASSET = 'bowl/bowl.xml'
+    BODY = 'bowl'
+    POS = BOWL_POS
+    JOINT = 'bowl_free'
+
+    @classmethod
+    def add_to_scene(cls, spec: mujoco.MjSpec):
+        super().add_to_scene(spec)
+        spec.body(cls.prefix + cls.BODY).add_freejoint(name=cls.prefix + cls.JOINT)
+
+    def bind(self, sim):
+        super().bind(sim)
+        self.qadr = int(sim.model.jnt_qposadr[self.name2id(mujoco.mjtObj.mjOBJ_JOINT, self.JOINT)])
+
+    def place(self, pos):
+        """Upright at ``pos``, at rest (upstream loads it there)."""
+        d = self.sim.data
+        d.qpos[self.qadr:self.qadr + 3] = pos
+        d.qpos[self.qadr + 3:self.qadr + 7] = (1.0, 0.0, 0.0, 0.0)

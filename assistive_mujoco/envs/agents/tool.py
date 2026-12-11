@@ -1,5 +1,6 @@
-"""Every tool (upstream ``envs/agents/tool.py``). So far: the back scratcher of ScratchItch
-(``assistive_gym/envs/assets/scratcher/tool_scratch.urdf``).
+"""Every tool (upstream ``envs/agents/tool.py``): the back scratcher of ScratchItch
+(``assistive_gym/envs/assets/scratcher/tool_scratch.urdf``), the spoon of Feeding and the cup of
+Drinking (card #70, ``dinnerware/`` meshes, 1 kg).
 
 Upstream (``agents/tool.py``) loads the tool as a separate body (three links of 0.1 kg),
 holds it in the gripper with a fixed constraint limited to 500 N, and gives it zero
@@ -49,3 +50,20 @@ class Scratcher(Tool):
     TIP_SITE = Tool.prefix + 'tool_tip'             # PyBullet link 1 (tool_tip): upstream's observed tool pose and reward point
     # The reference counts a contact as "at the target" only for links 0 and 1 (shaft and tip), not the handle
     TARGET_GEOMS = (Tool.prefix + 'scratcher_shaft', Tool.prefix + 'scratcher_tip')
+
+
+class Spoon(Tool):
+    """Feeding's spoon. ``tip_site`` is the mesh frame, PyBullet's base frame (upstream observes and
+    rewards ``tool.get_base_pos_orient``); every collision part counts as the tool."""
+    ASSET = 'spoon/spoon.xml'
+    BODY = Tool.prefix + 'spoon'
+    TIP_SITE = Tool.prefix + 'tool_base'
+    TARGET_GEOMS = ()
+
+
+class Cup(Tool):
+    """Drinking's cup (see :class:`Spoon`)."""
+    ASSET = 'cup/cup.xml'
+    BODY = Tool.prefix + 'cup'
+    TIP_SITE = Tool.prefix + 'tool_base'
+    TARGET_GEOMS = ()
