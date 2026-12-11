@@ -1322,8 +1322,8 @@ aarch64 or Python 3.12). MuJoCo is held to 3.17: the committed assets, the test 
 numbers were made with 3.17.0, so a newer minor version is a change to check, not a free upgrade.
 
 **The reference.** `assistive_gym/` is now `legacy/assistive_gym/`, moved without edits except that its
-`train_sb3.py` became a two-line alias of `assistive_mujoco/train_sb3.py`. It is installed under its old
-import name. The port still reads from it (`assistive_mujoco/reference.py`): at run time
+`train_sb3.py` became an alias of `assistive_mujoco/train_sb3.py`, the trainer's new place. It is
+installed under its old import name. The port still reads from it (`assistive_mujoco/reference.py`): at run time
 `envs/arm_limits_model.py` and `realistic_arm_limits_model.h5`; to build assets, its URDFs and meshes.
 A wheel built from this repository installs both packages side by side, but only the editable install
 has been run.
