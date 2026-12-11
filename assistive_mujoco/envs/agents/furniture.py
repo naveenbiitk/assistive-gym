@@ -57,12 +57,18 @@ class Bed(Furniture):
     POS = BED_POS
 
     @staticmethod
-    def set_friction(model: mujoco.MjModel):
-        """Upstream's bed friction, on the bed's collision geoms (after ``core.contact.apply``)."""
+    def set_friction(model: mujoco.MjModel, friction: float = BED_FRICTION):
+        """Upstream's bed friction on the bed's collision geoms (after ``core.contact.apply``).
+        Upstream's ``set_friction`` sets sliding, spinning and rolling friction alike, and Bullet's
+        values for a pair with the person are the bed's value x 0.5 for all three, so all three are
+        ``friction`` here (``condim`` 6; card #123: with the sliding part alone the person slid about on
+        the bed while settling). ``priority`` 1: the bed's values hold for its pairs, also when they are
+        smaller than the person's (ArmManipulation lowers the bed to 0.3 x 0.5 after the settle)."""
         for g in range(model.ngeom):
-            name = model.geom(g).name
-            if name.startswith('furniture/bed_collision'):
-                model.geom_friction[g, 0] = BED_FRICTION
+            if model.geom(g).name.startswith('furniture/bed_collision'):
+                model.geom_condim[g] = 6
+                model.geom_friction[g] = friction
+                model.geom_priority[g] = 1
 
 
 class Table(Furniture):
