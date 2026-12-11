@@ -21,7 +21,7 @@ from assistive_mujoco.envs.agents.human import (ALL_JOINT_INDICES, JOINT_GROUP_I
                                                 group_joints, joint_names_by_index, live_joints,
                                                 static_joint_indices)
 
-REF = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'reference', 'upstream_fb799c3', 'card69')
+REF = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'reference', 'upstream_fb799c3', 'card69')
 
 
 def _cases():

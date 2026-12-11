@@ -307,11 +307,11 @@ came from card #85's servos.
   the person in any substep of the 100 random-action episodes is 41.3 N (31.2 N before card #85's
   joint clamp; upstream 73.4 N; all in the first physics substep of step 1, which starts from
   the reset state with the first action applied), and card #85 saw at most 300.3 N on the 53 touching resets of seeds
-  0–999. The bound in `tests/mujoco/test_upstream_physics.py` catches blow-ups, not
+  0–999. The bound in `tests/mujoco/envs/test_upstream_physics.py` catches blow-ups, not
   calibration errors; this card's probe and comparisons are the calibration check. They need
   upstream's pybullet build and its output files, and take about a minute per variant (the
   upstream side 11 minutes), so they are a tool (`tools/contact_checks.py`), not tests;
-  the tests pin the settings instead (`tests/mujoco/test_contact.py`).
+  the tests pin the settings instead (`tests/mujoco/core/test_contact.py`).
 
 ## 6. Reproduce
 
@@ -331,7 +331,7 @@ upstream side, with the exact commands, is in the hub folder's `README.md`.
 ## 7. The joint clamp under contact
 
 On fork `main` `56f43c5` (card #81 run 2 and card #85 run 4 merged) one test failed:
-`tests/mujoco/test_upstream_physics.py::test_clamped_arm_under_gravity_sinks_and_never_rises[0.6]`.
+`tests/mujoco/envs/test_upstream_physics.py::test_clamped_arm_under_gravity_sinks_and_never_rises[0.6]`.
 * The hand rose 11.5 mm above its start against the test's 10 mm bound; with friction 1.0 it rises 2.9 mm.
 * Card #85 fixed the test on `main` (`fd7b02d`): it now switches contacts off and checks the clamp
   alone, and it passes.

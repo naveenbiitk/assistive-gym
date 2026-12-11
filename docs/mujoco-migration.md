@@ -677,7 +677,7 @@ same rule, and its seated tremor arm swings 0.13 of the target swing against ups
 
 ### Reference files for the parity tests
 
-`tests/mujoco/test_upstream_reference.py` (marker `parity`) reads card #84's output folder
+`tests/mujoco/envs/test_upstream_reference.py` (marker `parity`) reads card #84's output folder
 from `$ASSISTIVE_UPSTREAM_REFERENCE`, else `tests/mujoco/reference/upstream_fb799c3/` (a copy of
 the five files below, with their provenance and SHA-256 in its `README.md`; refreshed on card
 #85 run 3 from card #84 run 2, whose `arm_response.csv` holds the targets upstream actually
@@ -928,7 +928,7 @@ opening, tool offsets, base offsets, gains, forces and action multipliers (copie
   `calculateInverseKinematics`, with upstream's thresholds and iteration counts.
 
 **Checks** (hub `experiments/2026-12-10-card68-five-robots.md`, `tools/robot_checks.py`,
-`tests/mujoco/test_robots.py`):
+`tests/mujoco/agents/test_robots.py`):
 
 * FK in the ScratchItch scene, 20 random settings of the driven joints, every link, the base
   frame and the tool pose vs PyBullet: worst 5.1e-6 m and 2.7e-6 rad (PR2, Stretch).
@@ -949,7 +949,7 @@ opening, tool offsets, base offsets, gains, forces and action multipliers (copie
   the five robots' largest is 6.8 N read at control-step ends (what the reward sees) and 10.9 N
   after any physics substep (both Panda); the Jaco's are 2.8 N and 31.0 N. Single-process speed
   645–853 steps/s on the jetson (run 1; later runs read the force every substep, which slows them).
-* `tests/mujoco/test_robots.py` (50 tests): physics settings,
+* `tests/mujoco/agents/test_robots.py` (50 tests): physics settings,
   gravcomp, spaces, seeding, joint limits, reward terms, two 200-step episodes per robot
   (finite, under 1000 N at step ends and substeps, fixed base unmoved, Stretch upright),
   placement ranges, the Stretch's action mapping, hold and reach, the right arm of the PR2 and

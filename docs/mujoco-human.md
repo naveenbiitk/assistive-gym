@@ -239,8 +239,8 @@ card #85's servos, are in hub `experiments/files/2026-12-10-card69-human/`.
     (`torque_swing.txt`). Torque control was checked only in free space.
 * **Speed** (`speed.txt`). HumanTesting runs at 574 steps/s, a seated tremor arm at 969, and a
   lying one at 607, with a 0.083 s reset (the settle). With card #85's servos: 1031, 1748 and 773.
-* **Unit tests:** `tests/mujoco/test_human_model.py`, `test_human_control.py`,
-  `test_human_setups.py`, `test_human_tremor.py`.
+* **Unit tests:** `tests/mujoco/agents/test_human_model.py`, `agents/test_human_control.py`,
+  `envs/test_human_setups.py`, `agents/test_human_tremor.py`.
 
 ## 8. Not done here
 

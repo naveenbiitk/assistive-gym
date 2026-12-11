@@ -15,7 +15,7 @@ from assistive_mujoco.envs import human_setups as setups  # noqa: E402
 from assistive_mujoco.envs.agents.human import group_joints, joint_names_by_index  # noqa: E402
 from assistive_mujoco.envs.human_testing import HumanSceneEnv  # noqa: E402
 
-REF = os.path.join(os.path.dirname(__file__), 'reference', 'upstream_fb799c3', 'card69')
+REF = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'reference', 'upstream_fb799c3', 'card69')
 
 
 def test_human_gravity_per_setup():

@@ -71,7 +71,7 @@ def _load_reference(ref):
 
 
 def _replay(env, rows, draws, log, rule):
-    """As tests/mujoco/test_upstream_reference.py: upstream's seed-0 start, compared until upstream's first contact."""
+    """As tests/mujoco/envs/test_upstream_reference.py: upstream's seed-0 start, compared until upstream's first contact."""
     env.reset(seed=0, options={'human_draws': draws})
     d = env.sim.data
     q0 = np.array([float(rows[0]['q_%d' % i]) for i in range(7)])
