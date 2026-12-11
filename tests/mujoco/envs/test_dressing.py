@@ -295,8 +295,8 @@ def test_success_is_the_best_progress_so_far(envs, first_base):
 
 
 def test_the_sleeve_settles_where_the_grip_is_inside_the_robots_arm(envs, first_base):
-    """Panda, seed 35: while the sleeve also collided with the robot, it was squeezed inside the
-    arm's fourth link and shook at over 5 m/s."""
+    """Panda, seed 35: while the sleeve also collided with the robot (and hung 6.5 cm higher), it was
+    squeezed inside the arm's fourth link and shook at over 5 m/s."""
     env = envs('Panda')
     u = env.unwrapped
     env.reset(seed=35)
@@ -311,8 +311,8 @@ def test_the_sleeve_starts_off_the_arm(envs, first_base, seed):
     env.reset(seed=seed)
     assert not u.sleeve_state['forearm_in_sleeve'] and not u.sleeve_state['upperarm_in_sleeve']
     centre = np.concatenate(u.sleeve.triangle_points()).mean(0) - u.sim.data.site_xpos[u.ee_site]
-    # towards the hand's end, as upstream's (mean x, y, z there -0.006, -0.076, -0.175), and well below
-    # the 5 cm under which upstream's force rule counts a contact. The sleeve is still swinging when the
+    # towards the hand's end, as upstream's (mean x, y, z there -0.006, -0.076, -0.175; the port's hangs
+    # about 5 cm lower), and well below the 5 cm under which upstream's force rule counts a contact. The sleeve is still swinging when the
     # settle ends, mostly along y; over 40 resets y was -0.12 to 0.00 and z -0.23 to -0.21
     assert abs(centre[0]) < 0.06 and -0.15 < centre[1] < 0.03 and -0.26 < centre[2] < -0.18, centre
 

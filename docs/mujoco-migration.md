@@ -1206,21 +1206,23 @@ and its colour.
 2. **The sleeve is held below and beside the end effector:** 7.5 cm towards the hand's end and
    6.5 cm down. Upstream anchors its gown at the end effector (the four anchored vertices are within
    2.6 cm of it, `upstream_anchors.txt`), and its left sleeve hangs from there: centre 7.3 cm to the
-   hand's side and 17.6 cm below, highest triangle point 6.2-7.4 cm below (8 resets). The port holds the top of
-   its sleeve at that depth. The depth matters, because upstream's force rule drops contacts above the
-   end effector less 5 cm: with the top held at the end effector's height, the counted force in the
-   scripted dressing peaked near 1 N while all contacts reached 11-16 N (a superseded run); held here
-   the two are equal there. Over 40 resets (`hang.txt`) the port's sleeve centre is on average 5.1 cm
+   hand's side and 17.6 cm below, highest triangle point 6.2-7.4 cm below (8 resets). The 6.5 cm down is
+   a design choice, not a match of upstream's geometry: upstream's force rule drops contacts above the
+   end effector less 5 cm, and with the top of the port's sleeve held at the end effector's height the
+   counted force in the scripted dressing peaked near 1 N while all contacts reached 11-16 N (a
+   superseded run). Held 6.5 cm down (the depth of upstream's highest sleeve point) the largest counted
+   and contact forces are equal in the test's scripted episodes (`test_seeds.txt`). Over 40 resets (`hang.txt`) the port's sleeve centre is on average 5.1 cm
    to the hand's side and 22.3 cm below, so it hangs about 5 cm lower than upstream's, and it is still
    swinging when the settle ends. No reset began with the forearm in it; held at the end effector
    itself, 10 of 23 male and 2 of 27 female resets did (a superseded run).
 3. **The grip gives.** Upstream's anchor is rigid (`Sleeve.HOLD_MASS = None` gives that here). A
-   contact beside an immovable vertex has no give in MuJoCo: over 60 random episodes the rigid anchor
-   blew the cloth up (29 kN on the person; 12 episodes over 100 N), while the 5 g grip points (which
-   give about 1.3 N per mm a vertex is held back, by MuJoCo's constraint formula) stayed under 140 N
-   (2 over 100 N). In the scripted dressing the Jaco dressed 18 of 20 with either, with peak cloth force a
-   median 12 N (rigid: 53 N), at most 40 N (rigid: 526 N). The price shows when the grip point is
-   dragged along the same path: 9 of 20 (rigid: 15).
+   contact beside an immovable vertex has no give in MuJoCo. Over 60 random episodes with the rigid
+   anchor the Stretch blew the cloth up (29 kN on the person) and the other five robots reached 238 N;
+   with the 5 g grip points (about 1.3 N per mm a vertex is held back, by MuJoCo's constraint formula)
+   the figures are 140 N and 96 N, and 2 episodes of 60 exceed 100 N against 12. In the scripted
+   dressing the Jaco dressed 18 of 20 with either, with peak cloth force a median 12.5 N (rigid: 52.8 N),
+   at most 40 N (rigid: 526 N). The price shows when the grip point is dragged along the same path: 9 of
+   20 (rigid: 15).
 4. **Forces are in newtons.** Upstream's cloth "forces" are Bullet's soft-body impulses times 10.
    The 0.01 weight and the 20 cut-off are upstream's numbers applied to newtons, so the force term
    and the observation's last value are not comparable between the two. The robot's own force on the
@@ -1252,7 +1254,8 @@ and its colour.
 - **Nothing limits how hard it is dragged.** The anchor follows the end effector whatever the cloth
   does (as upstream's), so a caught sleeve pulls with what its edges and grip points allow: up to
   140 N on the person over 60 random episodes (`rollout.txt`), and 212 N in the test's action stream,
-  where the Stretch's base dragged the sleeve across the person's lap (`test_seeds.txt`). An agent is
+  where the Stretch's base had moved the gripper half a metre and the sleeve pulled across the
+  person's thighs (`test_seeds.txt`, `spike.txt`). An agent is
   held back only by the reward's penalty, which sees the contacts below the end effector less 5 cm and
   under 20 N each.
 - **A thin object can pass through a triangle.** In 3.17.0 a 1 cm capsule through the middle of a

@@ -73,11 +73,11 @@ class Sleeve(Agent):
     BEND_STIFFNESS, BEND_DAMPING = 0.5, 0.004     # N/m, N s/m of each bending tendon
     RGBA = (139 / 256.0, 195 / 256.0, 74 / 256.0, 0.8)             # upstream's gown colour
     HELD = (11, 0, 1)                  # armhole vertices in the gripper: the top and its two neighbours
-    # Where they are held, from the gripper's end effector (world axes, m): the top of the sleeve hangs
-    # where the top of upstream's does. Upstream's gown is anchored at the end effector, but its sleeve
-    # is centred 0.076 m towards the hand's end (40 resets) and its highest triangle point is about
-    # 0.065 m below it. The depth matters: upstream's force rule ignores contacts above the end effector less
-    # 5 cm, and held at the end effector's height the sleeve's contacts with the arm were above that.
+    # Where they are held, from the gripper's end effector (world axes, m). Upstream's gown is anchored at
+    # the end effector, and its sleeve is centred 0.076 m towards the hand's end (40 resets): hence y.
+    # z is a design choice: upstream's force rule ignores contacts above the end effector less 5 cm, and
+    # held at the end effector's height the sleeve's contacts with the arm were above that. 0.065 m is the
+    # depth of upstream's highest sleeve point; the port's sleeve centre ends about 5 cm below upstream's.
     HOLD_OFFSET = (0.0, -0.075, -0.065)
     # The held vertices are points of their own (this mass, kg), each tied to the anchor by a connect
     # constraint: held back against the person, one gives way, with about 1.3 N per mm by MuJoCo's
