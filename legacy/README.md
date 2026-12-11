@@ -1,3 +1,38 @@
+# legacy/: the PyBullet package
+
+The project moved to MuJoCo (see the [README](../README.md)). This folder keeps the PyBullet version
+of the fork, as the reference for the parity tests and for anyone who needs it. It was moved here as
+it was (card #74); it is not developed further.
+
+**Its physics are not the original Assistive Gym's.** The original runs on a patched PyBullet
+(`Zackory/bullet3`); this fork runs on stock PyBullet and was changed to do so (static bodies given
+mass 0, a stronger robot motor, a fixed BedBathing pose, massless food). For comparisons with the
+published work use upstream `Healthcare-Robotics/assistive-gym` `fb799c3`.
+
+| Here | What |
+| --- | --- |
+| `assistive_gym/` | the package; still imported as `assistive_gym` |
+| `tests/` | its tests: `python -m pytest -q legacy/tests` |
+| `examples/`, `trained_models/`, `Dockerfile` | upstream's, not maintained here |
+| `scripts/`, `screenshots/` | one-off debug scripts and screenshots that were in the repository root |
+
+Run it from the repository root (PyBullet has wheels up to Python 3.11, x86-64; elsewhere it builds
+from source):
+
+```bash
+pip install -e ".[pybullet,train]"
+python -m assistive_gym --env FeedingJaco-v1                       # viewer, needs a display
+python -m assistive_gym.train_sb3 --config configs/ppo_scratchitch_jaco.yaml --seed 0 --out runs/<name>
+```
+
+Python started outside the repository finds the package only after `pip install -e .`. An editable
+install made before the move points at the old folder: run `pip install -e .` again.
+
+Below is the README that came with the package (upstream's), unchanged. Its install commands fetch
+upstream's repository, not this fork.
+
+---
+
 # Assistive Gym v1.0
 #### v1.0 (this branch) has been released! See the feature list below for what is new in v1.0.  
 #### Assistive Gym in also now supported in Google Colab! For example: [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/drive/1ztsBiQw6_zGHcxk-H4Q_j0UM4lGQSZrh?usp=sharing)  

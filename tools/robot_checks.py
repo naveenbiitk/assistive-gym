@@ -50,7 +50,7 @@ ENVS = {'jaco': sie.ScratchItchJacoEnv, 'pr2': sie.ScratchItchPR2Env, 'baxter': 
 for _name in ROBOT_RIGHT_ARMS:
     ENVS[_name + '_right'] = type(ENVS[_name].__name__.replace('Env', 'RightArmEnv'), (ENVS[_name],),
                                   {'robot_kwargs': {'arm': 'right'}})
-REF_ASSETS = os.path.join(REPO, 'assistive_gym', 'envs', 'assets')
+REF_ASSETS = os.path.join(REPO, 'legacy', 'assistive_gym', 'envs', 'assets')
 # the Jaco's URDF and tool link (card #67); the others from assets/build.py
 URDFS = dict(ROBOT_URDFS, jaco=('jaco/j2s7s300_gym.urdf', 'j2s7s300_end_effector', 'j2s7s300_end_effector'))
 URDFS.update({_name + '_right': (ROBOT_URDFS[_name][0],) + ROBOT_RIGHT_ARMS[_name] for _name in ROBOT_RIGHT_ARMS})

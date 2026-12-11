@@ -9,7 +9,7 @@ Nothing under assistive_mujoco/envs/assets/ is edited by hand: change this scrip
 
 What it does
 ------------
-* Jaco (``jaco/jaco.xml``): reads ``assistive_gym/envs/assets/jaco/j2s7s300_gym.urdf`` with
+* Jaco (``jaco/jaco.xml``): reads ``legacy/assistive_gym/envs/assets/jaco/j2s7s300_gym.urdf`` with
   MuJoCo's URDF importer (``fusestatic=false`` keeps the end-effector and finger-tip
   frames as bodies). MuJoCo cannot read COLLADA, so every ``.dae`` mesh is replaced by
   its ``.STL`` twin from the same folder (both are checked to give the same link AABBs
@@ -59,12 +59,12 @@ import numpy as np
 import mujoco
 
 from ...core.transforms import quat_from_euler, quat_mul, rotate
+from ...reference import REFERENCE_ASSETS
 from ..human_creation import build_human_spec, set_inertia_from_geometry
 from ..human_params import human_params
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-REPO = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
-REF_ASSETS = os.path.join(REPO, 'assistive_gym', 'envs', 'assets')
+REF_ASSETS = REFERENCE_ASSETS
 
 JACO_URDF = os.path.join(REF_ASSETS, 'jaco', 'j2s7s300_gym.urdf')
 WHEELCHAIR_DIR = os.path.join(REF_ASSETS, 'wheelchair')
@@ -207,11 +207,11 @@ def build_jaco(out_dir: str):
             g.name = '%s_%s%d' % (body.name, 'visual' if g.contype == 0 and g.conaffinity == 0 else 'collision', k)
     # the end-effector frame (PyBullet link 8) as a site for IK and velocity
     spec.body('j2s7s300_end_effector').add_site(name='end_effector', size=[0.005, 0, 0])
-    _write_xml(spec, os.path.join(out_dir, 'jaco', 'jaco.xml'), 'assistive_gym/envs/assets/jaco/j2s7s300_gym.urdf')
+    _write_xml(spec, os.path.join(out_dir, 'jaco', 'jaco.xml'), 'legacy/assistive_gym/envs/assets/jaco/j2s7s300_gym.urdf')
 
 
 # --------------------------------------------------------------------------- other robots (card #68)
-# name -> (URDF under assistive_gym/envs/assets, tool link, end-effector link). The tool and end-effector
+# name -> (URDF under legacy/assistive_gym/envs/assets, tool link, end-effector link). The tool and end-effector
 # links are the child links of upstream's left_tool_joint and left_end_effector joint indices
 # (``agents/<robot>.py``; ScratchItch uses robot_arm = 'left'), read off PyBullet's joint table.
 ROBOT_URDFS = {
@@ -425,7 +425,7 @@ def build_robot(out_dir: str, name: str):
         spec.body(link).add_site(name=site, pos=xyz, quat=list(quat_from_euler(rpy)), size=[0.005, 0, 0])
     for site, link in ends:
         spec.body(link).add_site(name=site, size=[0.005, 0, 0])
-    _write_xml(spec, os.path.join(out_dir, name, '%s.xml' % name), 'assistive_gym/envs/assets/' + urdf_rel)
+    _write_xml(spec, os.path.join(out_dir, name, '%s.xml' % name), 'legacy/assistive_gym/envs/assets/' + urdf_rel)
 
 
 # --------------------------------------------------------------------------- wheelchair
@@ -458,7 +458,7 @@ def build_wheelchair(out_dir: str):
                       pos=list(rotate(q_mesh, xyz)), quat=list(quat_mul(q_mesh, quat_from_euler(rpy))),
                       contype=0, conaffinity=0, group=1, rgba=white)
     _write_xml(spec, os.path.join(out_dir, 'wheelchair', 'wheelchair.xml'),
-               'assistive_gym/envs/assets/wheelchair/wheelchair_jaco.urdf')
+               'legacy/assistive_gym/envs/assets/wheelchair/wheelchair_jaco.urdf')
 
 
 # --------------------------------------------------------------------------- scratcher
@@ -480,7 +480,7 @@ def build_scratcher(out_dir: str):
                   rgba=white, mass=SCRATCHER_PART_MASS)
     body.add_site(name='tool_tip', pos=[0.075, 0, 0], size=[0.005, 0, 0])
     _write_xml(spec, os.path.join(out_dir, 'scratcher', 'scratcher.xml'),
-               'assistive_gym/envs/assets/scratcher/tool_scratch.urdf')
+               'legacy/assistive_gym/envs/assets/scratcher/tool_scratch.urdf')
 
 
 # --------------------------------------------------------------------------- spoon, cup (card #70), scooper (card #71)
@@ -508,7 +508,7 @@ def build_mesh_tool(out_dir: str, name: str):
                   contype=0, conaffinity=0, group=1, rgba=white)
     body.add_site(name='tool_base', size=[0.005, 0, 0])
     _write_xml(spec, os.path.join(out_dir, name, '%s.xml' % name),
-               'assistive_gym/envs/assets/%s/%s' % (os.path.basename(folder), visual))
+               'legacy/assistive_gym/envs/assets/%s/%s' % (os.path.basename(folder), visual))
 
 
 # --------------------------------------------------------------------------- wiper, nightstand (card #71)
@@ -524,7 +524,7 @@ def build_wiper(out_dir: str):
                       rgba=[1, 1, 1, 0] if name == 'wiper_cloth' else [1, 1, 1, 1])
     body.add_site(name='tool_base', size=[0.005, 0, 0])
     body.add_site(name='tool_cloth', pos=[0, 0, WIPER_BOXES[-1][2]], size=[0.005, 0, 0])
-    _write_xml(spec, os.path.join(out_dir, 'wiper', 'wiper.xml'), 'assistive_gym/envs/assets/bed_bathing/wiper.urdf')
+    _write_xml(spec, os.path.join(out_dir, 'wiper', 'wiper.xml'), 'legacy/assistive_gym/envs/assets/bed_bathing/wiper.urdf')
 
 
 def build_nightstand(out_dir: str):
@@ -544,7 +544,7 @@ def build_nightstand(out_dir: str):
     body.add_geom(name='nightstand_visual', type=mujoco.mjtGeom.mjGEOM_MESH, meshname='nightstand', quat=q_mesh,
                   contype=0, conaffinity=0, group=1, rgba=[0.5, 0.5, 0.5, 1])
     _write_xml(spec, os.path.join(out_dir, 'nightstand', 'nightstand.xml'),
-               'assistive_gym/envs/assets/nightstand/nightstand.urdf')
+               'legacy/assistive_gym/envs/assets/nightstand/nightstand.urdf')
 
 
 # --------------------------------------------------------------------------- table, bowl (card #70)
@@ -558,7 +558,7 @@ def build_table(out_dir: str):
     for k, (x, y) in enumerate(((-0.65, -0.4), (-0.65, 0.4), (0.65, -0.4), (0.65, 0.4))):
         body.add_geom(name='table_leg_%d' % k, type=mujoco.mjtGeom.mjGEOM_BOX, size=[0.04, 0.04, 0.35],
                       pos=[x, y, 0.365], contype=0, conaffinity=0, group=1, rgba=white)
-    _write_xml(spec, os.path.join(out_dir, 'table', 'table.xml'), 'assistive_gym/envs/assets/table/table_tall.urdf')
+    _write_xml(spec, os.path.join(out_dir, 'table', 'table.xml'), 'legacy/assistive_gym/envs/assets/table/table_tall.urdf')
 
 
 def build_bowl(out_dir: str):
@@ -582,7 +582,7 @@ def build_bowl(out_dir: str):
     spec.add_mesh(name='bowl_visual', file='bowl_visual.obj', scale=[0.75] * 3)
     body.add_geom(name='bowl_visual', type=mujoco.mjtGeom.mjGEOM_MESH, meshname='bowl_visual', quat=q_mesh,
                   contype=0, conaffinity=0, group=1, rgba=white)
-    _write_xml(spec, os.path.join(out_dir, 'bowl', 'bowl.xml'), 'assistive_gym/envs/assets/dinnerware/bowl.urdf')
+    _write_xml(spec, os.path.join(out_dir, 'bowl', 'bowl.xml'), 'legacy/assistive_gym/envs/assets/dinnerware/bowl.urdf')
 
 
 # --------------------------------------------------------------------------- bed
@@ -605,7 +605,7 @@ def build_bed(out_dir: str):
     spec.add_mesh(name='bed_visual', file='bed_visual.obj', scale=[1.1] * 3)
     body.add_geom(name='bed_visual', type=mujoco.mjtGeom.mjGEOM_MESH, meshname='bed_visual', quat=list(q_mesh),
                   contype=0, conaffinity=0, group=1, rgba=white)
-    _write_xml(spec, os.path.join(out_dir, 'bed', 'bed.xml'), 'assistive_gym/envs/assets/bed/bed.urdf')
+    _write_xml(spec, os.path.join(out_dir, 'bed', 'bed.xml'), 'legacy/assistive_gym/envs/assets/bed/bed.urdf')
 
 
 # --------------------------------------------------------------------------- human
@@ -617,7 +617,7 @@ def build_humans(out_dir: str):
         copy_obj_geometry(os.path.join(HEAD_DIR, visual), os.path.join(meshdir, 'head_%s.obj' % gender))
         spec = build_human_spec(human_params(gender), parts, 'head_%s.obj' % gender, meshdir=meshdir)
         _write_xml(spec, os.path.join(out_dir, 'human', 'human_%s.xml' % gender),
-                   'assistive_mujoco/envs/human_params.py (numbers of assistive_gym/envs/human_creation.py)')
+                   'assistive_mujoco/envs/human_params.py (numbers of legacy/assistive_gym/envs/human_creation.py)')
 
 
 def build_all(out_dir: str = HERE):

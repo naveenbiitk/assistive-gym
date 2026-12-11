@@ -12,7 +12,7 @@ Feeding and Drinking with the six robots, each also with a person who moves the 
 upstream's own ArmManipulation fails on the Stretch, see docs/mujoco-migration.md); Dressing with the
 six robots, the gown's sleeve as a MuJoCo flex (card #72); HumanTesting-v0,
 upstream's controllable human alone (card #69).
-The PyBullet reference stays in ``assistive_gym`` until parity is shown.
+The PyBullet reference, ``assistive_gym``, is kept in ``legacy/`` (card #74).
 See docs/mujoco-migration.md.
 """
 from gymnasium.envs.registration import register, registry

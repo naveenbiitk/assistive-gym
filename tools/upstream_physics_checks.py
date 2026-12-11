@@ -68,7 +68,7 @@ def check_masses(out):
     import xml.etree.ElementTree as ET
     lines = ['# masses (kg) and gravcomp in the compiled ScratchItchJaco model; upstream numbers from fb799c3',
              '# (Jaco URDF inertial masses; human m * fraction from human_creation.py; tool_scratch.urdf 3 x 0.1)']
-    urdf = ET.parse(os.path.join(REPO, 'assistive_gym/envs/assets/jaco/j2s7s300_gym.urdf')).getroot()
+    urdf = ET.parse(os.path.join(REPO, 'legacy/assistive_gym/envs/assets/jaco/j2s7s300_gym.urdf')).getroot()
     for gender in ('male', 'female'):
         m = ScratchItchJacoEnv.compiled_model(gender)
         lines.append('## %s' % gender)
@@ -109,7 +109,7 @@ def check_inertia(out):
         ref = {}
         if p is not None:
             cid = p.connect(p.DIRECT)
-            spec = importlib.util.spec_from_file_location('hc', os.path.join(REPO, 'assistive_gym/envs/human_creation.py'))
+            spec = importlib.util.spec_from_file_location('hc', os.path.join(REPO, 'legacy/assistive_gym/envs/human_creation.py'))
             mod = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(mod)
             body = mod.HumanCreation(cid, np_random=np.random.default_rng(0)).create_human(static=False, limit_scale=1.0, gender=gender)

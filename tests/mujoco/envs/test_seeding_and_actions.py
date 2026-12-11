@@ -1,7 +1,7 @@
 """Seeding, action meaning, action clipping and joint limits."""
 import numpy as np
 
-from assistive_gym import train_sb3
+from assistive_mujoco import train_sb3
 from assistive_mujoco.envs.scratch_itch_envs import ScratchItchJacoEnv
 
 from conftest import ENV_ID, JOINT_LIMIT_TOL, rollout

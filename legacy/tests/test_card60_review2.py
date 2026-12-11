@@ -1,7 +1,7 @@
 """Card #60, second Codex review: regression tests.
 
-Run from the repo root: PYTHONPATH=$PWD python -m pytest tests/test_card60_review2.py
-(or PYTHONPATH=$PWD python tests/test_card60_review2.py).
+Run from the repo root: python -m pytest -q legacy/tests/test_card60_review2.py
+(or PYTHONPATH=$PWD:$PWD/legacy python legacy/tests/test_card60_review2.py).
 """
 import importlib.util, os, tempfile
 
@@ -127,7 +127,7 @@ def test_cli_default_seeds():
 # --- env_sweep: API result separate from the seed check -------------------------------------------------------------
 
 def _sweep():
-    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'tools', 'env_sweep.py')
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'tools', 'env_sweep.py')
     spec = importlib.util.spec_from_file_location('env_sweep', path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)

@@ -162,7 +162,7 @@ def test_episode_truncates_at_200(envs, task):
 
 def test_config_weights_match_upstream():
     ref, new = configparser.ConfigParser(), configparser.ConfigParser()
-    ref.read(os.path.join(REPO, 'assistive_gym', 'config.ini'))
+    ref.read(os.path.join(REPO, 'legacy', 'assistive_gym', 'config.ini'))
     new.read(os.path.join(REPO, 'assistive_mujoco', 'config.ini'))
     for section in ('feeding', 'drinking'):
         assert set(new[section]) == set(ref[section])

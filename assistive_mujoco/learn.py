@@ -4,10 +4,9 @@
     python -m assistive_mujoco.learn --config configs/<name>.yaml --seed 0 --out runs/<name>
     python -m assistive_mujoco.learn --evaluate --model runs/<name>/model.zip
 
-The Stable-Baselines3 trainer is the fork's ``assistive_gym/train_sb3.py``, extended (card #67)
-with the config key ``env_module``; nothing is copied here, and this passes it the arguments after
-``--config <the MuJoCo ScratchItchJaco config>`` (a ``--config`` of your own comes later and wins).
-``python -m assistive_gym.train_sb3 --config ...`` does the same.
+The Stable-Baselines3 trainer is ``assistive_mujoco/train_sb3.py``; this passes it the arguments
+after ``--config <the MuJoCo ScratchItchJaco config>`` (a ``--config`` of your own comes later and
+wins). ``python -m assistive_mujoco.train_sb3 --config ...`` does the same.
 
 The trainer imports ``env_module`` in the main process and in every SubprocVecEnv
 worker, so ``assistive_mujoco/ScratchItchJaco-v0`` is registered there. Worker
@@ -26,7 +25,7 @@ def default_config(task: str = 'scratchitch', robot: str = 'jaco', algo: str = '
 
 
 def main(argv=None):
-    from assistive_gym import train_sb3
+    from . import train_sb3
     argv = list(sys.argv[1:] if argv is None else argv)
     train_sb3.main(['--config', default_config()] + argv)
 

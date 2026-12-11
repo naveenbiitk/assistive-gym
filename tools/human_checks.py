@@ -697,7 +697,7 @@ def check_limits(out, n=4000):
     q = rng.uniform(lim[:, 0], lim[:, 1], size=(n, 4))
     X = np.concatenate([arm_pose_features(*r, right=True) for r in q])
     valid = arm_limits_model().predict(X)[:, 0] > 0.5
-    lines = ['Realistic arm limits (fork assistive_gym/envs/arm_limits_model.py, NumPy, on realistic_arm_limits_model.h5)',
+    lines = ['Realistic arm limits (fork legacy/assistive_gym/envs/arm_limits_model.py, NumPy, on realistic_arm_limits_model.h5)',
              'right arm, %d poses uniform in the joint limits (shoulder x, y, z, elbow): valid %.3f' % (n, valid.mean())]
     # a controllable seated right arm pushed with a constant action into the invalid region
     for gender in ('male', 'female'):
