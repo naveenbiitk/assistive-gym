@@ -102,6 +102,10 @@ def test_physics_settings_after_reset_and_steps(envs, task):
         assert u.sim.model.body_gravcomp[b] == 0
     for g in u.particles.geoms:
         assert u.sim.model.geom_size[g, 0] == pytest.approx(0.005)
+        assert u.sim.model.geom_condim[g] == 3 and u.sim.model.geom_friction[g, 0] == pytest.approx(0.25)
+        assert u.sim.model.geom_priority[g] == 1 and u.sim.model.geom_solref[g, 0] == pytest.approx(2 * dt)
+    # food: free bodies; water: three translation joints per drop (it does not turn, for speed)
+    assert [u.sim.model.body_dofnum[b] for b in u.particles.bodies] == [6 if task == 'Feeding' else 3] * count
 
 
 @pytest.mark.parametrize('task', TASKS)
@@ -144,8 +148,11 @@ def test_check_env(envs, human):
 def test_episode_truncates_at_200(envs, task):
     env = envs(task)
     env.reset(seed=3)
+    u = env.unwrapped
     zero = np.zeros(7, dtype=np.float32)
-    for i in range(1, 201):
+    assert not any(env.step(zero)[2:4])
+    u.iteration = 197                                          # a full episode costs Drinking 20 s
+    for i in range(198, 201):
         _, _, terminated, truncated, _ = env.step(zero)
         assert not terminated and truncated == (i == 200)
 

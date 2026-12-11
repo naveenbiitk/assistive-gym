@@ -968,9 +968,10 @@ water inside the cup is neither), success at 75 % of the particles, 200 steps, t
    both factors, and observation, reward and `info['total_force_on_human']` use the quarter
    reading (`REPORTED_FORCE_SCALE`), so they stay comparable with upstream's.
    `info['total_force_on_human_newtons']` is the true force.
-3. **Water has no friction** (`condim` 1, three translation joints per drop; upstream 0.25), for
-   speed: with free bodies and friction the 64 drops dominate the constraint solve. Food keeps
-   0.25.
+3. **A drop of water does not turn** (three translation joints; upstream's spheres are free
+   bodies), for speed: with free bodies the 64 drops dominate the constraint solve. Friction
+   stays upstream's 0.25, so a drop slides where upstream's can also roll. Frictionless water is
+   faster still and was rejected: it leaves a fast-moving cup far more readily (checks below).
 4. **Particle contacts** have priority 1, `solref` (2 time steps, 1) and card #81's `solimp`.
 5. **An eaten particle** goes 1–2 km away, as upstream's, and also loses collisions and weight:
    MuJoCo's floor plane is infinite and would catch it.

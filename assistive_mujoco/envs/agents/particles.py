@@ -10,11 +10,12 @@ the particle's ``solref``, ``solimp``, friction and ``condim`` (:meth:`Particles
 ``core.contact.apply``). ``solref`` is MuJoCo's stiffest stable value, 2 physics time steps.
 
 Food is a free body with upstream's friction (0.25 against the spoon, the person and the other
-pieces). **Water is frictionless** (``condim`` 1), a step away from upstream's 0.25 taken for
-speed (card #70): a frictionless sphere is never turned by a contact, so each drop needs only
-three translation joints, which together with the single constraint row per contact makes
-Drinking several times as fast (``tools/particle_checks.py --only speed``, with and without
-``--water-friction``).
+pieces). **A drop of water keeps that friction but does not turn** (``rotates=False``): three
+translation joints instead of a free joint, because 64 turning drops make Drinking about 3
+times slower. A turning sphere can roll where one that cannot has to overcome friction, so this is
+a departure (card #70). ``frictionless=True`` (``condim`` 1) is faster still, but water then
+leaves the cup far more readily when it is moved fast; no task uses it.
+``tools/particle_checks.py --only speed,paired --water rolling|frictionless`` measures both.
 """
 from typing import Sequence
 
@@ -38,12 +39,12 @@ class Particles(Agent):
     prefix = 'particle/'
 
     def __init__(self, count: int, kind: str, radius: float = RADIUS, mass: float = MASS,
-                 frictionless: bool = False):
+                 rotates: bool = True, frictionless: bool = False):
         if kind not in COLORS:
             raise ValueError('particle kind must be one of %s' % (sorted(COLORS),))
         self.count, self.kind = int(count), kind
         self.radius, self.mass = float(radius), float(mass)
-        self.frictionless = bool(frictionless)
+        self.rotates, self.frictionless = bool(rotates), bool(frictionless)
 
     def add_to_scene(self, spec: mujoco.MjSpec):
         colors = COLORS[self.kind]
@@ -52,12 +53,12 @@ class Particles(Agent):
                                            inertia=[INERTIA * self.mass / MASS] * 3)
             body.explicitinertial = True
             body.pos = [0.02 * k, 5.0, 3.0]       # out of everything's way until reset places them
-            if self.frictionless:      # translation only: qpos is the offset from body.pos
+            if self.rotates:
+                body.add_freejoint(name=self.n(str(k)))
+            else:                      # translation only: qpos is the offset from body.pos
                 for axis, direction in zip('xyz', np.eye(3)):
                     body.add_joint(name=self.n('%d_%s' % (k, axis)), type=mujoco.mjtJoint.mjJNT_SLIDE,
                                    axis=list(direction))
-            else:
-                body.add_freejoint(name=self.n(str(k)))
             body.add_geom(name=self.n(str(k)), type=mujoco.mjtGeom.mjGEOM_SPHERE, size=[self.radius, 0, 0],
                           rgba=list(colors[k % len(colors)]))
 
@@ -78,12 +79,12 @@ class Particles(Agent):
         names = [str(k) for k in range(self.count)]
         self.bodies = np.array([self.name2id(B, k) for k in names], dtype=int)
         self.geoms = np.array([self.name2id(G, k) for k in names], dtype=int)
-        joints = [self.name2id(J, k + '_x' if self.frictionless else k) for k in names]
+        joints = [self.name2id(J, k if self.rotates else k + '_x') for k in names]
         self.qadr = np.array([m.jnt_qposadr[j] for j in joints], dtype=int)    # position: qadr .. qadr + 2
         self.dofadr = np.array([m.jnt_dofadr[j] for j in joints], dtype=int)   # velocity: dofadr .. + 2
         # what qpos is measured from: the body's place for slide joints, the world for a free joint
-        self.origin = m.body_pos[self.bodies].copy() if self.frictionless else np.zeros((self.count, 3))
-        self.ndof = 3 if self.frictionless else 6
+        self.origin = np.zeros((self.count, 3)) if self.rotates else m.body_pos[self.bodies].copy()
+        self.ndof = 6 if self.rotates else 3
 
     def reset(self):
         """Give every particle its collisions and gravity back (:meth:`park` takes them away)."""
@@ -100,7 +101,7 @@ class Particles(Agent):
         for k, pos in zip(idx, np.asarray(positions, dtype=np.float64)):
             q, v = self.qadr[k], self.dofadr[k]
             d.qpos[q:q + 3] = pos - self.origin[k]
-            if not self.frictionless:
+            if self.rotates:
                 d.qpos[q + 3:q + 7] = (1.0, 0.0, 0.0, 0.0)
             d.qvel[v:v + self.ndof] = 0.0
 

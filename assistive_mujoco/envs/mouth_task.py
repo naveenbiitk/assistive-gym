@@ -56,6 +56,7 @@ class MouthTaskEnv(AssistiveMujocoEnv):
     human_controllable = False
     PARTICLE_KIND: str
     PARTICLE_COUNT: int
+    PARTICLES_ROTATE = True               # envs/agents/particles.py: why Drinking's do not
     FRICTIONLESS_PARTICLES = False
     MOUTH_REWARD: float
     SPILL_PENALTY: float
@@ -97,7 +98,8 @@ class MouthTaskEnv(AssistiveMujocoEnv):
 
     @classmethod
     def make_particles(cls) -> Particles:
-        return Particles(cls.PARTICLE_COUNT, cls.PARTICLE_KIND, frictionless=cls.FRICTIONLESS_PARTICLES)
+        return Particles(cls.PARTICLE_COUNT, cls.PARTICLE_KIND, rotates=cls.PARTICLES_ROTATE,
+                         frictionless=cls.FRICTIONLESS_PARTICLES)
 
     @classmethod
     def build_model(cls, gender: str, variant: Optional[str] = None) -> mujoco.MjModel:

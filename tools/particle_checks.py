@@ -1,15 +1,15 @@
 """Card #70: Feeding and Drinking on MuJoCo against upstream Assistive Gym (fb799c3), and their speed.
 
     python tools/particle_checks.py --reference DIR --out DIR [--only parity,paired,held,speed] [--time-step S]
-        [--water-friction] [--tasks feeding,drinking] [--robots Jaco,...]
+        [--water rolling|frictionless] [--tasks feeding,drinking] [--robots Jaco,...]
 
 --reference  output folder of the hub's experiments/files/2026-12-10-card70-upstream-ref/make_reference.py
              (resets.jsonl; paired and parity use its seeds), default $ASSISTIVE_UPSTREAM_REFERENCE_CARD70.
 --out        files are written here; an existing file is never overwritten. Each run also writes
              provenance_<parts>.txt: commit, uncommitted files, MuJoCo version and the command.
 --time-step  Feeding's physics step in s (the control step stays 0.1 s): why it is not upstream's 0.02.
---water-friction  Drinking's water as free bodies with upstream's friction: what the frictionless water of
-             the port changes, in speed and in behaviour.
+--water      Drinking's water other than the port's (translation only, with friction): rolling = free
+             bodies, as upstream's; frictionless = translation only without friction. Speed and behaviour.
 
 Parts:
   parity  parity.csv  each upstream reset replayed (human draws, robot base and joints): the largest difference
@@ -198,7 +198,7 @@ def main():
     ap.add_argument('--tasks', default=','.join(TASKS))
     ap.add_argument('--robots', default=','.join(ROBOTS))
     ap.add_argument('--time-step', type=float)
-    ap.add_argument('--water-friction', action='store_true')
+    ap.add_argument('--water', choices=('rolling', 'frictionless'))
     args = ap.parse_args()
     args.tasks, args.robots = args.tasks.split(','), args.robots.split(',')
     names = args.only.split(',')
@@ -206,8 +206,10 @@ def main():
         ap.error('parity and paired need --reference')
     if args.time_step is not None:
         FeedingEnv.TIME_STEP, FeedingEnv.N_SUBSTEPS = args.time_step, int(round(0.1 / args.time_step))
-    if args.water_friction:                              # before the first model is built
-        DrinkingEnv.FRICTIONLESS_PARTICLES = False
+    if args.water == 'rolling':                          # before the first model is built
+        DrinkingEnv.PARTICLES_ROTATE = True
+    elif args.water == 'frictionless':
+        DrinkingEnv.FRICTIONLESS_PARTICLES = True
     os.makedirs(args.out, exist_ok=True)
     git = lambda *a: subprocess.run(['git', '-C', REPO] + list(a), capture_output=True, text=True).stdout.strip()
     with open_new(args.out, 'provenance_%s.txt' % '_'.join(names)) as fh:

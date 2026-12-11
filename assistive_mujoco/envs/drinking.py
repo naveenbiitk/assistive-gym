@@ -48,7 +48,7 @@ class DrinkingEnv(MouthTaskEnv):
     MOTOR_GAIN = 0.005
     PARTICLE_KIND = 'water'
     PARTICLE_COUNT = 64
-    FRICTIONLESS_PARTICLES = True      # speed (envs/agents/particles.py); Feeding keeps upstream's friction
+    PARTICLES_ROTATE = False           # speed (envs/agents/particles.py); friction stays upstream's
     MOUTH_REWARD = 10.0
     SPILL_PENALTY = 1.0
     EE_TARGET = (-0.2, -0.5, 1.1)
