@@ -74,7 +74,9 @@ class DressingEnv(AssistiveMujocoEnv):
     robot_class = Jaco
     tool_class = None                  # the robot holds the cloth itself
     sleeve_class = Sleeve
-    TIME_STEP = 0.01                   # at the port's 0.02 s the dressing mostly fails
+    # half the port's step: MuJoCo holds a constraint's time constant to two steps or more, and the
+    # cloth's are 0.02 s. How much this matters for the task is not established (migration doc, 12)
+    TIME_STEP = 0.01
     N_SUBSTEPS = 10
     BULLET_SUBSTEPS = 8                # upstream: numSubSteps=8
     MOTOR_GAIN = 0.01                  # upstream: robot.motor_gains = human.motor_gains = 0.01

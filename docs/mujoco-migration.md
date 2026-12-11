@@ -1187,10 +1187,10 @@ orientation, so the cloth does not load the robot; the cloth's friction 0.39 and
 | Choice | Value | Why |
 | --- | --- | --- |
 | Shape | the gown's left sleeve alone: a truncated cone, 12 x 9 vertices, 0.22 m long, radius 0.11 to 0.075 m, 19 g (the gown's mass per area) | the task's observation and reward read only this sleeve; the whole gown is 3966 vertices |
-| Length | the flex's edge equality, impedance 0.98-0.99 | MuJoCo's default (0.9) and a stiffer 0.995 both dressed less often (Checks) |
-| Bending | spatial tendons across every second vertex, 0.5 N/m | stand in for the fabric's bending stiffness; without them it dressed less often (Checks) |
+| Length | the flex's edge equality, impedance 0.98-0.99 | stretches less than with MuJoCo's default 0.9 (largest length change in 8 random episodes 92 % against 213 %); at 0.995 it pressed up to 122 N (31 N registered) |
+| Bending | spatial tendons across every second vertex, 0.5 N/m | stand in for the fabric's bending stiffness and hold the openings round |
 | Why not MuJoCo's elasticity | | 3.17.0 refuses it with a mocap attachment ("flex elasticity does not support mocap attachments") |
-| Physics step | 0.01 s, 10 per control step | at the port's 0.02 s the dressing mostly failed (Checks) |
+| Physics step | 0.01 s, 10 per control step | MuJoCo holds a constraint's time constant to two steps or more, and the cloth's are 0.02 s; whether the task needs it is not established (Checks) |
 | Grip | three armhole vertices, 5 g each, tied to a mocap body by `connect` constraints | see difference 3 |
 | Contacts | person and wheelchair; priority over the other geom | see difference 6 |
 
@@ -1199,29 +1199,31 @@ orientation, so the cloth does not load the robot; the cloth's friction 0.39 and
 1. **A sleeve, not a gown.** Nothing drapes over the chest or shoulder, and the two triangles the
    reward reads are on the sleeve's middle ring, not upstream's vertex numbers. The sleeve's shape
    is not the gown's either: the bending tendons hold its openings round, while upstream's sleeve
-   hangs nearly flat (the six points 4-5 cm apart across at reset in upstream, 14-19 cm in the
-   port; seeds 0-7). Getting the hand in is easier here than upstream.
+   hangs nearly flat (the six points were 4-5 cm apart across at reset in upstream and 14-19 cm in
+   the port, 8 resets each, seen while the card was worked; no file). Getting the hand in is
+   expected to be easier here than upstream.
 2. **The grip point is 7.5 cm from the end effector,** towards the hand's end, where upstream's gown
    holds its sleeve (mean of 40 upstream resets: the sleeve's centre 0.076 m in y and 0.175 m below
    the end effector). Held at the end effector itself, 10 of 23 male resets began with the forearm
-   already in the sleeve; upstream had none in 40, and the port now has none (Checks).
-3. **The grip gives.** Upstream's anchor is rigid. Here it was too at first, and random actions then
-   put up to 330 N of cloth force on the person: a contact beside an immovable vertex has no give.
-   With the 5 g grip points (about 1.3 N per mm a vertex is held back) the largest seen was TODO_F,
-   and the scripted robot dresses the arm as often as with the rigid anchor. Dragging the anchor
-   along a fixed path, which can go where the robot cannot, dresses less often (TODO_PULL).
+   already in the sleeve. Now 1 of 23 male and 0 of 27 female do (0 of 50 for the Stretch);
+   upstream had none in 40.
+3. **The grip gives.** Upstream's anchor is rigid (`Sleeve.HOLD_MASS = None` gives that here). A
+   contact beside an immovable vertex has no give in MuJoCo: over 60 random episodes the cloth put
+   up to 1033 N on the person with the rigid anchor and 84 N with the 5 g grip points (which give
+   about 1.3 N per mm a vertex is held back, by MuJoCo's constraint formula). The price: the scripted robot dressed the arm 16 times of 20
+   (rigid: 18), with peak cloth force a median 11 N (rigid: 51 N); dragging the grip point along the
+   same path, 10 of 20 (rigid: 18).
 4. **Forces are in newtons.** Upstream's cloth "forces" are Bullet's soft-body impulses times 10.
    The 0.01 weight and the 20 cut-off are upstream's numbers applied to newtons, so the force term
    and the observation's last value are not comparable between the two. The robot's own force on the
    person is divided by 8, as Bullet reads it under `numSubSteps`.
 5. **The Stretch's servo rate** is not multiplied by 8 (upstream divides its gains by 8 here).
 6. **What the cloth meets: the person and the wheelchair, not the robot** and not itself.
-   Upstream's soft body meets the robot too. Here the grip can lie inside the robot's own arm (a
-   Panda reset: the sleeve then shook at over 6 m/s), and a Baxter without self-collision pushed its
-   wrist into its own torso with the sleeve in between, where it flew apart (edges 19 times their
-   length, 46 m/s). In the scripted dressing the robot's own links made no difference to success.
-   So the sleeve can pass through the robot's arm. Only contacts with the person count as cloth
-   force; upstream sums every contact of the cloth below the gripper, the wheelchair's too.
+   Upstream's soft body meets the robot too. Here the grip can lie inside the robot's own arm (one
+   Panda reset in 50: the sleeve then shook at over 5 m/s), and a Baxter without self-collision
+   pushed its wrist into its own torso with the sleeve in between, where it flew apart (edges 20
+   times their length, 46 m/s). So the sleeve can pass through the robot. Only contacts with the
+   person count as cloth force; upstream sums every contact of the cloth below the gripper.
 7. **Not ported:** `DressingPR2Human` and the other cooperative envs, and the `*Mesh` human.
 8. **More in `info`:** `forearm_in_sleeve`, `upperarm_in_sleeve`, `cloth_force_on_human_newtons`,
    `total_force_on_human_newtons`, `reward_terms`.
@@ -1229,23 +1231,56 @@ orientation, so the cloth does not load the robot; the cloth's friction 0.39 and
 **What the flex cannot do here.**
 
 - **It is not inextensible.** MuJoCo's constraint stiffness grows with the mass moved, and a vertex
-  weighs 0.2 g: a sleeve caught on the forearm and dragged on stretches. In the scripted dressing
-  edges stay within TODO_SDRIVE of their length; under random actions they reached TODO_SRAND
-  times. Stiffer constraints (impedance 0.995) kept the sleeve from going on.
+  weighs 0.2 g: a sleeve caught on the forearm and dragged on stretches. Under random actions an
+  edge reached 4.5 times its rest length (3 of 60 episodes went past 2.5 times); in the scripted
+  comparisons with the registered settings it stayed under 1.5 times.
 - **A thin object passes through a triangle.** In 3.17.0 a 1 cm capsule through the middle of a
-  10 cm triangle gives no contact (`capsule_triangle.py`). The sleeve's edges (6 cm at most) are
+  triangle with 20 cm edges gives no contact (`capsule_triangle.py`). The sleeve's edges (6 cm at most) are
   shorter than the arm's diameter, so the arm cannot slip through; a finger could.
-- **No self-collision.** The sleeve passes through itself. Its cost was not measured.
-- **One person's arm, one sleeve:** the openness above (difference 1) is what makes the task
-  workable; a flat, loose sleeve was not made to go on.
+- **No self-collision.** The sleeve passes through itself. What turning it on costs was not measured.
+- **The openings stay round** (difference 1). A flat, loose sleeve was not made to go on.
 
-**Cost, and whether it is usable for RL on the Jetson.** TODO_COST
+**Cost, and whether it is usable for RL on the Jetson.** One process runs 42-71 env steps/s
+(random actions; the six robots), with card #73's training beside; upstream's Dressing runs 1.35
+steps/s on the same machine. A reset takes 0.2 s for the Jaco, Panda and Stretch and 2 s for the
+robots placed by the base search. A one-worker PPO smoke run reached 49 steps/s with updates, so
+1M steps would take about 6 hours: **usable for RL on the Jetson** as far as speed and stability go.
+Whether PPO learns the task was not tested, and a policy may exploit the differences above (the
+round opening, the stretch).
 
 ### Checks
 
-Jetson CPU with another training job running, MuJoCo 3.17.0. Files in the hub,
-`projects/hri-assistive-sim/experiments/files/2026-12-11-card72-dressing/`; the commit of the runs
-is in `environment.txt`.
+Jetson CPU with another training job running, MuJoCo 3.17.0, fork `78ec583` (later commits change
+only comments, tests and docs). Files in the hub,
+`projects/hri-assistive-sim/experiments/files/2026-12-11-card72-dressing/`.
 
-TODO_CHECKS
+- **Upstream values** (tests): `sleeve_on_arm` equals upstream's on 300 constructed cases; at 8
+  recorded upstream resets with the same person, the arm in the robot's base frame is within 1 mm,
+  and the base pose and observation length agree.
+- **Random actions** (`rollout.txt`, `rollout_rigid.txt`; 6 robots x 10 seeds x 200 steps): all 60
+  finite; cloth force on the person at most 84 N (median over episodes 0.4 N), all forces 123 N;
+  fastest cloth vertex 7.3 m/s.
+- **Resets** (`resets.txt`; 6 robots x 50 seeds): none failed.
+- **Scripted robot** (`drive_all.txt`, 10 seeds each): dressed Jaco 7, PR2 8, Baxter 8, Sawyer 7,
+  Panda 8. The Stretch was not run (the script needs arm IK, which a mobile base does not have), so
+  whether it can dress the arm is not known.
+- **One change at a time** (`variants_drive.txt`, `variants_pull.txt`; Jaco, successes of 8 by the
+  scripted robot / by dragging the grip point). With 8 seeds a difference of one or two is noise.
 
+| Variant | Robot | Dragged |
+| --- | --- | --- |
+| as registered | 5 | 3 |
+| physics step 0.02 s | 4 | 1 |
+| physics step 0.005 s | 6 | 2 |
+| no bending tendons | 6 | 2 |
+| edge impedance 0.9 | 5 | 1 |
+| edge impedance 0.995 | 3 | 2 |
+| five held vertices | 4 | 0 |
+| rigid anchor | 7 | 7 |
+| grip points 1 g | 6 | 1 |
+| grip points 20 g | 6 | 6 |
+| narrower sleeve | 5 | 5 |
+
+- **Physics step** (`choices.txt`): the deepest cloth contact in a scripted episode was a median 6 mm
+  at 0.02 s and 0.01 s, 4 mm at 0.005 s. A 0.02 s step ran 1.4 times as many steps/s in the
+  variant runs and is not ruled out.

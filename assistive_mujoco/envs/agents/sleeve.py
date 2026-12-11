@@ -65,9 +65,9 @@ class Sleeve(Agent):
     FRICTION = 0.39                    # upstream clothParams kDF
     SOLREF = (0.02, 1.0)               # contacts: the fastest a 0.01 s step allows
     EDGE_SOLREF = (0.02, 1.0)
-    # impedance of the edge constraints: at 0.995 the sleeve mostly no longer goes on the arm; between
-    # MuJoCo's default 0.9 and 0.98 the success counts differ by less than their noise, and 0.98
-    # stretches less (migration doc, section 12)
+    # impedance of the edge constraints: with MuJoCo's default 0.9 they stretch more, at 0.995 the
+    # sleeve presses much harder on the person; success counts differ by about their noise (migration
+    # doc, section 12)
     EDGE_SOLIMP = (0.98, 0.99, 0.001, 0.5, 2.0)
     BEND_STIFFNESS, BEND_DAMPING = 0.5, 0.004     # N/m, N s/m of each bending tendon
     RGBA = (139 / 256.0, 195 / 256.0, 74 / 256.0, 0.8)             # upstream's gown colour
