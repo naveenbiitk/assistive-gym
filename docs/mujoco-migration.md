@@ -756,17 +756,17 @@ parity bound since card #102 (difference 2): the coupled servos differ from upst
   control (upstream's `take_step`) or torque control (not upstream), its action space; the
   impairments; the realistic arm-limit model (`arm_limits_model.py`, NumPy) after every
   substep; seated, lying (upstream's settle on the bed) and standing set-ups;
-  `HumanTesting-v0`. Dressing's human stays with #72.
+  `HumanTesting-v0`. Dressing's human (card #72, section 12) is the seated one with the left arm
+  live.
 * SMPL-X mesh humans (`*Mesh` envs) stay out of scope until the SMPL registration
   question is answered by the owner.
 
 ## 7. Not ported, and why
 
 * The robots' second arm outside ArmManipulation (PR2 and Baxter use one arm in the other tasks,
-  as upstream does; the other arm is frozen in upstream's pose), the Stretch's gripper and head,
-  and the placements of Dressing (their offsets are copied but untested).
-* Dressing on MuJoCo flex, with cloth: #72. The other five tasks are ported (sections 4, 9, 10
-  and 11).
+  as upstream does; the other arm is frozen in upstream's pose), the Stretch's gripper and head.
+* Dressing's whole gown, and upstream's cooperative `DressingHuman` envs (section 12). All six
+  tasks are ported (sections 4, 9, 10, 11 and 12).
 * ArmManipulation with the Stretch (section 11, difference 6).
 * Cooperative `*Human` envs: Feeding's and Drinking's exist (section 10); ScratchItch's,
   BedBathing's and ArmManipulation's do not (upstream registers them); none has been trained
@@ -1166,3 +1166,83 @@ hub's record, `experiments/2026-12-11-card71-bed-tasks.md`. Files in the hub,
 - **Tests** (`tests/mujoco/envs/test_bed_tasks.py` and the rest, `920e35a`): all of `tests/` 351
   passed in 9 min 48 s, `tests/mujoco` alone 332 in 8 min 24 s. The 10-minute limit is 11 s away
   for all of `tests/` with another training job beside.
+
+## 12. Dressing (card #72)
+
+`Dressing<Robot>-v0` for Jaco, PR2, Baxter, Sawyer, Stretch and Panda. The specification is upstream
+`fb799c3`'s `envs/dressing.py`. Upstream's gown is a Bullet soft body, which MuJoCo does not have, so
+this is a rebuild of the task, not a port of its physics. Code: `envs/dressing.py`,
+`envs/dressing_envs.py` and `envs/agents/sleeve.py`.
+
+**Same as upstream.** Observation (24 values for the Jaco), action, reward terms and weights, the
+success rule, which cloth forces count (below the end effector less 5 cm, under 20 each), 200
+steps. The seated person with the left arm live, gravity -1 on the body, the impairments; motor gain
+0.01 under `numSubSteps` 8; the robot at the person's left (wheelchair mount turned +90 degrees, or
+the base search there); the end effector's start near (0.45, -0.3, 1.0); 1 s of settling under half
+gravity; the cloth's anchor at the end effector's position with the world's orientation, so the cloth
+does not load the robot; the cloth's friction 0.39 and its colour.
+
+**The sleeve.**
+
+| Choice | Value | Why |
+| --- | --- | --- |
+| Shape | the gown's left sleeve alone: a truncated cone, 12 x 9 vertices, 0.22 m long, radius 0.11 to 0.075 m, 19 g (the gown's mass per area) | the task's observation and reward read only this sleeve; the whole gown is 3966 vertices |
+| Length | the flex's edge equality, impedance 0.98-0.99 | with MuJoCo's default an edge of this light a mesh stretched to 2.8 times its length |
+| Bending | spatial tendons across every second vertex, 0.5 N/m | without them the openings fall flat and the sleeve does not go on |
+| Why not MuJoCo's elasticity | | 3.17.0 refuses it with a mocap attachment ("flex elasticity does not support mocap attachments") |
+| Physics step | 0.01 s, 10 per control step | at the port's 0.02 s the sleeve passed through the arm |
+| Grip | three armhole vertices, 5 g each, tied to a mocap body by `connect` constraints | see difference 3 |
+| Contacts | person, wheelchair, the links of the holding arm; priority over the other geom | see difference 6 |
+
+**Differences, with the reason.**
+
+1. **A sleeve, not a gown.** Nothing drapes over the chest or shoulder, and the two triangles the
+   reward reads are on the sleeve's middle ring, not upstream's vertex numbers. The sleeve's shape
+   is not the gown's either: the bending tendons hold its openings round, while upstream's sleeve
+   hangs nearly flat (the six points 4-5 cm apart across at reset in upstream, 14-19 cm in the
+   port; seeds 0-7). Getting the hand in is easier here than upstream.
+2. **The hand can start inside.** The sleeve hangs a few cm nearer the hand than upstream's, and
+   with some (male) people the forearm already counts as in the sleeve at reset, giving a small
+   positive reward from the first step; none of 8 recorded upstream resets does. TODO_ON_ARM
+3. **The grip gives.** Upstream's anchor is rigid. Here it was too at first, and random actions then
+   put up to 330 N of cloth force on the person: a contact beside an immovable vertex has no give.
+   With the 5 g grip points (about 1.3 N per mm a vertex is held back) the largest seen was TODO_F,
+   and the scripted robot dresses the arm as often as with the rigid anchor. Dragging the anchor
+   along a fixed path, which can go where the robot cannot, dresses less often (TODO_PULL).
+4. **Forces are in newtons.** Upstream's cloth "forces" are Bullet's soft-body impulses times 10.
+   The 0.01 weight and the 20 cut-off are upstream's numbers applied to newtons, so the force term
+   and the observation's last value are not comparable between the two. The robot's own force on the
+   person is divided by 8, as Bullet reads it under `numSubSteps`.
+5. **The Stretch's servo rate** is not multiplied by 8 (upstream divides its gains by 8 here).
+6. **What the cloth meets.** The person, the wheelchair and the arm that holds it, not the hand (the
+   end effector's parent link and all on it), not the rest of the robot, not itself. With the whole
+   robot, a Baxter without self-collision pushed its wrist into its own torso with the sleeve in
+   between, and the cloth flew apart (edges 19 times their length, 46 m/s). The hand is not the
+   robot's `gripper_bodies`: those are the links a tool ignores, on the Stretch nearly all of it.
+7. **Not ported:** `DressingPR2Human` and the other cooperative envs, and the `*Mesh` human.
+8. **More in `info`:** `forearm_in_sleeve`, `upperarm_in_sleeve`, `cloth_force_on_human_newtons`,
+   `total_force_on_human_newtons`, `reward_terms`.
+
+**What the flex cannot do here.**
+
+- **It is not inextensible.** MuJoCo's constraint stiffness grows with the mass moved, and a vertex
+  weighs 0.2 g: a sleeve caught on the forearm and dragged on stretches. In the scripted dressing
+  edges stay within TODO_SDRIVE of their length; under random actions they reached TODO_SRAND
+  times. Stiffer constraints (impedance 0.995) kept the sleeve from going on.
+- **A thin object passes through a triangle.** In 3.17.0 a 1 cm capsule through the middle of a
+  10 cm triangle gives no contact (`capsule_triangle.py`). The sleeve's edges (6 cm at most) are
+  shorter than the arm's diameter, so the arm cannot slip through; a finger could.
+- **No self-collision.** The sleeve passes through itself. Its cost was not measured.
+- **One person's arm, one sleeve:** the openness above (difference 1) is what makes the task
+  workable; a flat, loose sleeve was not made to go on.
+
+**Cost, and whether it is usable for RL on the Jetson.** TODO_COST
+
+### Checks
+
+Jetson CPU with another training job running, MuJoCo 3.17.0. Files in the hub,
+`projects/hri-assistive-sim/experiments/files/2026-12-11-card72-dressing/`; the commit of the runs
+is in `environment.txt`.
+
+TODO_CHECKS
+

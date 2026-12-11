@@ -14,6 +14,7 @@ repeats ``pull`` (``--driven``: ``drive``) with one design choice of the sleeve 
 ``--hold-mass`` changes the grip (``Sleeve.HOLD_MASS``; ``pin``: upstream's rigid anchor) for any command.
 """
 import argparse
+import itertools
 import os
 import sys
 import time
@@ -158,6 +159,10 @@ def cmd_pull(args, out):
 def cmd_drive(args, out):
     for robot in ROBOTS if args.robot == 'all' else (args.robot,):
         env = make(robot)
+        if env.robot.placement == 'mobile':
+            out('%s: not run (a mobile base: the scripted controller needs the arm IK it does not have)' % robot)
+            env.close()
+            continue
         successes = 0
         for seed in range(args.seeds):
             t = time.time()
@@ -173,14 +178,18 @@ def cmd_drive(args, out):
         env.close()
 
 
+_VARIANT = itertools.count()
+
+
 def variant_env(timestep=None, **sleeve):
     """The Jaco's env with a sleeve whose class attributes are ``sleeve`` and, if given, another
-    physics step (the control step stays 0.1 s). A new class each time: models are cached by class."""
+    physics step (the control step stays 0.1 s). A new class with a new name each time: compiled
+    models are cached by the env class's name, and one name would share one model."""
     sleeve_class = type('VariantSleeve', (Sleeve,), sleeve)
     attrs = {'sleeve_class': sleeve_class}
     if timestep is not None:
         attrs.update(TIME_STEP=timestep, N_SUBSTEPS=int(round(0.1 / timestep)))
-    return type('VariantEnv', (dressing_envs.DressingJacoEnv,), attrs)()
+    return type('VariantEnv%d' % next(_VARIANT), (dressing_envs.DressingJacoEnv,), attrs)()
 
 
 # the design choices of the sleeve, one change each against the env as registered

@@ -216,6 +216,19 @@ def test_tube_mesh_is_a_closed_ring_surface():
     assert lengths.max() < 2 * RADIUS
 
 
+def test_a_variant_of_the_sleeve_gets_its_own_model():
+    """The comparisons in tools/dressing_checks.py change the sleeve by subclassing; compiled models
+    are cached by class name, so each variant needs its own."""
+    plain = dressing_checks.variant_env()
+    heavy = dressing_checks.variant_env(HOLD_MASS=0.02)
+    for env in (plain, heavy):
+        env.reset(seed=0)
+    for env, mass in ((plain, Sleeve.HOLD_MASS), (heavy, 0.02)):
+        held = env.sim.model.body_mass[env.sleeve.bodies][list(env.sleeve.held)]
+        np.testing.assert_allclose(held, mass)
+        env.close()
+
+
 # --------------------------------------------------------------------------- reward terms
 def test_dressing_reward_by_part_of_the_arm():
     base = {'forearm_in_sleeve': False, 'upperarm_in_sleeve': False, 'distance_to_hand': 0.3,
