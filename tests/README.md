@@ -10,7 +10,9 @@ python -m pytest -q -m "" tests/         # everything
 
 `slow` marks the long seed sweeps (card #140). `pyproject.toml` leaves them out
 by default, also when a test is named on the command line, so add `-m ""` to run
-one of them by its node id.
+one of them by its node id. Any `-m` on the command line replaces that default
+filter, so `-m "not parity"` also runs the slow tests; use
+`-m "not parity and not slow"` to leave both out.
 
 | Test (`slow`) | Full sweep | In the default run |
 | --- | --- | --- |
