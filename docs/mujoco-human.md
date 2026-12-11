@@ -121,7 +121,7 @@ independent one with `servo_rule='independent'`.
 | Set-up | Upstream | Port |
 | --- | --- | --- |
 | Seated | wheelchair at (0, 0, 0.06); chest at (0, 0.03, 0.89 male / 0.86 female), fixed base; the task's seated angles; human gravity 0 | the same; `gravcomp` 1 on the human |
-| Lying | bed at (-0.1, 0, 0), friction 5; free human dropped at (-0.15, 0.2, 0.95), rotated (-π/2, 0, 0), every joint U(±0.1) rad; 100 steps of 0.02 s at gravity -1; then static, human gravity -1 | `BedSettler` runs the settle on its own model (jointed human, free chest, gravity -1) and writes the settled pose into the scene's welded bodies; `gravcomp` 1 - 1/9.81; bed friction 2.5 (see difference 4) |
+| Lying | bed at (-0.1, 0, 0), friction 5; free human dropped at (-0.15, 0.2, 0.95), rotated (-π/2, 0, 0), every joint U(±0.1) rad; 100 steps of 0.02 s at gravity -1; then static, human gravity -1 | `BedSettler` runs the settle on its own model (jointed human, free chest, gravity -1) and writes the settled pose into the scene's welded bodies; `gravcomp` 1 - 1/9.81; bed friction 2.5, sliding and spinning, plus rolling in the settle (difference 4); the person's own contacts soft during the settle (difference 7). ArmManipulation lets the person go at x -0.25 (`root_pos`) |
 | Standing (HumanTesting) | no furniture; zero pose clipped to the limits; base height from `get_heights` (lowest AABB point on the floor); fixed base; world gravity 0 | the same pose, with the lowest point of the shapes on the floor (exact capsule, sphere and mesh extents); world gravity -9.81 with `gravcomp` 1 on the human |
 
 ## 6. Differences from upstream
@@ -135,9 +135,12 @@ independent one with `servo_rule='independent'`.
    has only position control for the human. `control='torque'` makes the action times the force
    limit (`motor_force × strength`) the joint torque: plain motors, no servo emulation, and it
    cannot be combined with a tremor (upstream's tremor is alternating position targets).
-4. **Bed friction.** Bullet multiplies the two bodies' frictions (bed 5 × human 0.5 = 2.5);
-   MuJoCo takes the larger of the pair's values. So the bed geoms get 2.5, and the human keeps
-   the port's 0.25 (card #81).
+4. **Bed friction.** Bullet multiplies the two bodies' frictions (bed 5 × human 0.5 = 2.5), and
+   upstream's `set_friction` sets sliding, spinning and rolling friction alike; MuJoCo takes the
+   larger of the pair's values. So the bed geoms get 2.5 with `priority` 1, and the human keeps the
+   port's 0.25 (card #81). Sliding and spinning friction always count (`condim` 4); rolling
+   friction counts in the settle only (`condim` 6; `docs/mujoco-migration.md` section 11,
+   difference 1). Until card #71 only the sliding part was set.
 5. **Standing gravity.** Upstream sets the world's gravity to 0 in HumanTesting. The port keeps
    one convention: world gravity -9.81, with the human's gravity removed by `gravcomp`.
 6. **Tremor amplitude: matches since card #102.** The tremor target flips sign every step, and
@@ -146,14 +149,15 @@ independent one with `servo_rule='independent'`.
    which is exactly Bullet's position-motor rule (1 - 0.95⁵) / (1 + 0.95⁵) = 0.128, and 0.111 for
    the head. Port: 0.13 seated right arm, 0.12 head, 0.13 left arm, 0.12 lying. With card #85's
    servos it was 0.08 seated and 0.04 lying (card #69's record; `servo_rule='independent'`).
-7. **Bed settle.** With upstream's own joint noise replayed (seeds 0–9), the chest ends within
-   17.4 mm (median 7.2 mm) and 9.9° (median 2.0°) of upstream's, 1.4–11.9 mm lower. The leg and
-   trunk joints agree well (hips and knees: median differences 0.005–0.095 rad). The arm and
-   head joints do not: up to 2.05 rad, with medians up to 1.58 rad for the right shoulder z.
-   At the end of the settle the port's joints still move at 0.29–3.75 rad/s, upstream's at
-   0.005–0.206 rad/s. Changing each of the following did not close the gap: the inertia
-   convention (Bullet's link-frame centres and AABB inertia), separating the initial overlaps,
-   the bed friction, a robot in the scene. The cause is open (`bed_settle.txt`).
+7. **Bed settle.** Changed by card #71 (card #123; `docs/mujoco-migration.md` section 11,
+   difference 1, has the numbers): the bed's friction is set in all three components, and the
+   person's own contacts are soft during the settle, which brings the arm joints close to
+   upstream's. What card #69 measured before that change, with upstream's own joint noise replayed
+   (seeds 0–9): the chest ended within 17.4 mm (median 7.2 mm) and 9.9° (median 2.0°) of
+   upstream's, 1.4–11.9 mm lower; the leg and trunk joints agreed well (hips and knees: median
+   differences 0.005–0.095 rad); the arm and head joints did not (up to 2.05 rad, with medians up
+   to 1.58 rad for the right shoulder z); and at the end of the settle the port's joints still
+   moved at 0.29–3.75 rad/s, upstream's at 0.005–0.206 rad/s (`bed_settle.txt`).
 8. **Force spikes of a controllable arm: the card's force bound is not met.** Random actions on a
    controllable tremor arm, 100 seeds × 200 steps, with upstream's humans and actions for each
    seed (`tremor_summary.txt`, `pinch.txt`). Card #69 excludes this case from its force
@@ -246,7 +250,9 @@ card #85's servos, are in hub `experiments/files/2026-12-10-card69-human/`.
 
 ## 8. Not done here
 
-* The task envs that use the human: Feeding and Drinking (#70), BedBathing and ArmManipulation
-  (#71), Dressing (#72). Cooperative `*Human` envs and their training are out of scope.
+* Dressing (#72), the last task env that uses the human. Feeding and Drinking (#70), BedBathing and
+  ArmManipulation (#71) are ported. Cooperative `*Human` envs and their training are out of scope.
+* The lying numbers of section 7 (tremor, set-up forces, passive checks, speed) were measured with
+  the settle before card #71 changed it, and were not measured again.
 * SMPL-X mesh humans: out of scope until the owner settles the SMPL registration question.
-* The causes of differences 7 and 8: inbox cards #123 and #124.
+* The cause of difference 8: card #124. Difference 7 (card #123) is handled in card #71.

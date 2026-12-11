@@ -21,6 +21,10 @@ assistive_mujoco/
     mouth_task.py         what Feeding and Drinking share: the person's head, particles, reset, observation
     feeding.py drinking.py          each task's own tool, scene, particle positions and reward
     feeding_envs.py drinking_envs.py  one class per robot, passive and cooperative (*Human*)
+    bed_task.py           what BedBathing and ArmManipulation share: the person on the bed, no wheelchair,
+                          the nightstand, the reset
+    bed_bathing.py arm_manipulation.py  each task's own tools, targets, observation and reward
+    bed_bathing_envs.py arm_manipulation_envs.py  one class per robot
     human_testing.py      HumanSceneEnv, HumanTestingEnv
     human_creation.py     the capsule human: MjSpec, body sizes, adding it to a scene, SeatedPoser
     human_params.py       the numbers of the human's body and joint table
@@ -32,8 +36,8 @@ assistive_mujoco/
       jaco.py pr2.py baxter.py sawyer.py stretch.py panda.py
                           each robot's constants and small overrides
       human.py            joint tables, impairments, limits, targets; Human, HumanController
-      tool.py             Tool, Scratcher, Spoon, Cup
-      furniture.py        Furniture, Wheelchair, Bed, Table, Bowl
+      tool.py             Tool, Scratcher, Spoon, Cup, Wiper, Scooper, LeftScooper
+      furniture.py        Furniture, Wheelchair, Bed, Table, Bowl, Nightstand
       particles.py        Particles: a scene's food or water
     assets/               generated MJCF and meshes, and build.py which generates them
   core/                   MuJoCo machinery: sim.py scene.py contact.py ik.py transforms.py render.py
@@ -57,6 +61,9 @@ Upstream paths are under `assistive_gym/` (card #74 moves that package to `legac
 | `envs/feeding.py`, `envs/drinking.py` | `envs/feeding.py`, `envs/drinking.py` | only what differs between the two |
 | `envs/mouth_task.py` | the code `feeding.py` and `drinking.py` repeat | upstream has it twice; the port has it once, as the base of both |
 | `envs/feeding_envs.py`, `envs/drinking_envs.py` | the same names | passive and `*Human*` classes; `*Mesh` is not ported |
+| `envs/bed_bathing.py`, `envs/arm_manipulation.py` | the same names | only what differs between the two |
+| `envs/bed_task.py` | the code `bed_bathing.py` and `arm_manipulation.py` repeat | upstream has it twice; the port has it once, as the base of both (as `mouth_task.py`) |
+| `envs/bed_bathing_envs.py`, `envs/arm_manipulation_envs.py` | the same names | the cooperative `*Human` and `*Mesh` classes are not ported, nor ArmManipulation's Stretch |
 | `envs/agents/particles.py` | `create_spheres` in `envs/env.py` and the lists in the tasks | one agent owns all of a scene's spheres: their bodies, contact settings and removal |
 | `envs/human_testing.py` | `envs/human_testing.py` | also `HumanSceneEnv`, which takes every set-up option |
 | `envs/human_creation.py` | `envs/human_creation.py` | |
@@ -81,7 +88,8 @@ which the tasks, tests and tools read. The same values are on the agents (`env.r
 1. **Same name, same role as upstream.** A new file needs a line in the table above saying why.
 2. **A task file holds only its task:** objects, observation, reward, target, success. What all
    tasks would share goes into `envs/env.py` or `envs/agents/`; what a pair of tasks shares and no
-   other (Feeding and Drinking) goes into one module beside them, their base class (`envs/mouth_task.py`).
+   other goes into one module beside them, their base class (`envs/mouth_task.py` for Feeding and
+   Drinking, `envs/bed_task.py` for BedBathing and ArmManipulation).
 3. **A robot file holds data and small overrides.** No task logic: values that depend on the task
    are dictionaries keyed by the task's name (`tool_pos_offset['scratch_itch']`).
 4. **Furniture is a `Furniture` subclass and a tool is a `Tool` subclass.**
@@ -92,9 +100,9 @@ which the tasks, tests and tools read. The same values are on the agents (`env.r
 
 | File | Why it is one file |
 | --- | --- |
-| `envs/env.py` (about 640) | One class, as upstream's `AssistiveEnv`. If it grows with the next tasks, the servo code (`set_servo_gains`, `refresh_servo_damping`) is the first candidate to move to `core/`. |
-| `envs/agents/robot.py` (about 560) | The base robot with all three placements (wheelchair IK, TOC base search, mobile base) that upstream's `Robot` also serves. |
-| `envs/assets/build.py` (about 630) | The one generator of every asset; the envs do not import it to run. |
+| `envs/env.py` (about 660) | One class, as upstream's `AssistiveEnv`. If it grows with the next tasks, the servo code (`set_servo_gains`, `refresh_servo_damping`) is the first candidate to move to `core/`. |
+| `envs/agents/robot.py` (about 600) | The base robot with all three placements (wheelchair IK, TOC base search, mobile base) that upstream's `Robot` also serves. |
+| `envs/assets/build.py` (about 680) | The one generator of every asset; the envs do not import it to run. |
 
 ## Adding things
 
@@ -130,11 +138,19 @@ What a task may change of the shared set-up, with Feeding and Drinking as the ex
 | `make_human`, `human_tremor_spec`, `_sample_human`, `pose_human` | which of the person's joints move, and the task's own draws |
 | `model_variant`, `build_model(gender, variant)` | a task that needs two models per gender (head welded or live) |
 | `finalize_task_model` | settings of the task's bodies in the compiled model |
-| `human_servo_settings` | a person who takes actions |
+| `human_servo_settings` | a person who takes actions, or whose joints the task holds with its own motors |
+| `HUMAN_IMPAIRMENTS` | the impairments drawn (ArmManipulation has no tremor) |
+| `action_scale`, `servo_targets` | actions that are not one per joint (ArmManipulation lists a one-armed robot's joints twice) |
+| `tools` | a task with more than one tool (a scooper in each hand) |
 
 `build_assistive_env` and `create_agents` set up the **seated** scene (wheelchair, static person).
-The first lying task (BedBathing, ArmManipulation) has to add the bed case to `envs/env.py`, using
-`envs/human_setups.py`.
+The **lying** scene (bed, no wheelchair, nightstand) is `BedTaskEnv` in `envs/bed_task.py`, which
+overrides both; a lying task subclasses it and adds its targets (`add_targets`, `reset_targets`),
+its start goals (`start_goals`) and what happens to the person before the robot is placed
+(`after_lying`).
+
+A robot with `arm='both'` has the right arm first in `joint_ids` and one `Hand` per arm in
+`hands`; `position_robot_toc` then takes one IK solver and one list of goals per arm.
 
 ### A robot
 

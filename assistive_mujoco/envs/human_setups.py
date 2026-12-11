@@ -42,6 +42,12 @@ SETTLE_GRAVITY = -1.0                    # bed_bathing.py:123
 SETTLE_STEPS = 100                       # bed_bathing.py:130, at the 0.02 s step
 SETTLE_NOISE = 0.1                       # bed_bathing.py:127, uniform(-0.1, 0.1) on every motor joint
 HUMAN_GRAVITY = {'standing': 0.0, 'seated': 0.0, 'lying': -1.0}   # per-body gravity upstream gives the human
+# Upstream's settle starts with parts of the body inside each other (e.g. the forearm in the hips). Bullet moves
+# them apart positionally, which adds no speed; MuJoCo's contacts push them apart with a velocity that threw
+# the arm off (up to 2 rad from upstream's settled pose, card #123). So in the settle the body's own contacts
+# are soft, with this solref (time constant 0.1 s, critically damped). Pairs with the bed keep the bed's settings
+# (``Bed.set_friction`` gives it priority). Chosen on seeds 0-9, checked on seeds 100-131 (tools/check_card71_settle.py).
+SETTLE_SELF_SOLREF = (0.1, 1.0)
 
 
 def human_gravcomp(setup: str, world_gravity: float = -9.81) -> float:
@@ -183,13 +189,19 @@ class BedSettler:
     @staticmethod
     def build_model(gender: str, size: BodySize, timestep: float) -> mujoco.MjModel:
         """The jointed human with a free chest and passive joints on the bed (gravity -1 is applied by
-        the settler's simulator)."""
-        return build_passive_scene('lying', gender, size, timestep, SETTLE_GRAVITY)
+        the settler's simulator), the body's own contacts soft (``SETTLE_SELF_SOLREF``)."""
+        model = build_passive_scene('lying', gender, size, timestep, SETTLE_GRAVITY)
+        Bed.set_friction(model, rolling=True)
+        for g in contact.contact_geoms(model):
+            if model.geom(g).name.startswith(human_mod.PREFIX):
+                model.geom_solref[g] = SETTLE_SELF_SOLREF
+        return model
 
     def settle(self, noise: np.ndarray, limit_scale: float = 1.0, steps: int = SETTLE_STEPS,
-               record=None) -> SettledPose:
+               record=None, root_pos=LYING_START_POS) -> SettledPose:
         """Run the settle. ``noise`` are the 41 values of :func:`draw_settle_noise` (upstream joint
         order); each joint starts at its value clipped to the (``limit_scale``-scaled) limits.
+        ``root_pos``: where the chest is let go (ArmManipulation's x is 10 cm further from the middle).
         ``record`` (optional) is called after every step with the simulator."""
         m, d = self.model, self.sim.data
         self.sim.reset()
@@ -199,7 +211,7 @@ class BedSettler:
         start = dict(zip(self.noise_joints, np.asarray(noise, dtype=np.float64)))
         q0 = np.array([start[n] for n in self.hinge_names])
         d.qpos[m.jnt_qposadr[self.hinge_ids]] = np.clip(q0, rng[:, 0], rng[:, 1])
-        d.qpos[self.free_qadr:self.free_qadr + 3] = LYING_START_POS
+        d.qpos[self.free_qadr:self.free_qadr + 3] = root_pos
         d.qpos[self.free_qadr + 3:self.free_qadr + 7] = quat_from_euler(LYING_START_EULER)
         d.qvel[:] = 0.0
         mujoco.mj_forward(m, d)

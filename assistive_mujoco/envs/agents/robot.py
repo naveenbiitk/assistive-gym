@@ -21,8 +21,10 @@ review, finding 1). What the port takes from upstream, per robot module:
 * zero per-body gravity on every robot that is not mobile (``robot.set_gravity(0, 0, 0)`` at the
   end of ``ScratchItchEnv.reset``): ``gravcomp = 1`` on every robot body. The mobile Stretch keeps
   gravity, as upstream;
-* self-collision: upstream loads the Sawyer and the Panda with ``URDF_USE_SELF_COLLISION`` (and
-  filters the Sawyer's pairs), the others without it.
+* self-collision: upstream loads the Jaco, the Sawyer and the Panda with ``URDF_USE_SELF_COLLISION``
+  (and filters the Sawyer's pairs), the others without it. The Jaco's own scene code leaves MuJoCo's
+  self-contacts on; its ``self_collision`` flag, which makes a self-penetrating start pose unusable, is
+  set only by the bed tasks (card #71), where its base is searched.
 
 Start pose (upstream ``env.init_robot_pose``), by :attr:`Robot.placement`:
 
@@ -88,10 +90,24 @@ def jlwki(jac: np.ndarray, weights: np.ndarray, order: int = 6) -> float:
 
 
 @dataclass
+class Hand:
+    """What one arm of a two-armed robot has (the :data:`Robot.ARM_FIELDS`)."""
+    arm_joints: List[str]
+    gripper_joints: List[str]
+    gripper_bodies: List[str]
+    tool_body: str
+    end_effector_body: str
+    tool_mount_site: Optional[str]
+    end_effector_site: str
+
+
+@dataclass
 class Robot(Agent):
     # set by each robot module (values from upstream's agents/<robot>.py, left arm)
     name: str = ''
-    arm: str = 'left'                   # upstream's controllable_joints: 'left' or 'right'
+    # upstream's controllable_joints: 'left', 'right' or 'both' (ArmManipulation; the right arm's joints
+    # first, :attr:`hands` right then left; a robot with one arm has one hand whatever this says)
+    arm: str = 'left'
     # the right arm of a two-armed robot: the fields below that change with the arm (arm_joints,
     # gripper_joints, gripper_bodies, tool_body, end_effector_body and the two sites); None for a
     # robot with one arm, which upstream gives the same indices for both arms
@@ -135,14 +151,26 @@ class Robot(Agent):
                   'tool_mount_site', 'end_effector_site')
 
     def __post_init__(self):
-        if self.arm not in ('left', 'right'):
-            raise ValueError("%s: arm must be 'left' or 'right', not %r" % (self.name, self.arm))
-        if self.arm == 'right' and self.right_arm is not None:
+        if self.arm not in ('left', 'right', 'both'):
+            raise ValueError("%s: arm must be 'left', 'right' or 'both', not %r" % (self.name, self.arm))
+        if self.right_arm is not None:
             unknown = set(self.right_arm) - set(self.ARM_FIELDS)
             if unknown:
                 raise ValueError('%s: right_arm sets fields that do not depend on the arm: %s' % (self.name, sorted(unknown)))
+        if self.arm == 'right' and self.right_arm is not None:
             for key, value in self.right_arm.items():
                 setattr(self, key, list(value) if isinstance(value, list) else value)
+        self.hands = [self._hand({})]
+        if self.arm == 'both' and self.right_arm is not None:
+            # upstream's controllable_joint_indices = right arm + left arm (agents/robot.py, 'wheel_both' etc.)
+            self.hands = [self._hand(self.right_arm), self._hand({})]
+            for key in ('arm_joints', 'gripper_joints', 'gripper_bodies'):
+                setattr(self, key, [name for hand in self.hands for name in getattr(hand, key)])
+            self.gripper_pos = {task: list(v) * 2 for task, v in self.gripper_pos.items()}
+
+    def _hand(self, changes: Dict[str, object]) -> Hand:
+        values = {key: changes.get(key, getattr(self, key)) for key in self.ARM_FIELDS}
+        return Hand(**{k: list(v) if isinstance(v, list) else v for k, v in values.items()})
 
     # ------------------------------------------------------------------ names and settings
     @property
@@ -266,14 +294,15 @@ class Robot(Agent):
             act.forcelimited = mujoco.mjtLimited.mjLIMITED_TRUE
             act.forcerange = [-1.0, 1.0]   # set per reset (set_servo_gains)
 
-    def tool_pose_in_body(self, task: str) -> Tuple[np.ndarray, np.ndarray]:
+    def tool_pose_in_body(self, task: str, hand: Optional[Hand] = None) -> Tuple[np.ndarray, np.ndarray]:
         """Pose of the tool's base in the tool link's body frame: the ``tool_mount`` site (the
         link's centre-of-mass frame, PyBullet's constraint parent frame) times the task's offsets.
         A robot without that site (the Jaco's link 8 frame is that frame): the offsets themselves."""
-        if self.tool_mount_site is None:
+        mount = (self if hand is None else hand).tool_mount_site
+        if mount is None:
             return self.tool_pos_offset[task], quat_from_euler(self.tool_orient_offset[task])
         spec = load_asset_spec(self.asset)
-        site = spec.site(self.tool_mount_site)
+        site = spec.site(mount)
         return multiply_transforms(np.array(site.pos), np.array(site.quat), self.tool_pos_offset[task],
                                    quat_from_euler(self.tool_orient_offset[task]))
 
@@ -321,9 +350,9 @@ class Robot(Agent):
                     model.geom_condim[g] = 1
 
     # ------------------------------------------------------------------ ids in a compiled scene
-    def bind(self, sim, tool):
-        """Look up the robot's joints, servos, sites and geoms in ``sim``'s model. ``tool`` (bound
-        already) is welded to the arm; its bodies do not count as the robot's."""
+    def bind(self, sim, tool, *more_tools):
+        """Look up the robot's joints, servos, sites and geoms in ``sim``'s model. ``tool`` and
+        ``more_tools`` (bound already) are welded to the arms; their bodies do not count as the robot's."""
         super().bind(sim)
         m = sim.model
         J, B, S = mujoco.mjtObj.mjOBJ_JOINT, mujoco.mjtObj.mjOBJ_BODY, mujoco.mjtObj.mjOBJ_SITE
@@ -348,8 +377,10 @@ class Robot(Agent):
             self.base_free_qadr = m.jnt_qposadr[self.name2id(J, 'base_free')]
             self.lift_qadr = m.jnt_qposadr[self.name2id(J, self.lift_joint)]
             self.wheel_geoms = geoms_of_bodies(m, [self.name2id(B, b) for b in self.wheel_bodies])
+        self.ee_sites = [self.name2id(S, hand.end_effector_site) for hand in self.hands]
         self.ee_site = self.name2id(S, self.end_effector_site)
-        robot_bodies = [b for b in subtree_body_ids(m, self.base_id) if b not in tool.bodies]
+        tool_bodies = {b for t in (tool,) + more_tools for b in t.bodies}
+        robot_bodies = [b for b in subtree_body_ids(m, self.base_id) if b not in tool_bodies]
         self.geoms = geoms_of_bodies(m, robot_bodies)
         self.geom_set = set(self.geoms)
         mount = {self.name2id(B, b) for b in self.mount_bodies}
@@ -448,29 +479,35 @@ class Robot(Agent):
         mujoco.mj_kinematics(self.sim.model, self.sim.data)
         return best_reached, best_q, used
 
-    def jlwki_of_pose(self) -> float:
+    def jlwki_of_pose(self, ee_site: Optional[int] = None, arm: slice = slice(None)) -> float:
         """JLWKI of the pose the model holds (the IK solver leaves its kinematics and com positions):
         Jacobian of the end effector (upstream: at the end-effector link's centre of mass, which is
         its frame on every robot here) over the arm joints."""
         jacp, jacr = np.zeros((3, self.sim.model.nv)), np.zeros((3, self.sim.model.nv))
-        mujoco.mj_jacSite(self.sim.model, self.sim.data, jacp, jacr, self.ee_site)
-        jac = np.vstack([jacp[:, self.ee_dofs], jacr[:, self.ee_dofs]])
-        q = self.sim.data.qpos[self.qadr]
-        return jlwki(jac, joint_limited_weighting(q, self.jlw_lower, self.jlw_upper))
+        mujoco.mj_jacSite(self.sim.model, self.sim.data, jacp, jacr, self.ee_site if ee_site is None else ee_site)
+        jac = np.vstack([jacp[:, self.ee_dofs[arm]], jacr[:, self.ee_dofs[arm]]])
+        q = self.sim.data.qpos[self.qadr[arm]]
+        return jlwki(jac, joint_limited_weighting(q, self.jlw_lower[arm], self.jlw_upper[arm]))
 
     def position_robot_toc(self, rng, task: str, ik, goals, n_start: int = 1):
-        """Upstream ``Robot.position_robot_toc`` for one arm (``init_robot_pose``'s arguments:
-        attempts 50, one IK solve of 100 iterations per goal, success threshold 0.03, right_side,
-        base yaw 0 +- 30 degrees). Each attempt draws a base pose around the task's offset, solves
-        IK for the start goal (the end-effector pose) and then the task's other goals (ScratchItch:
-        the three arm joints of the person, position only); a base pose counts only if the start
-        goal is reached, and the best has the most goals reached, then the largest summed JLWKI.
-        Upstream keeps drawing until one base pose counts; the port stops after TOC_EXTRA_ATTEMPTS
-        more. Returns (base_pos, base_quat, q_start, goals reached, attempts) or None. The fork also
-        drops a base pose whose start pose makes the robot penetrate itself
-        (:meth:`self_penetration`). The first ``n_start`` goals are upstream's ``start_pos_orient``:
-        missing any of them drops the base pose (Feeding and Drinking: the start pose and the
-        mouth)."""
+        """Upstream ``Robot.position_robot_toc`` (``init_robot_pose``'s arguments: attempts 50, one IK
+        solve of 100 iterations per goal, success threshold 0.03, right_side, base yaw 0 +- 30
+        degrees). Each attempt draws a base pose around the task's offset, solves IK for the start
+        goal (the end-effector pose) and then the task's other goals (ScratchItch: the three arm
+        joints of the person, position only); a base pose counts only if the start goal is reached,
+        and the best has the most goals reached, then the largest summed JLWKI. Upstream keeps drawing
+        until one base pose counts; the port stops after TOC_EXTRA_ATTEMPTS more. Returns (base_pos,
+        base_quat, q_start, goals reached, attempts) or None. The fork also drops a base pose whose
+        start pose makes the robot penetrate itself (:meth:`self_penetration`). The first ``n_start``
+        goals are upstream's ``start_pos_orient``: missing any of them drops the base pose (Feeding
+        and Drinking: the start pose and the mouth).
+
+        Two arms (ArmManipulation): ``ik`` is a list of solvers, one per :attr:`hands`, and ``goals`` a
+        list of that many goal lists; the arms are taken in turn, their goals and JLWKI summed, and a
+        base pose counts only if every arm reaches its start goal."""
+        iks, goal_sets = (list(ik), goals) if isinstance(ik, (list, tuple)) else ([ik], [goals])
+        n = len(self.qadr) // len(iks)
+        arms = [slice(i * n, (i + 1) * n) for i in range(len(iks))]
         offset = np.array(self.toc_base_pos_offset[task], dtype=np.float64)
         best, attempts = None, 0
         while attempts < TOC_ATTEMPTS or (best is None and attempts < TOC_ATTEMPTS + TOC_EXTRA_ATTEMPTS):
@@ -479,23 +516,26 @@ class Robot(Agent):
             yaw = np.deg2rad(rng.uniform(-TOC_RANDOM_ROTATION, TOC_RANDOM_ROTATION))
             base_pos, base_quat = TOC_BASE_ORIGIN + offset + random_pos, quat_from_euler([0, 0, yaw])
             self.set_base_pos_orient(base_pos, base_quat)
-            reached, manipulability, q_start = 0, 0.0, None
-            for j, (goal_pos, goal_quat) in enumerate(goals):
-                q0 = ik.sample_lower + (ik.sample_upper - ik.sample_lower) * rng.random(len(self.qadr))
-                q, pos_err, rot_err = ik.solve(goal_pos, goal_quat, q0, max_iters=TOC_IK_ITERATIONS)
-                if j == 0 and pos_err < TOC_IK_THRESHOLD and rot_err < TOC_IK_THRESHOLD and self.self_penetration():
-                    reached = -1   # the fork's rule: a start pose inside the robot itself does not count
-                    break
-                if pos_err < TOC_IK_THRESHOLD and rot_err < TOC_IK_THRESHOLD:
-                    reached += 1
-                    manipulability += self.jlwki_of_pose()
-                    if j == 0:
-                        q_start = q.copy()
-                elif j < n_start:
-                    reached = -1   # a start goal cannot be reached from this base
+            reached, manipulability, q_start = 0, 0.0, [None] * len(iks)
+            for i, (solver, arm_goals, arm) in enumerate(zip(iks, goal_sets, arms)):
+                for j, (goal_pos, goal_quat) in enumerate(arm_goals):
+                    q0 = solver.sample_lower + (solver.sample_upper - solver.sample_lower) * rng.random(len(solver.qadr))
+                    q, pos_err, rot_err = solver.solve(goal_pos, goal_quat, q0, max_iters=TOC_IK_ITERATIONS)
+                    if j == 0 and pos_err < TOC_IK_THRESHOLD and rot_err < TOC_IK_THRESHOLD and self.self_penetration():
+                        reached = -1   # the fork's rule: a start pose inside the robot itself does not count
+                        break
+                    if pos_err < TOC_IK_THRESHOLD and rot_err < TOC_IK_THRESHOLD:
+                        reached += 1
+                        manipulability += self.jlwki_of_pose(solver.site_id, arm)
+                        if j == 0:
+                            q_start[i] = q.copy()
+                    elif j < n_start:
+                        reached = -1   # a start goal cannot be reached from this base
+                        break
+                if reached == -1:
                     break
             if reached > 0 and (best is None or (reached, manipulability) > (best[3], best[4])):
-                best = (base_pos, base_quat, q_start, reached, manipulability)
+                best = (base_pos, base_quat, np.concatenate(q_start), reached, manipulability)
         if best is None:
             return None
         return best[0], best[1], best[2], best[3], attempts

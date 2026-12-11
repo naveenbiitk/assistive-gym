@@ -57,12 +57,42 @@ class Bed(Furniture):
     POS = BED_POS
 
     @staticmethod
-    def set_friction(model: mujoco.MjModel):
-        """Upstream's bed friction, on the bed's collision geoms (after ``core.contact.apply``)."""
+    def set_friction(model: mujoco.MjModel, friction: float = BED_FRICTION, rolling: bool = False):
+        """Upstream's bed friction on the bed's collision geoms (after ``core.contact.apply``).
+        ``priority`` 1: the bed's values hold for its pairs, also when they are smaller than the person's
+        (ArmManipulation lowers the bed to 0.3 x 0.5 after the settle).
+
+        Upstream's ``set_friction`` sets sliding, spinning and rolling friction alike. Sliding and spinning
+        are always set here (``condim`` 4; card #123: with the sliding part alone the person slid about on
+        the bed, and in ArmManipulation the arm slid off, where upstream's stays). ``rolling`` adds the
+        rolling part (``condim`` 6), for the settles only: in an episode it held a trembling arm to a tenth
+        of upstream's swing (card #71)."""
         for g in range(model.ngeom):
-            name = model.geom(g).name
-            if name.startswith('furniture/bed_collision'):
-                model.geom_friction[g, 0] = BED_FRICTION
+            if model.geom(g).name.startswith('furniture/bed_collision'):
+                model.geom_condim[g] = 6 if rolling else 4
+                model.geom_friction[g] = friction
+                model.geom_priority[g] = 1
+
+
+class Nightstand(Furniture):
+    """The stand of a wheelchair-mounted arm in the bed tasks (upstream ``Furniture.init('nightstand')``);
+    each reset moves it next to the robot's base."""
+    ASSET = 'nightstand/nightstand.xml'
+    BODY = 'nightstand'
+    POS = (-0.9, 0.7, 0.0)
+    SOLREF = (0.1, 1.0)          # contact time constant (s) and damping ratio, see set_contacts
+
+    @classmethod
+    def set_contacts(cls, model: mujoco.MjModel):
+        """A soft contact (after ``core.contact.apply``; ``priority`` 1, so it holds for the robot's pairs).
+        Upstream puts the nightstand after the arm is placed, and it can overlap the arm (ArmManipulation's
+        Jaco by 12 to 13 cm on seeds 0-2); Bullet eases the arm out. With the port's default contact the
+        Jaco's second joint ends the first step 0.24 to 0.26 rad from upstream's; with this one the port
+        follows upstream's recorded joints within 0.07 rad (card #71,
+        ``tools/check_card71_parity.py motion``)."""
+        geom = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, cls.prefix + 'nightstand_collision')
+        model.geom_solref[geom] = cls.SOLREF
+        model.geom_priority[geom] = 1
 
 
 class Table(Furniture):
