@@ -12,7 +12,7 @@ from typing import Dict, List
 
 import numpy as np
 
-from .base import URDFRobot
+from .robot import URDFRobot
 
 
 @dataclass

@@ -50,12 +50,12 @@ import xml.etree.ElementTree as ET
 import numpy as np
 import mujoco
 
-from ..core.transforms import quat_from_euler, quat_mul, rotate
-from ..human.builder import build_human_spec, set_inertia_from_geometry
-from ..human.params import human_params
+from ...core.transforms import quat_from_euler, quat_mul, rotate
+from ..human_creation import build_human_spec, set_inertia_from_geometry
+from ..human_params import human_params
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-REPO = os.path.dirname(os.path.dirname(HERE))
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
 REF_ASSETS = os.path.join(REPO, 'assistive_gym', 'envs', 'assets')
 
 JACO_URDF = os.path.join(REF_ASSETS, 'jaco', 'j2s7s300_gym.urdf')

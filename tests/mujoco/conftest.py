@@ -12,7 +12,7 @@ if REPO not in sys.path:
 
 mujoco = pytest.importorskip('mujoco')
 
-from assistive_mujoco.tasks.scratch_itch import ScratchItchJacoEnv  # noqa: E402
+from assistive_mujoco.envs.scratch_itch import ScratchItchJacoEnv  # noqa: E402
 
 ENV_ID = 'assistive_mujoco/ScratchItchJaco-v0'
 

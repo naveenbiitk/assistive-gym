@@ -43,16 +43,16 @@ from ..core import contact, scene
 from ..core.ik import SiteIK
 from ..core.sim import geoms_of_bodies, subtree_body_ids
 from ..core.transforms import quat_from_euler, to_frame, wxyz_to_xyzw, multiply_transforms
-from ..human import human as human_mod
-from ..human.params import RIGHT_ARM_JOINTS, human_params
-from ..robots.baxter import Baxter
-from ..robots.jaco import Jaco
-from ..robots.panda import Panda
-from ..robots.pr2 import PR2
-from ..robots.sawyer import Sawyer
-from ..robots.stretch import Stretch
-from ..tools import scratcher
-from .base import AssistiveMujocoEnv
+from . import human_scene as human_mod
+from .agents import tool as scratcher
+from .agents.baxter import Baxter
+from .agents.jaco import Jaco
+from .agents.panda import Panda
+from .agents.pr2 import PR2
+from .agents.sawyer import Sawyer
+from .agents.stretch import Stretch
+from .env import AssistiveMujocoEnv
+from .human_params import RIGHT_ARM_JOINTS, human_params
 
 WHEELCHAIR_POS = (0.0, 0.0, 0.06)     # Furniture.init: wheelchair base position
 TARGET_BODY = 'target'

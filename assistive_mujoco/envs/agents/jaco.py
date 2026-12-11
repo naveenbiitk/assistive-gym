@@ -25,7 +25,7 @@ from typing import Dict, List
 import numpy as np
 import mujoco
 
-from ..core.scene import attach_asset, freeze_joints
+from ...core.scene import attach_asset, freeze_joints
 
 
 @dataclass

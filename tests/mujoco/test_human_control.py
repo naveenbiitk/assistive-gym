@@ -7,9 +7,9 @@ mujoco = pytest.importorskip('mujoco')
 import gymnasium as gym  # noqa: E402
 
 import assistive_mujoco  # noqa: E402,F401  registers the envs
-from assistive_mujoco.human.model import (ACTION_MULTIPLIER, FRAME_SKIP, HumanController, arm_limits_model,  # noqa: E402
+from assistive_mujoco.envs.agents.human import (ACTION_MULTIPLIER, FRAME_SKIP, HumanController, arm_limits_model,  # noqa: E402
                                           arm_pose_features, arm_pose_valid, group_joints)
-from assistive_mujoco.tasks.human_testing import HumanSceneEnv, HumanTestingEnv  # noqa: E402
+from assistive_mujoco.envs.human_testing import HumanSceneEnv, HumanTestingEnv  # noqa: E402
 
 
 def upstream_targets(q, action, lower, upper, tremors=None, target=None, iteration=1, controllable=True):

@@ -7,7 +7,7 @@ import pytest
 
 from assistive_mujoco.core.ik import quat_distance
 from assistive_mujoco.core.transforms import quat_from_euler
-from assistive_mujoco.tasks.scratch_itch import InitialPoseError
+from assistive_mujoco.envs.scratch_itch import InitialPoseError
 
 FORCE_LIMIT = 1000.0  # N, the card #44 threshold
 

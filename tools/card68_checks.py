@@ -36,12 +36,12 @@ sys.path.insert(0, REPO)
 
 import mujoco  # noqa: E402
 
-from assistive_mujoco.assets.build import ROBOT_URDFS  # noqa: E402
+from assistive_mujoco.envs.assets.build import ROBOT_URDFS  # noqa: E402
 from assistive_mujoco.core.scene import attach_asset  # noqa: E402
 from assistive_mujoco.core.transforms import multiply_transforms, quat_from_euler, xyzw_to_wxyz  # noqa: E402
-from assistive_mujoco.tasks import scratch_itch as si  # noqa: E402
+from assistive_mujoco.envs import scratch_itch as si  # noqa: E402
 
-from assistive_mujoco.assets.build import ROBOT_RIGHT_ARMS  # noqa: E402
+from assistive_mujoco.envs.assets.build import ROBOT_RIGHT_ARMS  # noqa: E402
 
 ENVS = {'jaco': si.ScratchItchJacoEnv, 'pr2': si.ScratchItchPR2Env, 'baxter': si.ScratchItchBaxterEnv,
         'sawyer': si.ScratchItchSawyerEnv, 'panda': si.ScratchItchPandaEnv, 'stretch': si.ScratchItchStretchEnv}

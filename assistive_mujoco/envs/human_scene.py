@@ -26,8 +26,8 @@ import numpy as np
 import mujoco
 
 from ..core.scene import asset_path, attach_asset, freeze_joints
-from .model import BodySize, human_spec, params_for
-from .params import LINK_ALIASES, SITTING_POSE, human_params
+from .agents.human import BodySize, human_spec, params_for
+from .human_params import LINK_ALIASES, SITTING_POSE, human_params
 
 PREFIX = 'human/'
 GENDERS = ('male', 'female')

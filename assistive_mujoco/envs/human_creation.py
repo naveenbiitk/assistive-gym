@@ -19,7 +19,7 @@ import numpy as np
 import mujoco
 
 from ..core.transforms import quat_from_euler
-from .params import HumanParams, human_params
+from .human_params import HumanParams, human_params
 
 DEFAULT_SKIN_RGBA = (0.8, 0.6, 0.4, 1.0)
 

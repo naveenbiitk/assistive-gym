@@ -11,7 +11,7 @@ from typing import Dict, Iterable, Optional, Sequence
 import numpy as np
 import mujoco
 
-ASSET_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'assets')
+ASSET_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'envs', 'assets')
 
 
 def asset_path(*parts: str) -> str:

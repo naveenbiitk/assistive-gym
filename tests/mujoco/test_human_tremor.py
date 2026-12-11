@@ -10,9 +10,9 @@ import pytest
 
 mujoco = pytest.importorskip('mujoco')
 
-from assistive_mujoco.human.model import draw_human, group_joints  # noqa: E402
-from assistive_mujoco.human.params import SITTING_POSE  # noqa: E402
-from assistive_mujoco.tasks.human_testing import HumanSceneEnv  # noqa: E402
+from assistive_mujoco.envs.agents.human import draw_human, group_joints  # noqa: E402
+from assistive_mujoco.envs.human_params import SITTING_POSE  # noqa: E402
+from assistive_mujoco.envs.human_testing import HumanSceneEnv  # noqa: E402
 
 # A bound well above the non-controllable tremor cases' peak force at any physics substep (card #69
 # tremor_summary.txt, review 1 rerun) and far below the kN of a diverging solver.

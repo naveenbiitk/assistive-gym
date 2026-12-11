@@ -7,8 +7,8 @@ constraint drift) with the same 0.3 kg and ``gravcomp = 1``.
 """
 import mujoco
 
-from ..core.scene import attach_asset, exclude_contacts
-from ..core.transforms import quat_from_euler
+from ...core.scene import attach_asset, exclude_contacts
+from ...core.transforms import quat_from_euler
 
 ASSET = 'scratcher/scratcher.xml'
 PREFIX = 'tool/'

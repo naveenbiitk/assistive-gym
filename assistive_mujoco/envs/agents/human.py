@@ -34,9 +34,9 @@ import numpy as np
 import mujoco
 from gymnasium import spaces
 
-from ..core.scene import ASSET_DIR
-from .builder import DEFAULT_SKIN_RGBA, build_human_spec
-from .params import HumanParams, human_params
+from ...core.scene import ASSET_DIR
+from ..human_creation import DEFAULT_SKIN_RGBA, build_human_spec
+from ..human_params import HumanParams, human_params
 
 PREFIX = 'human/'
 GENDERS = ('male', 'female')
@@ -62,7 +62,7 @@ PYBULLET_TIMESTEP = 0.02       # Bullet position gain is per physics step (see t
 ACTION_MULTIPLIER = 0.05       # env.take_step's action_multiplier (a Human has no extra multiplier)
 FRAME_SKIP = 5
 
-ARM_LIMITS_MODEL_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+ARM_LIMITS_MODEL_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))),
                                      'assistive_gym', 'envs', 'arm_limits_model.py')
 ARM_LIMITS_WEIGHTS = os.path.join(os.path.dirname(ARM_LIMITS_MODEL_FILE), 'assets', 'realistic_arm_limits_model.h5')
 

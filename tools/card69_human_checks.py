@@ -44,12 +44,12 @@ import mujoco  # noqa: E402
 
 from assistive_mujoco.core.sim import Simulator, SimulationUnstable  # noqa: E402
 from assistive_mujoco.core.transforms import quat_from_euler, wxyz_to_xyzw, xyzw_to_wxyz  # noqa: E402
-from assistive_mujoco.human import setups  # noqa: E402
-from assistive_mujoco.human.model import (BodySize, arm_limits_model, arm_pose_features, draw_human,  # noqa: E402
+from assistive_mujoco.envs import human_setups as setups  # noqa: E402
+from assistive_mujoco.envs.agents.human import (BodySize, arm_limits_model, arm_pose_features, draw_human,  # noqa: E402
                                           group_joints, joint_names_by_index, JOINT_GROUP_INDICES, params_for,
                                           human_spec)
-from assistive_mujoco.human.params import SITTING_POSE  # noqa: E402
-from assistive_mujoco.tasks.human_testing import HumanSceneEnv, HumanTestingEnv  # noqa: E402
+from assistive_mujoco.envs.human_params import SITTING_POSE  # noqa: E402
+from assistive_mujoco.envs.human_testing import HumanSceneEnv, HumanTestingEnv  # noqa: E402
 
 REFERENCE = os.path.join(REPO, 'tests', 'mujoco', 'reference', 'upstream_fb799c3', 'card69')
 CHECKS = ('table', 'draws', 'settle', 'tremor', 'pinch', 'damping', 'setups', 'limits', 'control', 'speed')
@@ -706,7 +706,7 @@ def check_limits(out, n=4000):
         a = np.zeros(10)
         a[3], a[4], a[6] = -1.0, +1.0, -1.0   # shoulder x down, shoulder y forward, elbow bend
         invalid_steps = 0
-        from assistive_mujoco.human.model import arm_pose_valid
+        from assistive_mujoco.envs.agents.human import arm_pose_valid
         for k in range(100):
             env.step(a)
             q = env.sim.data.qpos[env.human.arm_qadr]

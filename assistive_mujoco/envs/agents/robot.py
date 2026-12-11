@@ -34,8 +34,8 @@ from typing import Dict, List, Optional, Sequence, Tuple, Union
 import numpy as np
 import mujoco
 
-from ..core.scene import attach_asset, freeze_joints, load_asset_spec
-from ..core.transforms import invert_transform, multiply_transforms, quat_from_euler
+from ...core.scene import attach_asset, freeze_joints, load_asset_spec
+from ...core.transforms import invert_transform, multiply_transforms, quat_from_euler
 
 PLACEMENTS = ('wheelchair', 'toc', 'mobile')
 

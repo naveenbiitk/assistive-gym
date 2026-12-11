@@ -30,7 +30,7 @@ from typing import Dict, List
 import numpy as np
 import mujoco
 
-from .base import URDFRobot
+from .robot import URDFRobot
 
 ARM_SEGMENTS = ['joint_arm_l3', 'joint_arm_l2', 'joint_arm_l1', 'joint_arm_l0']
 # every link of stretch_uncalibrated.urdf but base_link (PyBullet links 0-35)

@@ -91,7 +91,7 @@ def evaluate(cfg, trainer, args):
 def mujoco_physics(env):
     import mujoco
     from assistive_mujoco.core.sim import subtree_body_ids
-    from assistive_mujoco.human import human as human_mod
+    from assistive_mujoco.envs import human_scene as human_mod
     u = env.unwrapped
     m = u.sim.model
     tool = subtree_body_ids(m, u.tool_body)

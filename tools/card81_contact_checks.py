@@ -68,11 +68,11 @@ import mujoco  # noqa: E402
 
 from assistive_mujoco.core import scene  # noqa: E402
 from assistive_mujoco.core.sim import SimulationUnstable, geoms_of_bodies  # noqa: E402
-from assistive_mujoco.human import human as human_mod  # noqa: E402
-from assistive_mujoco.human.params import RIGHT_ARM_JOINTS  # noqa: E402
-from assistive_mujoco.tasks import scratch_itch as si  # noqa: E402
-from assistive_mujoco.tasks.scratch_itch import ScratchItchJacoEnv  # noqa: E402
-from assistive_mujoco.tools import scratcher  # noqa: E402
+from assistive_mujoco.envs import human_scene as human_mod  # noqa: E402
+from assistive_mujoco.envs.human_params import RIGHT_ARM_JOINTS  # noqa: E402
+from assistive_mujoco.envs import scratch_itch as si  # noqa: E402
+from assistive_mujoco.envs.scratch_itch import ScratchItchJacoEnv  # noqa: E402
+from assistive_mujoco.envs.agents import tool as scratcher  # noqa: E402
 
 try:
     from assistive_mujoco.core import contact as contact_mod  # noqa: E402  (card #81)

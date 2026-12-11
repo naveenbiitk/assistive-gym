@@ -12,7 +12,7 @@ mass is 0.1 m behind and 0.07 m above its frame, so the base offsets below place
 from dataclasses import dataclass, field
 from typing import Dict, List, Sequence, Tuple
 
-from .base import URDFRobot
+from .robot import URDFRobot
 from .baxter import (RETHINK_GRIPPER_POS, RETHINK_TOC_EE_ORIENT_RPY, RETHINK_TOOL_ORIENT_OFFSET,
                      RETHINK_TOOL_POS_OFFSET)
 

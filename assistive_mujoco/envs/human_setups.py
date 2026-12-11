@@ -29,9 +29,9 @@ import mujoco
 from ..core import contact, scene
 from ..core.sim import Simulator
 from ..core.transforms import quat_from_euler
-from . import human as human_mod
-from .model import ALL_JOINT_INDICES, JOINT_GROUP_INDICES, BodySize, joint_names_by_index, params_for
-from .params import SITTING_POSE
+from . import human_scene as human_mod
+from .agents.human import ALL_JOINT_INDICES, JOINT_GROUP_INDICES, BodySize, joint_names_by_index, params_for
+from .human_params import SITTING_POSE
 
 SETUPS = ('standing', 'seated', 'lying')
 WHEELCHAIR_POS = (0.0, 0.0, 0.06)        # Furniture.init('wheelchair')

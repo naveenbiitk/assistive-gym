@@ -46,11 +46,11 @@ sys.path.insert(0, REPO)
 import mujoco  # noqa: E402
 
 from assistive_mujoco.core.sim import SimulationUnstable  # noqa: E402
-from assistive_mujoco.human import human as human_mod  # noqa: E402
-from assistive_mujoco.human.params import human_params  # noqa: E402
-from assistive_mujoco.robots.jaco import KINOVA_ROS_LIMITS  # noqa: E402
-from assistive_mujoco.tasks.scratch_itch import ScratchItchJacoEnv  # noqa: E402
-from assistive_mujoco.tools import scratcher  # noqa: E402
+from assistive_mujoco.envs import human_scene as human_mod  # noqa: E402
+from assistive_mujoco.envs.human_params import human_params  # noqa: E402
+from assistive_mujoco.envs.agents.jaco import KINOVA_ROS_LIMITS  # noqa: E402
+from assistive_mujoco.envs.scratch_itch import ScratchItchJacoEnv  # noqa: E402
+from assistive_mujoco.envs.agents import tool as scratcher  # noqa: E402
 
 
 def _w(out, name, lines):

@@ -25,11 +25,11 @@ import mujoco
 from gymnasium import spaces
 
 from ..core.sim import Simulator, geoms_of_bodies, subtree_body_ids
-from ..human import human as human_mod
-from ..human import setups
-from ..human.model import (BodySize, HumanController, MOTOR_FORCE, MOTOR_GAIN, draw_human, group_joints,
+from . import human_scene as human_mod
+from . import human_setups as setups
+from .agents.human import (BodySize, HumanController, MOTOR_FORCE, MOTOR_GAIN, draw_human, group_joints,
                            joint_index_by_name, live_joints)
-from .base import AssistiveMujocoEnv
+from .env import AssistiveMujocoEnv
 
 # compiled scene models, keyed by everything that changes the model; every env deep-copies its own
 _SCENE_CACHE: Dict[tuple, mujoco.MjModel] = {}

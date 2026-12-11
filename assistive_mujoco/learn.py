@@ -13,7 +13,7 @@ PyBullet runs (card #60).
 """
 import os
 
-CONFIG_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'configs')
+CONFIG_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'configs')
 
 
 def default_config(task: str = 'scratchitch', robot: str = 'jaco', algo: str = 'ppo') -> str:

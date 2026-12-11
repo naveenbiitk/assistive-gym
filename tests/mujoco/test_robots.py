@@ -13,7 +13,7 @@ import mujoco
 import assistive_mujoco
 from assistive_mujoco.core.sim import SimulationUnstable
 from assistive_mujoco.core.transforms import multiply_transforms, quat_from_euler, rotate, xyzw_to_wxyz
-from assistive_mujoco.tasks import scratch_itch as si
+from assistive_mujoco.envs import scratch_itch as si
 
 from conftest import REPO
 from test_physics_and_model import _assert_settings
@@ -247,8 +247,8 @@ def test_stretch_reach():
 def test_right_arm_robot_fields():
     """``arm='right'`` swaps in upstream's right-arm joints, gripper, tool and end-effector links; the
     default stays the left arm ScratchItch uses; the one-armed robots have no right_arm."""
-    from assistive_mujoco.robots.baxter import Baxter, LEFT_ARM as BAXTER_LEFT, RIGHT_ARM as BAXTER_RIGHT
-    from assistive_mujoco.robots.pr2 import PR2, LEFT_ARM as PR2_LEFT, RIGHT_ARM as PR2_RIGHT
+    from assistive_mujoco.envs.agents.baxter import Baxter, LEFT_ARM as BAXTER_LEFT, RIGHT_ARM as BAXTER_RIGHT
+    from assistive_mujoco.envs.agents.pr2 import PR2, LEFT_ARM as PR2_LEFT, RIGHT_ARM as PR2_RIGHT
     for cls, left, right in ((PR2, PR2_LEFT, PR2_RIGHT), (Baxter, BAXTER_LEFT, BAXTER_RIGHT)):
         lr, rr = cls(), cls(arm='right')
         assert lr.arm_joints == left and rr.arm_joints == right
@@ -346,7 +346,7 @@ def test_forward_kinematics_matches_pybullet_in_the_scene(name, arm):
     joints, in the ScratchItch scene, MuJoCo vs PyBullet (the URDF upstream loads): 1 mm, 1e-3 rad.
     Also the right arm of the PR2 and the Baxter (card #68 review, finding 1), with the tool on it."""
     p = pytest.importorskip('pybullet')
-    from assistive_mujoco.assets.build import ROBOT_RIGHT_ARMS, ROBOT_URDFS
+    from assistive_mujoco.envs.assets.build import ROBOT_RIGHT_ARMS, ROBOT_URDFS
     from assistive_mujoco.core.scene import attach_asset
     env = (ENVS if arm == 'left' else RIGHT_ENVS)[name]()
     cid = p.connect(p.DIRECT)

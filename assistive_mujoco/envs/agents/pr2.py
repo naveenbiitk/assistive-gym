@@ -17,7 +17,7 @@ from typing import Dict, List, Optional
 
 import numpy as np
 
-from .base import URDFRobot
+from .robot import URDFRobot
 
 RIGHT_ARM = ['r_shoulder_pan_joint', 'r_shoulder_lift_joint', 'r_upper_arm_roll_joint', 'r_elbow_flex_joint',
              'r_forearm_roll_joint', 'r_wrist_flex_joint', 'r_wrist_roll_joint']

@@ -11,9 +11,9 @@ mujoco = pytest.importorskip('mujoco')
 
 from assistive_mujoco.core.sim import Simulator  # noqa: E402
 from assistive_mujoco.core.transforms import xyzw_to_wxyz  # noqa: E402
-from assistive_mujoco.human import setups  # noqa: E402
-from assistive_mujoco.human.model import group_joints, joint_names_by_index  # noqa: E402
-from assistive_mujoco.tasks.human_testing import HumanSceneEnv  # noqa: E402
+from assistive_mujoco.envs import human_setups as setups  # noqa: E402
+from assistive_mujoco.envs.agents.human import group_joints, joint_names_by_index  # noqa: E402
+from assistive_mujoco.envs.human_testing import HumanSceneEnv  # noqa: E402
 
 REF = os.path.join(os.path.dirname(__file__), 'reference', 'upstream_fb799c3', 'card69')
 

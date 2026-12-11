@@ -37,7 +37,7 @@ sys.path.insert(0, REPO)
 import mujoco  # noqa: E402
 
 from assistive_mujoco.core.sim import SimulationUnstable  # noqa: E402
-from assistive_mujoco.tasks.scratch_itch import ScratchItchJacoEnv  # noqa: E402
+from assistive_mujoco.envs.scratch_itch import ScratchItchJacoEnv  # noqa: E402
 
 RULES = ('coupled', 'independent')
 REFERENCE = os.environ.get('ASSISTIVE_UPSTREAM_REFERENCE')

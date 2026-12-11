@@ -9,9 +9,9 @@ from gymnasium.utils.env_checker import check_env
 
 import mujoco
 import assistive_mujoco  # noqa: F401
-from assistive_mujoco.assets import build
+from assistive_mujoco.envs.assets import build
 from assistive_mujoco.core.sim import PhysicsSettingsError
-from assistive_mujoco.tasks.scratch_itch import ScratchItchJacoEnv
+from assistive_mujoco.envs.scratch_itch import ScratchItchJacoEnv
 
 from conftest import ENV_ID, REPO
 

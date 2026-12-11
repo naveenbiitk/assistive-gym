@@ -8,9 +8,9 @@ import mujoco
 
 from assistive_mujoco.core.scene import asset_path
 from assistive_mujoco.core.transforms import quat_from_euler, xyzw_to_wxyz
-from assistive_mujoco.human.human import SeatedPoser
-from assistive_mujoco.human.params import RIGHT_ARM_JOINTS, human_params
-from assistive_mujoco.tasks.scratch_itch import ScratchItchJacoEnv
+from assistive_mujoco.envs.human_scene import SeatedPoser
+from assistive_mujoco.envs.human_params import RIGHT_ARM_JOINTS, human_params
+from assistive_mujoco.envs.scratch_itch import ScratchItchJacoEnv
 
 from conftest import REPO
 
