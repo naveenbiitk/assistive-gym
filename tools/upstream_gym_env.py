@@ -3,7 +3,7 @@
 The env is upstream ``fb799c3``, unmodified, on the old ``gym`` API and Zackory's patched pybullet 2.4.8
 (venv ``~/venvs/agym-upstream-sb3``; ``assistive_gym`` there is the upstream checkout, not this fork).
 Importing this module registers ``Upstream/ScratchItchJaco-v1`` with Gymnasium, so
-``assistive_gym/train_sb3.py`` trains it through the same code as the MuJoCo port
+``assistive_mujoco/train_sb3.py`` trains it through the same code as the MuJoCo port
 (config keys ``env_id`` and ``env_module: upstream_gym_env``). Only the API is adapted:
 
 * ``reset(seed=s)`` calls upstream's ``set_seed(s)`` (``np_random.seed``; card #84), then ``reset()``;

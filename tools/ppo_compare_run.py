@@ -6,7 +6,7 @@
 
 <sim> is ``mujoco`` (venv ``~/venvs/assistive-mj``) or ``upstream`` (``~/venvs/agym-upstream-sb3``). Run from any
 folder except the fork root, so that ``assistive_gym`` in the upstream venv is upstream's, not this fork's.
-Training is ``assistive_gym/train_sb3.py``; this file only sets the import paths and adds the card's evaluation.
+Training is ``assistive_mujoco/train_sb3.py``; this file only sets the import paths and adds the card's evaluation.
 """
 import argparse
 import csv
@@ -28,7 +28,7 @@ def setup(config_path):
     """Load the config and make the trainer (and, for the port, the fork's packages) importable, in workers too."""
     with open(config_path) as f:
         cfg = yaml.safe_load(f)
-    sys.path.insert(0, os.path.join(ROOT, 'assistive_gym'))  # train_sb3 as a top-level module
+    sys.path.insert(0, os.path.join(ROOT, 'assistive_mujoco'))  # train_sb3 as a top-level module
     if cfg['env_module'] != UPSTREAM_MODULE:
         sys.path.insert(0, ROOT)
     import train_sb3

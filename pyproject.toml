@@ -1,7 +1,7 @@
-# Packaging for the fork. Two packages live side by side:
-#   assistive_gym    the PyBullet reference (unchanged until parity is shown)
-#   assistive_mujoco the MuJoCo port (card #67 onwards)
-# Install the MuJoCo side with:  pip install -e ".[mujoco,train]"
+# All packaging metadata. Two packages are installed:
+#   assistive_mujoco  the project (MuJoCo)
+#   assistive_gym     the PyBullet reference, from legacy/; it needs the "pybullet" extra to run
+# Install:  pip install -e ".[mujoco,train]"
 [build-system]
 requires = ["setuptools>=64"]
 build-backend = "setuptools.build_meta"
@@ -9,37 +9,37 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "assistive-gym"
 version = "1.1.0"
-description = "Physics simulation for assistive robotics and human-robot interaction (PyBullet reference and MuJoCo port)."
+description = "Assistive Gym on MuJoCo: simulation of assistive robotics and physical human-robot interaction."
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
 authors = [{ name = "Zackory Erickson", email = "zackory@gatech.edu" }]
-keywords = ["robotics", "assistive robotics", "human-robot interaction", "physics simulation"]
-# Unchanged from setup.py (card #30): the PyBullet reference stays installable as before.
-# Card #74 splits these once the PyBullet package moves to legacy/.
+keywords = ["robotics", "assistive robotics", "human-robot interaction", "physics simulation", "mujoco"]
 dependencies = [
     "gymnasium>=1.0",
-    "pybullet>=3.2.5",
     "numpy>=1.22",
-    "screeninfo==0.6.1",
     "scipy>=1.9",
     "h5py>=3.0",
-    "numpngw>=0.1.4",
 ]
 
 [project.optional-dependencies]
-# MuJoCo port (assistive_mujoco). CPU bindings only; 3.17.0 has a cp310 aarch64 wheel.
-mujoco = ["mujoco>=3.3"]
-# torch: on a Jetson install NVIDIA's JetPack wheel first (see the hub's machines.md)
-train = ["stable-baselines3>=2.3", "torch", "pyyaml", "pandas", "matplotlib"]
+# The port's physics. CPU bindings only. Held to 3.17: the committed assets, the test bounds and every
+# recorded number were made with 3.17.0; moving to a newer minor version means re-running them.
+mujoco = ["mujoco>=3.17,<3.18"]
+# torch: on a Jetson install NVIDIA's JetPack wheel first if you want the GPU (README)
+# pillow: tools/record_mujoco_video.py writes its GIF with it (the render test calls that tool)
+train = ["stable-baselines3>=2.3", "torch", "pyyaml", "pandas", "matplotlib", "pillow"]
+# the PyBullet reference in legacy/ and the parity tests (no PyPI wheels for aarch64 or Python 3.12)
+pybullet = ["pybullet>=3.2.5", "screeninfo==0.6.1", "numpngw>=0.1.4"]
 rllib = ["ray[rllib]>=2.9"]
-test = ["pytest>=7"]
+test = ["pytest>=7", "pillow"]
 
 [project.urls]
 Homepage = "https://github.com/naveenbiitk/assistive-gym"
 Upstream = "https://github.com/Healthcare-Robotics/assistive-gym"
 
 [tool.setuptools.packages.find]
+where = [".", "legacy"]
 include = ["assistive_gym*", "assistive_mujoco*"]
 
 [tool.setuptools.package-data]
@@ -48,6 +48,8 @@ assistive_mujoco = ["config.ini", "envs/assets/**/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# this checkout and its PyBullet reference, also when another copy is installed
+pythonpath = [".", "legacy"]
 # The long seed sweeps are left out unless asked for (card #140, tests/README.md): -m slow, or -m "" for all
 addopts = "-m 'not slow'"
 markers = [

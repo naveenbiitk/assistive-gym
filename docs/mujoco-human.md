@@ -103,7 +103,7 @@ Upstream's rules, kept:
 * **Realistic arm limits** (`enforce_realistic_joint_limits`), for a controllable human whose
   shoulder is controllable, after every substep and after the joint clamp. The arm's (shoulder
   x, y, z, elbow) is classified with the fork's NumPy model of `realistic_arm_limits_model.h5`
-  (`assistive_gym/envs/arm_limits_model.py`, loaded by path so the PyBullet envs are not
+  (`legacy/assistive_gym/envs/arm_limits_model.py`, loaded by path so the PyBullet envs are not
   imported); a pose is valid when the output is above 0.5 (Keras `predict_classes`). An invalid
   pose is set back to the last valid one, clipped to the joint ranges, with zero velocity.
 * **The action space** is upstream's `action_space_human`: [-1, 1] per controllable joint,

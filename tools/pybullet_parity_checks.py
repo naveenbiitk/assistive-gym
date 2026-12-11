@@ -31,13 +31,14 @@ import mujoco
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
+sys.path.insert(1, os.path.join(REPO, 'legacy'))  # assistive_gym (card #74)
 
 from assistive_mujoco.core.scene import asset_path  # noqa: E402
 from assistive_mujoco.core.transforms import quat_from_euler, xyzw_to_wxyz  # noqa: E402
 from assistive_mujoco.envs.human_params import SITTING_POSE, human_params  # noqa: E402
 from assistive_mujoco.envs.scratch_itch_envs import ScratchItchJacoEnv  # noqa: E402
 
-REF_ASSETS = os.path.join(REPO, 'assistive_gym', 'envs', 'assets')
+REF_ASSETS = os.path.join(REPO, 'legacy', 'assistive_gym', 'envs', 'assets')
 
 
 def rot_angle(q_a, q_b):
@@ -117,7 +118,7 @@ def check_fk(out):
 
 def check_human(out):
     import pybullet as p
-    spec = importlib.util.spec_from_file_location('ref_hc', os.path.join(REPO, 'assistive_gym', 'envs', 'human_creation.py'))
+    spec = importlib.util.spec_from_file_location('ref_hc', os.path.join(REPO, 'legacy', 'assistive_gym', 'envs', 'human_creation.py'))
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     lines = ['seated human (ScratchItch pose), link frames MuJoCo vs PyBullet']

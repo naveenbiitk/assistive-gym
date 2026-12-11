@@ -56,7 +56,7 @@ def test_generated_assets_are_up_to_date():
 
 def test_config_weights_match_reference():
     ref = configparser.ConfigParser()
-    ref.read(os.path.join(REPO, 'assistive_gym', 'config.ini'))
+    ref.read(os.path.join(REPO, 'legacy', 'assistive_gym', 'config.ini'))
     new = configparser.ConfigParser()
     new.read(os.path.join(REPO, 'assistive_mujoco', 'config.ini'))
     for section in ('scratch_itch', 'human_preferences', 'human_male', 'human_female'):

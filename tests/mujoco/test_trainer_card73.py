@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 import assistive_mujoco  # noqa: F401
-from assistive_gym import train_sb3
+from assistive_mujoco import train_sb3
 
 ENV_ID = 'assistive_mujoco/ScratchItchJaco-v0'
 

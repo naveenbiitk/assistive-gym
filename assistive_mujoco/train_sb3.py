@@ -1,13 +1,14 @@
 """Train and evaluate Assistive Gym policies with Stable-Baselines3 (PyTorch).
 
-Replaces the RLlib path that used to live in learn.py. Single-agent envs only
-(the robot-only tasks such as ScratchItchJaco-v1); the cooperative *Human-v1
-envs return per-agent dicts and need a multi-agent trainer, which SB3 does not
-provide.
+One trainer for the MuJoCo port and the PyBullet reference. It replaces the RLlib path that used
+to live in the reference's learn.py (card #30) and moved here from ``assistive_gym/`` when that
+package went to ``legacy/`` (card #74); ``python -m assistive_gym.train_sb3`` still runs it.
+Single-agent envs only (the robot-only tasks such as ScratchItchJaco); the reference's cooperative
+*Human-v1 envs return per-agent dicts and need a multi-agent trainer, which SB3 does not provide.
 
 Usage:
-    python -m assistive_gym.train_sb3 --config configs/ppo_scratchitch_jaco.yaml --seed 0 --out runs/<name>
-    python -m assistive_gym.train_sb3 --evaluate --model runs/<name>/model.zip --config <same yaml> --episodes 10
+    python -m assistive_mujoco.train_sb3 --config configs/ppo_scratchitch_jaco_mujoco.yaml --seed 0 --out runs/<name>
+    python -m assistive_mujoco.train_sb3 --evaluate --model runs/<name>/model.zip --config <same yaml> --episodes 10
 
 All settings live in the YAML config; the command line only adds the seed and
 the output folder. --seed is the run seed (default 0) when training, and the
@@ -32,20 +33,27 @@ Optional config keys (card #73; all off by default):
                                observation, to check from the run itself that workers differ
     torch_threads: 1           torch.set_num_threads in the training process
 """
-import argparse, hashlib, importlib, os, platform, shutil, sys, time
+import argparse, hashlib, importlib, importlib.util, os, platform, shutil, sys, time
 
 import numpy as np
 import yaml
 import gymnasium as gym
 
-import assistive_gym  # noqa: F401  (registers the PyBullet envs; no pybullet import until gym.make)
-
-DEFAULT_ENV_MODULE = 'assistive_gym'
+DEFAULT_ENV_MODULE = 'assistive_gym'   # configs without env_module are the PyBullet reference's
+LEGACY_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'legacy')
 
 
 def register_envs(module_name=None):
-    """Import the package that registers the config's env ids (config key ``env_module``)."""
-    return importlib.import_module(module_name or DEFAULT_ENV_MODULE)
+    """Import the package that registers the config's env ids (config key ``env_module``). The
+    PyBullet reference (``assistive_gym``, no pybullet import until gym.make) is taken from
+    ``legacy/`` when it is neither installed nor on the path. A spec with no origin is a bare
+    folder of that name, such as a pull leaves behind with its ``__pycache__``: not the package."""
+    name = module_name or DEFAULT_ENV_MODULE
+    if name == DEFAULT_ENV_MODULE:
+        spec = importlib.util.find_spec(name)
+        if spec is None or spec.origin is None:
+            sys.path.append(LEGACY_DIR)
+    return importlib.import_module(name)
 
 ALGOS = ('ppo', 'sac')
 
@@ -102,7 +110,7 @@ class EpisodeStartLog(gym.Wrapper):
         module = sys.modules.get(env_module or DEFAULT_ENV_MODULE)
         with open(path, 'w') as f:
             f.write('# env_module %s from %s\n' % (env_module or DEFAULT_ENV_MODULE, getattr(module, '__file__', '?')))
-            f.write('# assistive_gym from %s\n' % assistive_gym.__file__)
+            f.write('# assistive_gym from %s\n' % getattr(sys.modules.get('assistive_gym'), '__file__', 'not imported'))
             f.write('episode,seed,sha256,obs\n')
 
     def reset(self, *, seed=None, options=None):

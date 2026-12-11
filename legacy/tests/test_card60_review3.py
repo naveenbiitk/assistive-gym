@@ -3,7 +3,7 @@
 An env may return one observation buffer from every reset (and step), changing its values in place. The sweep
 must compare the second reset with a copy of the first observation, not with a reference to the same buffer.
 
-    python -m pytest -q tests/test_card60_review3.py
+    python -m pytest -q legacy/tests/test_card60_review3.py
 """
 import importlib.util, os
 
@@ -12,7 +12,7 @@ import gymnasium as gym
 
 
 def _sweep():
-    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'tools', 'env_sweep.py')
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'tools', 'env_sweep.py')
     spec = importlib.util.spec_from_file_location('env_sweep_r3', path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)

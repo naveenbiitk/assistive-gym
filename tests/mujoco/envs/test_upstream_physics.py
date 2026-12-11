@@ -21,7 +21,7 @@ from assistive_mujoco.envs.agents.tool import Scratcher as scratcher
 
 from conftest import REPO
 
-JACO_URDF = os.path.join(REPO, 'assistive_gym', 'envs', 'assets', 'jaco', 'j2s7s300_gym.urdf')
+JACO_URDF = os.path.join(REPO, 'legacy', 'assistive_gym', 'envs', 'assets', 'jaco', 'j2s7s300_gym.urdf')
 FORCE_LIMIT = 1000.0  # N, the card #44 threshold
 
 

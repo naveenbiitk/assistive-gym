@@ -17,7 +17,7 @@ from conftest import REPO
 p = pytest.importorskip('pybullet')
 pytestmark = pytest.mark.parity
 
-REF_ASSETS = os.path.join(REPO, 'assistive_gym', 'envs', 'assets')
+REF_ASSETS = os.path.join(REPO, 'legacy', 'assistive_gym', 'envs', 'assets')
 TOL_POS = 1e-3     # m, the card's tolerance
 TOL_ROT = 1e-3     # rad
 
@@ -78,7 +78,7 @@ def test_jaco_forward_kinematics_matches_pybullet(bullet):
 def _reference_human(cid, gender, angles):
     """The fork's PyBullet capsule human (same shapes and frames as upstream's; the fork only drops
     the joint limits stock pybullet cannot take) with the given joint angles by name."""
-    path = os.path.join(REPO, 'assistive_gym', 'envs', 'human_creation.py')
+    path = os.path.join(REPO, 'legacy', 'assistive_gym', 'envs', 'human_creation.py')
     spec = importlib.util.spec_from_file_location('ref_human_creation', path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)

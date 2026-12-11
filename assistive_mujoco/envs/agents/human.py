@@ -17,7 +17,7 @@ the draws of ``init``, ``setup_joints``, the realistic arm limits) and the human
   targets, the action rule of ``take_step`` for a controllable human and its action space,
   upstream's joint clamp after every physics substep, and ``Human.enforce_realistic_joint_limits``
   with the fork's NumPy evaluation of ``realistic_arm_limits_model.h5``
-  (``assistive_gym/envs/arm_limits_model.py``, loaded by file path so the PyBullet package is not
+  (``legacy/assistive_gym/envs/arm_limits_model.py``, loaded by file path so the PyBullet package is not
   imported). Torque control is an addition the card asked for; upstream has position control only.
 """
 import colorsys
@@ -31,6 +31,7 @@ import mujoco
 from gymnasium import spaces
 
 from ...core.sim import geoms_of_bodies, subtree_body_ids
+from ...reference import REFERENCE_DIR
 from ..human_creation import GENDERS, PREFIX, SeatedPoser, add_human, body_name
 from ..human_params import RIGHT_ARM_JOINTS, human_params
 from .agent import Agent
@@ -56,8 +57,7 @@ PYBULLET_TIMESTEP = 0.02       # Bullet position gain is per physics step (see e
 ACTION_MULTIPLIER = 0.05       # env.take_step's action_multiplier (a Human has no extra multiplier)
 FRAME_SKIP = 5
 
-ARM_LIMITS_MODEL_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))),
-                                     'assistive_gym', 'envs', 'arm_limits_model.py')
+ARM_LIMITS_MODEL_FILE = os.path.join(REFERENCE_DIR, 'envs', 'arm_limits_model.py')
 ARM_LIMITS_WEIGHTS = os.path.join(os.path.dirname(ARM_LIMITS_MODEL_FILE), 'assets', 'realistic_arm_limits_model.h5')
 
 
@@ -157,7 +157,7 @@ _ARM_LIMITS = None
 
 def arm_limits_model():
     """The fork's NumPy evaluation of upstream's ``realistic_arm_limits_model.h5`` (a 4-64-64-64-1
-    MLP), loaded once per process. ``assistive_gym/envs/arm_limits_model.py`` is loaded by its file
+    MLP), loaded once per process. ``legacy/assistive_gym/envs/arm_limits_model.py`` is loaded by its file
     path: importing it as a module of ``assistive_gym.envs`` would import the PyBullet envs."""
     global _ARM_LIMITS
     if _ARM_LIMITS is None:

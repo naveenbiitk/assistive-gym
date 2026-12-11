@@ -1,8 +1,8 @@
 # How `assistive_mujoco/` is laid out
 
 The MuJoCo port uses the folder names, file names and class roles of original Assistive Gym
-(`assistive_gym/` in this fork, upstream `Healthcare-Robotics/assistive-gym`). If you know where
-something is there, it is in the same place here. What the port does and how it compares with
+(`legacy/assistive_gym/` in this fork, upstream `Healthcare-Robotics/assistive-gym`). If you know
+where something is there, it is in the same place here. What the port does and how it compares with
 PyBullet is in [mujoco-migration.md](mujoco-migration.md); this file is only about where things are.
 
 ## Folder map
@@ -10,9 +10,11 @@ PyBullet is in [mujoco-migration.md](mujoco-migration.md); this file is only abo
 ```
 assistive_mujoco/
   __init__.py             registers the Gymnasium envs (assistive_mujoco/...-v0)
-  config.ini              task weights; a test fails if they drift from assistive_gym/config.ini
+  config.ini              task weights; a test fails if they drift from legacy/assistive_gym/config.ini
   env_viewer.py           random actions in the viewer
-  learn.py                training and evaluation
+  learn.py                training and evaluation of the port's envs
+  train_sb3.py            the Stable-Baselines3 trainer learn.py calls (also the reference's)
+  reference.py            where the PyBullet package is (legacy/assistive_gym)
   envs/
     env.py                AssistiveMujocoEnv: seeding, step loop, servos, human preferences,
                           set-up and reset shared by the tasks, rendering hooks
@@ -46,18 +48,22 @@ assistive_mujoco/
   core/                   MuJoCo machinery: sim.py scene.py contact.py ik.py transforms.py render.py
 tests/mujoco/             conftest.py, reference/, core/, agents/, envs/, test_trainer_*.py
 tools/                    check and report scripts, named by what they do
+legacy/                   the PyBullet package (assistive_gym/), its tests, upstream's README and examples
 ```
 
 ## Which upstream file each module corresponds to
 
-Upstream paths are under `assistive_gym/` (card #74 moves that package to `legacy/`).
+Upstream paths are under `assistive_gym/`; in this fork that package is `legacy/assistive_gym/`
+(card #74).
 
 | Port (`assistive_mujoco/`) | Upstream | How it differs, and why |
 | --- | --- | --- |
 | `__init__.py` | `__init__.py` | ids are `assistive_mujoco/<Task><Robot>-v0` |
 | `config.ini` | `config.ini` | only the sections the port reads |
 | `env_viewer.py` | `env_viewer.py` | |
-| `learn.py` | `learn.py` | PPO in Stable-Baselines3 through `assistive_gym/train_sb3.py`, not RLlib; the trainer stays in `assistive_gym/` for now |
+| `learn.py` | `learn.py` | PPO in Stable-Baselines3 through `train_sb3.py`, not RLlib |
+| `train_sb3.py` | the training half of `learn.py` | the fork's SB3 trainer (card #30), moved here from `assistive_gym/` so the port does not import the reference to train; `assistive_gym.train_sb3` still names it |
+| `reference.py` | none | one place that says where the reference package is, since the port reads files from it |
 | `envs/env.py` | `envs/env.py` | also holds the reset steps that tasks share, so a task file holds only its task |
 | `envs/scratch_itch.py` | `envs/scratch_itch.py` | |
 | `envs/scratch_itch_envs.py` | `envs/scratch_itch_envs.py` | the cooperative `*Human*` and `*Mesh` classes are not ported |

@@ -334,7 +334,7 @@ def test_sawyer_reset_pose_is_free_of_self_penetration():
 
 
 # ------------------------------------------------------------------ FK parity with PyBullet
-REF_ASSETS = os.path.join(REPO, 'assistive_gym', 'envs', 'assets')
+REF_ASSETS = os.path.join(REPO, 'legacy', 'assistive_gym', 'envs', 'assets')
 
 
 def _rot_angle(q_a, q_b):

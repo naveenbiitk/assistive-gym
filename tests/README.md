@@ -1,6 +1,7 @@
 # Tests
 
-Run from the repository root.
+Run from the repository root. `tests/mujoco` is the MuJoCo port's; the PyBullet package's tests are in
+`legacy/tests` (`python -m pytest -q legacy/tests`, needs `pip install -e ".[pybullet,train,test]"`).
 
 ```
 python -m pytest -q tests/               # the default run: everything but the long seed sweeps
