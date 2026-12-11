@@ -4,7 +4,7 @@ import numpy as np
 from assistive_gym import train_sb3
 from assistive_mujoco.envs.scratch_itch_envs import ScratchItchJacoEnv
 
-from conftest import ENV_ID, rollout
+from conftest import ENV_ID, JOINT_LIMIT_TOL, rollout
 
 
 def _actions(seed, n=25):
@@ -75,15 +75,6 @@ def test_joint_targets_stop_at_limits(env):
     targets = env.take_step(a)
     assert targets[5] == env.robot_lower[5]
     np.testing.assert_allclose(np.delete(targets, 5), np.delete(q, 5))
-
-
-# Joint-limit criterion for the robot (card #67 review, finding 4; planner's decision on the card):
-# the joint targets the env commands stay within the joint limits exactly; the measured joint
-# angles stay within JOINT_LIMIT_TOL of them, because MuJoCo's joint limits are soft constraints (a
-# joint pushed against its limit by the servo can pass it slightly before the constraint stops it).
-# Upstream does not clamp the robot's joints. The human's live joints are clamped after every
-# substep only with a tremor, as upstream does (card #85 runs 4-5; test_upstream_physics.py).
-JOINT_LIMIT_TOL = 0.02  # rad
 
 
 def test_joint_limits_hold_under_random_actions(env, monkeypatch):

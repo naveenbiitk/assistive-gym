@@ -13,22 +13,7 @@ from assistive_mujoco.envs.assets import build
 from assistive_mujoco.core.sim import PhysicsSettingsError
 from assistive_mujoco.envs.scratch_itch_envs import ScratchItchJacoEnv
 
-from conftest import ENV_ID, REPO
-
-# upstream fb799c3 env.py: AssistiveEnv(time_step=0.02, frame_skip=5, gravity=-9.81) (card #85)
-EXPECTED_DT = 0.02
-EXPECTED_SUBSTEPS = 5
-EXPECTED_GRAVITY = np.array([0.0, 0.0, -9.81])
-
-
-def _assert_settings(env):
-    opt = env.sim.model.opt
-    assert opt.timestep == EXPECTED_DT
-    np.testing.assert_array_equal(opt.gravity, EXPECTED_GRAVITY)
-    assert opt.integrator == mujoco.mjtIntegrator.mjINT_IMPLICITFAST
-    assert env.sim.n_substeps == EXPECTED_SUBSTEPS
-    assert abs(env.control_dt - 0.1) < 1e-12  # the reference's 0.02 s x 5 frames
-
+from conftest import ENV_ID, REPO, _assert_settings
 
 def test_physics_settings_after_reset_and_100_steps(env):
     for seed in (0, 1, 2):  # both genders appear among these seeds

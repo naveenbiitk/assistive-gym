@@ -17,9 +17,7 @@ from assistive_mujoco.envs.agents import furniture
 from assistive_mujoco.envs.agents import robot as robot_mod
 from assistive_mujoco.envs import scratch_itch_envs as sie
 
-from conftest import REPO
-from test_physics_and_model import _assert_settings
-from test_seeding_and_actions import JOINT_LIMIT_TOL
+from conftest import JOINT_LIMIT_TOL, REPO, _assert_settings
 
 FORCE_LIMIT = 1000.0   # N, the card #44 threshold
 NEW_ROBOTS = ('PR2', 'Baxter', 'Sawyer', 'Panda', 'Stretch')
