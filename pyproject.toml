@@ -44,7 +44,7 @@ include = ["assistive_gym*", "assistive_mujoco*"]
 
 [tool.setuptools.package-data]
 assistive_gym = ["config.ini", "envs/assets/**/*"]
-assistive_mujoco = ["config.ini", "assets/**/*"]
+assistive_mujoco = ["config.ini", "envs/assets/**/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

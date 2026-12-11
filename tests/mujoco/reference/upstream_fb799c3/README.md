@@ -1,4 +1,4 @@
-# Upstream reference values for `tests/mujoco/test_upstream_reference.py`
+# Upstream reference values for `tests/mujoco/envs/test_upstream_reference.py`
 
 Recorded by card #84 from upstream Assistive Gym (`Healthcare-Robotics/assistive-gym` `fb799c3`,
 unmodified) on pybullet 2.4.8 built from `Zackory/bullet3` `0e932fd`, ScratchItchJaco-v1.

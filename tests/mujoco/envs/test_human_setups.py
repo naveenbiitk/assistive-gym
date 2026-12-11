@@ -1,0 +1,227 @@
+"""Card #69: the standing, seated (wheelchair) and lying (bed) set-ups of the human
+(``envs/human_setups.py``): gravity per set-up, the bed asset, upstream's settle on the bed, and 5 s of
+simulation under gravity with zero actions."""
+import json
+import os
+
+import numpy as np
+import pytest
+
+mujoco = pytest.importorskip('mujoco')
+
+from assistive_mujoco.core.sim import Simulator  # noqa: E402
+from assistive_mujoco.core.transforms import xyzw_to_wxyz  # noqa: E402
+from assistive_mujoco.envs import human_setups as setups  # noqa: E402
+from assistive_mujoco.envs.agents.human import group_joints, joint_names_by_index  # noqa: E402
+from assistive_mujoco.envs.human_testing import HumanSceneEnv  # noqa: E402
+
+REF = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'reference', 'upstream_fb799c3', 'card69')
+
+
+def test_human_gravity_per_setup():
+    """Upstream gives the human gravity 0 seated and standing, -1 lying; the port keeps the world at
+    -9.81 and sets gravcomp on the human bodies."""
+    assert setups.human_gravcomp('seated') == 1.0 and setups.human_gravcomp('standing') == 1.0
+    assert setups.human_gravcomp('lying') == pytest.approx(1 - 1 / 9.81)
+    for setup in setups.SETUPS:
+        model = setups.build_scene(setup, 'female', group_joints('right_arm'))
+        human = [b for b in range(model.nbody) if model.body(b).name.startswith('human/')]
+        assert np.array_equal(model.opt.gravity, [0, 0, -9.81]) and model.opt.timestep == 0.02
+        assert np.allclose(model.body_gravcomp[human], setups.human_gravcomp(setup))
+        others = [b for b in range(1, model.nbody) if b not in human]
+        assert np.all(model.body_gravcomp[others] == 0)
+
+
+def test_bed_asset_and_friction():
+    """The bed: upstream's bed.obj split into 58 convex parts (scale 1.1), at (-0.1, 0, 0); Bullet
+    multiplies the bed's friction 5 with the human's 0.5, MuJoCo takes the larger of the pair's values,
+    so the bed geoms get 2.5 and the human keeps the port's 0.25."""
+    model = setups.build_scene('lying', 'male', group_joints('right_arm'))
+    bed = [g for g in range(model.ngeom) if model.geom(g).name.startswith('furniture/bed_collision')]
+    human = [g for g in range(model.ngeom) if model.geom(g).name.startswith('human/') and model.geom_contype[g]]
+    assert len(bed) == 58
+    assert setups.BED_FRICTION == 2.5 and np.all(model.geom_friction[bed, 0] == 2.5)
+    assert np.all(model.geom_friction[human, 0] == 0.25)
+    assert np.allclose(model.body('furniture/bed').pos, setups.BED_POS)
+
+
+def _settle_records():
+    with open(os.path.join(REF, 'bed_settle.jsonl')) as f:
+        return [json.loads(line) for line in f]
+
+
+def _angle_deg(qa, qb):
+    return float(np.degrees(2 * np.arccos(min(1.0, abs(float(np.dot(qa, qb)))))))
+
+
+def test_bed_settle_close_to_upstream():
+    """Upstream's settle (BedBathingEnv.reset lines 118-131) with upstream's own joint noise replayed,
+    seeds 0-9. Card #69 bed_settle.txt: chest within 17.4 mm and 9.9 degrees of upstream, chest z 1.4 to
+    11.9 mm lower; the arm and head joints differ more (up to 2.0 rad; cause not found, see
+    docs/mujoco-human.md). Bounds here are regression bounds around those numbers."""
+    recs = _settle_records()
+    assert len(recs) == 10
+    settlers = {}
+    names = joint_names_by_index()
+    for r in recs:
+        s = settlers.setdefault(r['gender'], setups.BedSettler(r['gender']))
+        res = s.settle(np.array(r['noise_arg']), r['limit_scale'])
+        up = r['settled']
+        assert np.linalg.norm(res.root_pos - np.array(up['base_pos'])) < 0.03
+        assert _angle_deg(res.root_quat / np.linalg.norm(res.root_quat), np.array(xyzw_to_wxyz(up['base_orn']))) < 12
+        assert -0.02 < res.root_pos[2] - up['base_pos'][2] < 0.005
+        port = dict(zip(s.hinge_names, res.q))
+        diff = np.abs([port[names[i]] - up['q'][i] for i in names])
+        assert np.median(diff) < 0.3 and np.all(np.isfinite(res.q))
+        legs = [k for k, i in enumerate(names) if 'hip' in names[i] or 'knee' in names[i]]
+        assert np.median(diff[legs]) < 0.15
+        assert res.max_joint_speed < 5.0 and res.root_speed < 0.1
+    for s in settlers.values():
+        s.close()
+
+
+def test_bed_settle_is_deterministic():
+    s = setups.BedSettler('female')
+    noise = setups.draw_settle_noise(np.random.default_rng(3))
+    a, b = s.settle(noise), s.settle(noise)
+    assert np.array_equal(a.q, b.q) and np.array_equal(a.root_pos, b.root_pos)
+    s.close()
+
+
+@pytest.mark.parametrize('setup', setups.SETUPS)
+@pytest.mark.parametrize('impairment', ['none', 'tremor'])
+def test_setups_stable_for_5_seconds(setup, impairment):
+    """50 control steps (5 s) with zero actions, both genders: welded bodies stay put, live joints
+    stay near their start pose, contact forces bounded, no NaN. Card #69 setups_summary.txt: live
+    drift at most 0.22 rad and peak forces at most 114 N at any physics substep (a standing tremor
+    arm starting inside the hips); bounds here are looser regression bounds."""
+    joints = group_joints('right_arm')
+    env = HumanSceneEnv(setup=setup, controllable_joints=joints, human_impairment=impairment, reactive_force=1.0)
+    try:
+        for gender in ('male', 'female'):
+            env.gender_arg = gender
+            env.reset(seed=1)
+            m, d = env.sim.model, env.sim.data
+            live_bodies = {m.jnt_bodyid[j] for j in env.human.joint_ids}
+            fixed = [b for b in env.human_bodies if not any(_descends(m, b, lb) for lb in live_bodies)]
+            x0 = d.xpos[fixed].copy()
+            q0 = env.human.joint_angles()
+            peaks, substeps = [env.total_force_on_human], []        # reset state; every physics substep
+            env.sim.on_substep = lambda: substeps.append(env.force_on_human())
+            try:
+                for _ in range(50):
+                    env.step(np.zeros(env.action_space.shape))
+                    peaks.append(env.total_force_on_human)
+                    assert np.all(np.isfinite(d.qpos)) and np.all(np.isfinite(d.qvel))
+            finally:
+                env.sim.on_substep = None
+            assert len(substeps) == 50 * env.n_substeps
+            peak = max(peaks + substeps)
+            assert np.abs(d.xpos[fixed] - x0).max() < 1e-9
+            assert np.abs(env.human.joint_angles() - q0).max() < 0.5
+            assert peak < 200.0
+    finally:
+        env.close()
+
+
+def _descends(m, b, ancestor):
+    while b != 0:
+        if b == ancestor:
+            return True
+        b = m.body_parentid[b]
+    return False
+
+
+def test_seated_and_lying_poses():
+    """Seated: chest at (0, 0.03, 0.89) male / 0.86 female, upright (upstream Human.init); lying: the
+    chest on the bed (settled pose), its long axis along the bed."""
+    env = HumanSceneEnv(setup='seated')
+    try:
+        for gender, z in (('male', 0.89), ('female', 0.86)):
+            env.gender_arg = gender
+            env.reset(seed=0)
+            chest = env.sim.model.body('human/chest').id
+            assert np.allclose(env.sim.data.xpos[chest], [0, 0.03, z], atol=1e-9)
+            assert np.allclose(env.sim.data.xquat[chest], [1, 0, 0, 0], atol=1e-9)
+    finally:
+        env.close()
+    env = HumanSceneEnv(setup='lying')
+    try:
+        _, info = env.reset(seed=0)
+        chest = env.sim.model.body('human/chest').id
+        p = env.sim.data.xpos[chest]
+        assert -0.3 < p[0] < 0.1 and -0.3 < p[1] < 0.5 and 0.6 < p[2] < 0.9
+        up_axis = env.sim.data.xmat[chest].reshape(3, 3)[:, 2]   # chest z (head direction) lies along the bed's y
+        assert abs(up_axis[1]) > 0.9
+        assert info['settled_max_joint_speed'] < 5.0
+    finally:
+        env.close()
+
+
+@pytest.mark.parametrize('setup', ['standing', 'seated', 'lying'])
+def test_seeding(setup):
+    env = HumanSceneEnv(setup=setup)
+    try:
+        out = []
+        for _ in range(2):
+            _, info = env.reset(seed=11)
+            for _ in range(3):
+                env.step(np.zeros(env.action_space.shape))
+            out.append((info['gender'], info['impairment'], env.sim.data.qpos.copy(), env.sim.data.xpos.copy()))
+        assert out[0][:2] == out[1][:2]
+        assert np.array_equal(out[0][2], out[1][2]) and np.array_equal(out[0][3], out[1][3])
+    finally:
+        env.close()
+
+
+def test_passive_lying_human_rests_on_the_bed():
+    """Beyond upstream: the settled human with every joint free and real gravity (-9.81, no gravcomp)
+    for 5 s: the bed carries its weight and, from this settle draw, it comes to rest (card #69
+    setups_summary.txt, noise seed 0: support / weight 0.992, last-second speeds 0.13-0.57 rad/s,
+    penetration at most 8.5 mm; with 3 of the 10 draws there an undamped arm keeps swinging)."""
+    s = setups.BedSettler('male')
+    settled = s.settle(setups.draw_settle_noise(np.random.RandomState(0)))   # as setups_summary.txt
+    model = setups.build_passive_scene('lying', 'male')
+    sim = Simulator(model, 0.02, (0.0, 0.0, -9.81), 5)
+    sim.reset()
+    m, d = model, sim.data
+    hinges = [j for j in range(m.njnt) if m.jnt_type[j] == mujoco.mjtJoint.mjJNT_HINGE]
+    by = dict(zip(s.hinge_names, settled.q))
+    d.qpos[m.jnt_qposadr[hinges]] = [by[m.joint(j).name.split('/', 1)[1]] for j in hinges]
+    free = m.jnt_qposadr[m.joint('human/base').id]
+    d.qpos[free:free + 3] = settled.root_pos
+    d.qpos[free + 3:free + 7] = settled.root_quat
+    mujoco.mj_forward(m, d)
+    human = [b for b in range(m.nbody) if m.body(b).name.startswith('human/')]
+    hgeoms = {g for g in range(m.ngeom) if m.geom_bodyid[g] in human}
+    speeds = []
+    for _ in range(50):
+        sim.step()
+        assert np.all(np.isfinite(d.qpos))
+        speeds.append(np.abs(d.qvel).max())
+    f = np.zeros(6)
+    support, pen = 0.0, 0.0
+    for i in range(d.ncon):
+        c = d.contact[i]
+        if (c.geom1 in hgeoms) != (c.geom2 in hgeoms):
+            mujoco.mj_contactForce(m, d, i, f)
+            support += abs(f[0] * c.frame[2])
+            pen = max(pen, -c.dist)
+    weight = m.body_mass[human].sum() * 9.81
+    assert 0.9 < support / weight < 1.1
+    assert max(speeds[-10:]) < 1.5 and pen < 0.015
+    s.close()
+    sim.close()
+
+
+def test_passive_seated_arms_and_head_stay_finite():
+    """Beyond upstream: arms, neck and head free and unactuated under real gravity in the wheelchair
+    for 5 s (undamped pendulums: they keep swinging, card #69 setups_summary.txt), no NaN."""
+    model = setups.build_passive_scene('seated', 'female')
+    sim = Simulator(model, 0.02, (0.0, 0.0, -9.81), 5)
+    sim.reset()
+    d = sim.data
+    for _ in range(50):
+        sim.step()
+        assert np.all(np.isfinite(d.qpos)) and np.abs(d.qvel).max() < 50
+    sim.close()

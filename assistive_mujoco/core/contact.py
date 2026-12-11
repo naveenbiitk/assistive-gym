@@ -23,7 +23,7 @@ probes and force comparisons. The evidence is in ``docs/mujoco-contact.md`` and 
   only one of the three that changes the port's behaviour.
 
 The settings go on every colliding geom of a compiled task model except the floor, whose friction each
-reset draws (``ScratchItchEnv.reset``). They are not in the generated assets: ``assets/build.py`` writes
+reset draws (``ScratchItchEnv.reset``). They are not in the generated assets: ``envs/assets/build.py`` writes
 geometry, masses and joints only, and these are simulator choices.
 
 What the settings cannot match: Bullet can catch a contact before the bodies touch (speculative

@@ -21,7 +21,7 @@ for _robot, _env_id in zip(ROBOTS, SCRATCH_ITCH_IDS):
     if _env_id not in registry:
         register(
             id=_env_id,
-            entry_point='assistive_mujoco.tasks.scratch_itch:ScratchItch%sEnv' % _robot,
+            entry_point='assistive_mujoco.envs.scratch_itch_envs:ScratchItch%sEnv' % _robot,
             max_episode_steps=200,
         )
 
@@ -29,6 +29,6 @@ if 'assistive_mujoco/HumanTesting-v0' not in registry:
     # upstream HumanTesting-v1 (card #69): a controllable human alone, both arms
     register(
         id='assistive_mujoco/HumanTesting-v0',
-        entry_point='assistive_mujoco.tasks.human_testing:HumanTestingEnv',
+        entry_point='assistive_mujoco.envs.human_testing:HumanTestingEnv',
         max_episode_steps=200,
     )

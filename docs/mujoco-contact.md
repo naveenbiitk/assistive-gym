@@ -32,7 +32,7 @@ outputs are `contact/step_overlap_card113.*` and `contact/probe_metrics_card113.
 
 `assistive_mujoco/core/contact.py`, applied by `ScratchItchEnv.build_model` to every colliding
 geom except the floor (robot, tool, human, wheelchair; 87 geoms). The floor's friction is drawn
-at every reset. These are simulator choices, not asset data, so `assets/build.py` does not
+at every reset. These are simulator choices, not asset data, so `envs/assets/build.py` does not
 write them.
 
 | Setting | Value | Before card #81 | Why |
@@ -48,7 +48,7 @@ over 100 random-action episodes (run 2, before card #85's clamp: `port/forces_st
 
 ## 2. How it was measured
 
-`tools/card81_contact_checks.py` (port) and the hub's `contact/upstream_contact.py` (upstream,
+`tools/contact_checks.py` (port) and the hub's `contact/upstream_contact.py` (upstream,
 unmodified; `pybullet.stepSimulation` is wrapped pass-through to read every substep). The
 wrapped upstream run reproduces card #84's `forces.csv` and `touch.csv` exactly.
 
@@ -307,11 +307,11 @@ came from card #85's servos.
   the person in any substep of the 100 random-action episodes is 41.3 N (31.2 N before card #85's
   joint clamp; upstream 73.4 N; all in the first physics substep of step 1, which starts from
   the reset state with the first action applied), and card #85 saw at most 300.3 N on the 53 touching resets of seeds
-  0–999. The bound in `tests/mujoco/test_upstream_physics.py` catches blow-ups, not
+  0–999. The bound in `tests/mujoco/envs/test_upstream_physics.py` catches blow-ups, not
   calibration errors; this card's probe and comparisons are the calibration check. They need
   upstream's pybullet build and its output files, and take about a minute per variant (the
-  upstream side 11 minutes), so they are a tool (`tools/card81_contact_checks.py`), not tests;
-  the tests pin the settings instead (`tests/mujoco/test_contact.py`).
+  upstream side 11 minutes), so they are a tool (`tools/contact_checks.py`), not tests;
+  the tests pin the settings instead (`tests/mujoco/core/test_contact.py`).
 
 ## 6. Reproduce
 
@@ -320,7 +320,7 @@ cd <fork checkout at this card's merge>
 source ~/venvs/assistive-mj/bin/activate
 export ASSISTIVE_UPSTREAM_REFERENCE=<hub>/projects/hri-assistive-sim/experiments/files/2026-12-09-card84-upstream-ref
 C=<hub>/projects/hri-assistive-sim/experiments/files/2026-12-10-card81-contact
-python tools/card81_contact_checks.py --out runs/<new> --only forces,replay,touch,probe,pairs \
+python tools/contact_checks.py --out runs/<new> --only forces,replay,touch,probe,pairs \
     --upstream $C/upstream-r3,$C/upstream --variant default,stock,imp0.99,nomulticcd,rkv20,hkv20,rkv20+hkv20
 ```
 
@@ -331,7 +331,7 @@ upstream side, with the exact commands, is in the hub folder's `README.md`.
 ## 7. The joint clamp under contact
 
 On fork `main` `56f43c5` (card #81 run 2 and card #85 run 4 merged) one test failed:
-`tests/mujoco/test_upstream_physics.py::test_clamped_arm_under_gravity_sinks_and_never_rises[0.6]`.
+`tests/mujoco/envs/test_upstream_physics.py::test_clamped_arm_under_gravity_sinks_and_never_rises[0.6]`.
 * The hand rose 11.5 mm above its start against the test's 10 mm bound; with friction 1.0 it rises 2.9 mm.
 * Card #85 fixed the test on `main` (`fd7b02d`): it now switches contacts off and checks the clamp
   alone, and it passes.

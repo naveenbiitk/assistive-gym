@@ -29,5 +29,5 @@ made them are in that folder's parent (`upstream_human_dump.py`, `compact_draws.
 | `bed_settle.jsonl` | `b35f807db41984a362657230ccd7c6f3975c1e71d00eb12e0835668677ae4e0e` |
 | `tremor_upstream.csv` | `e14d9963a5b89bece546d621c4837c52e036b28dde116e56827ce9c2775515bd` |
 
-Do not edit (`test_reference_files_match_their_checksums` in `tests/mujoco/test_human_model.py`
+Do not edit (`test_reference_files_match_their_checksums` in `tests/mujoco/agents/test_human_model.py`
 checks the table).

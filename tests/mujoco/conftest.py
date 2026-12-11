@@ -12,9 +12,31 @@ if REPO not in sys.path:
 
 mujoco = pytest.importorskip('mujoco')
 
-from assistive_mujoco.tasks.scratch_itch import ScratchItchJacoEnv  # noqa: E402
+from assistive_mujoco.envs.scratch_itch_envs import ScratchItchJacoEnv  # noqa: E402
 
 ENV_ID = 'assistive_mujoco/ScratchItchJaco-v0'
+
+# upstream fb799c3 env.py: AssistiveEnv(time_step=0.02, frame_skip=5, gravity=-9.81) (card #85)
+EXPECTED_DT = 0.02
+EXPECTED_SUBSTEPS = 5
+EXPECTED_GRAVITY = np.array([0.0, 0.0, -9.81])
+
+# Joint-limit criterion for the robot (card #67 review, finding 4; planner's decision on the card):
+# the joint targets the env commands stay within the joint limits exactly; the measured joint
+# angles stay within JOINT_LIMIT_TOL of them, because MuJoCo's joint limits are soft constraints (a
+# joint pushed against its limit by the servo can pass it slightly before the constraint stops it).
+# Upstream does not clamp the robot's joints. The human's live joints are clamped after every
+# substep only with a tremor, as upstream does (card #85 runs 4-5; test_upstream_physics.py).
+JOINT_LIMIT_TOL = 0.02  # rad
+
+
+def _assert_settings(env):
+    opt = env.sim.model.opt
+    assert opt.timestep == EXPECTED_DT
+    np.testing.assert_array_equal(opt.gravity, EXPECTED_GRAVITY)
+    assert opt.integrator == mujoco.mjtIntegrator.mjINT_IMPLICITFAST
+    assert env.sim.n_substeps == EXPECTED_SUBSTEPS
+    assert abs(env.control_dt - 0.1) < 1e-12  # the reference's 0.02 s x 5 frames
 
 
 @pytest.fixture
