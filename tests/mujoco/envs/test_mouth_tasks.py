@@ -496,10 +496,10 @@ def _assert_observation(obs, ref, quats, tol):
 @pytest.mark.parametrize('robot', ROBOTS)
 def test_observation_matches_upstream_at_its_reset_state(envs, task, robot):
     """From upstream's draws, robot base and joints: its observation, mouth target and tool pose.
-    Seeds 0 to 4 of upstream's recording hold both genders, a tremor and scaled limits."""
+    Upstream's seeds 0 and 1 are a woman and a man; 3 has a tremor and 4 scaled limits (Jaco)."""
     env = envs(task, robot)
     tol = 5e-3 if robot == 'Stretch' else 5e-4                # the Stretch's links differ by up to 2.5 mm
-    for seed in (0, 1, 3, 4):
+    for seed in (0, 1, 3, 4) if robot == 'Jaco' else (0, 1):
         r = _resets()[task.lower(), robot, seed]
         u = replay_reset(env, r)
         obs = u._get_obs()

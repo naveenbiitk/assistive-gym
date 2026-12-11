@@ -119,7 +119,7 @@ class AssistiveMujocoEnv(gym.Env):
         self.action_space = spaces.Box(low=-1.0, high=1.0, shape=(self.action_robot_len,), dtype=np.float32)
         self.observation_space = spaces.Box(low=-1e9, high=1e9, shape=(obs_robot_len,), dtype=np.float32)
 
-        self._sims: Dict[tuple, Simulator] = {}
+        self._sims: Dict[object, Simulator] = {}   # by gender, or (gender, model variant)
         self.sim: Optional[Simulator] = None
         self.ik = None  # a task's IK solver; it refers to the current simulator's model and data
         self._servo_unit = None
@@ -148,10 +148,11 @@ class AssistiveMujocoEnv(gym.Env):
     def _simulator(self, gender: str, variant: Optional[str] = None) -> Simulator:
         if self._closed:
             raise RuntimeError('environment is closed')
-        if (gender, variant) not in self._sims:
+        key = gender if variant is None else (gender, variant)
+        if key not in self._sims:
             model = copy.deepcopy(self.compiled_model(gender, variant))
-            self._sims[gender, variant] = Simulator(model, self.time_step, (0.0, 0.0, self.gravity), self.n_substeps)
-        return self._sims[gender, variant]
+            self._sims[key] = Simulator(model, self.time_step, (0.0, 0.0, self.gravity), self.n_substeps)
+        return self._sims[key]
 
     @property
     def control_dt(self) -> float:
