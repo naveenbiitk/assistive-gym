@@ -24,6 +24,7 @@ dict of observations (RLlib's multi-agent form). Here ``action_space`` is upstre
 actions then the person's four, in one Box (``step`` also takes the dict), the observation is a
 ``Dict`` space with the same two keys, and the reward, which upstream gives to both, is one float.
 """
+from contextlib import nullcontext
 from typing import Optional
 
 import numpy as np
@@ -62,6 +63,7 @@ class MouthTaskEnv(AssistiveMujocoEnv):
     SPILL_PENALTY: float
     EE_TARGET: tuple                      # start position of the end effector, +-5 cm
     SETTLE_STEPS: int                     # control steps of the particles' settle in reset
+    SETTLE_TIME_STEP: Optional[float] = None   # physics step of that settle alone (s); None: the task's
 
     def __init__(self, **kwargs):
         robot = self.make_robot()
@@ -211,8 +213,7 @@ class MouthTaskEnv(AssistiveMujocoEnv):
         tool_pos = self.sim.site_pose(self.tool_tip_site)[0]
         self.particles.place(self.particle_positions(tool_pos))
         self.sim.forward()
-        for _ in range(self.SETTLE_STEPS):
-            self.sim.step()
+        self.settle_particles()
         self.particles_in_play = list(range(self.particles.count))
         self.particles_active = list(range(self.particles.count))
         self.update_targets()
@@ -221,6 +222,18 @@ class MouthTaskEnv(AssistiveMujocoEnv):
         info = self.reset_info(draws)
         info['particles'] = self.particles.count
         return obs, info
+
+    def settle_particles(self):
+        """Upstream's settle at reset: ``SETTLE_STEPS`` control steps with the motors holding. With
+        ``SETTLE_TIME_STEP`` these steps alone use that physics step, with the particles' contacts as
+        stiff as it allows."""
+        fine = self.SETTLE_TIME_STEP
+        with self.sim.finer_physics(fine) if fine else nullcontext():
+            with self.particles.stiffness(fine) if fine else nullcontext():
+                for _ in range(self.SETTLE_STEPS):
+                    self.sim.step()
+        if fine:
+            self.sim.forward()            # contacts and forces again with the task's settings
 
     def place_task_objects(self, draws: dict):
         """Hook: objects placed after the robot (Feeding's bowl)."""

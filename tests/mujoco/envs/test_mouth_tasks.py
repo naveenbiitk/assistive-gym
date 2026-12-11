@@ -16,6 +16,7 @@ from gymnasium.utils.env_checker import check_env
 
 import mujoco
 import assistive_mujoco
+from assistive_mujoco.core.sim import PhysicsSettingsError
 from assistive_mujoco.core.transforms import euler_from_quat, multiply_transforms, xyzw_to_wxyz
 
 from conftest import JOINT_LIMIT_TOL, REPO
@@ -301,6 +302,24 @@ def test_particles_stay_in_the_tool(envs, task):
             assert not any(u.far_from_tool(k, positions[k], 0.01) for k in range(count)), seed
         else:                                                  # water: inside the cup
             assert u.in_tool(positions).all(), seed
+
+
+@pytest.mark.parametrize('robot', ROBOTS)
+def test_reset_leaves_all_food_on_the_spoon(envs, robot):
+    """Upstream holds all 8 pieces after reset with every robot. With the task's 0.01 s step in the
+    settle too, the PR2 and the Stretch each lost one on seeds 2 and 4."""
+    env = envs('Feeding', robot)
+    u = env.unwrapped
+    for seed in (2, 4):
+        env.reset(seed=seed)
+        positions = u.particles.positions()
+        assert not any(u.far_from_tool(k, positions[k], 0.01) for k in range(8)), (robot, seed)
+        # the finer settle is over: the task's step and contacts again
+        assert u.sim.model.opt.timestep == 0.01 and u.sim.n_substeps == 10
+        np.testing.assert_allclose(u.sim.model.geom_solref[u.particles.geoms, 0], 0.02)
+    with pytest.raises(PhysicsSettingsError):                 # not a whole number of steps
+        with u.sim.finer_physics(0.003):
+            pass
 
 
 @pytest.mark.parametrize('task', TASKS)

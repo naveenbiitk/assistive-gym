@@ -8,6 +8,7 @@ object and the unit tests read them back from the model.
 
 A GPU backend (MJX, Warp) can later implement the same small interface.
 """
+from contextlib import contextmanager
 from typing import Callable, Iterable, List, Optional, Sequence, Tuple
 
 import numpy as np
@@ -65,6 +66,22 @@ class Simulator:
     def apply_settings(self):
         self.model.opt.timestep = self.timestep
         self.model.opt.gravity[:] = self.gravity
+
+    @contextmanager
+    def finer_physics(self, timestep: float):
+        """Within the block :meth:`step` covers the same control step with physics steps of
+        ``timestep`` (card #70: the particles' settle in reset)."""
+        coarse, substeps, control_dt = self.timestep, self.n_substeps, self.control_dt
+        fine = int(round(control_dt / timestep))
+        if timestep > coarse or abs(fine * timestep - control_dt) > 1e-9:
+            raise PhysicsSettingsError('a physics step of %r does not fit %d steps of %r' % (timestep, substeps, coarse))
+        self.timestep, self.n_substeps = float(timestep), fine
+        self.apply_settings()
+        try:
+            yield
+        finally:
+            self.timestep, self.n_substeps = coarse, substeps
+            self.apply_settings()
 
     def check_settings(self):
         if self.model.opt.timestep != self.timestep or not np.array_equal(self.model.opt.gravity, self.gravity):

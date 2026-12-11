@@ -11,12 +11,13 @@ the particle's ``solref``, ``solimp``, friction and ``condim`` (:meth:`Particles
 
 Food is a free body with upstream's friction (0.25 against the spoon, the person and the other
 pieces). **A drop of water keeps that friction but does not turn** (``rotates=False``): three
-translation joints instead of a free joint, because 64 turning drops make Drinking about 3
+translation joints instead of a free joint, because 64 turning drops make Drinking 2 to 4
 times slower. A turning sphere can roll where one that cannot has to overcome friction, so this is
 a departure (card #70). ``frictionless=True`` (``condim`` 1) is faster still, but water then
 leaves the cup far more readily when it is moved fast; no task uses it.
 ``tools/particle_checks.py --only speed,paired --water rolling|frictionless`` measures both.
 """
+from contextlib import contextmanager
 from typing import Sequence
 
 import numpy as np
@@ -71,6 +72,18 @@ class Particles(Agent):
             model.geom_solimp[g] = contact.SOLIMP
             model.geom_friction[g] = contact.FRICTION
             model.geom_condim[g] = 1 if self.frictionless else 3
+
+    @contextmanager
+    def stiffness(self, timestep: float):
+        """Within the block the particles' contacts are as stiff as a physics step of ``timestep``
+        allows (``solref`` 2 steps)."""
+        solref = self.sim.model.geom_solref
+        before = solref[self.geoms].copy()
+        solref[self.geoms, 0] = 2.0 * timestep
+        try:
+            yield
+        finally:
+            solref[self.geoms] = before
 
     def bind(self, sim):
         super().bind(sim)

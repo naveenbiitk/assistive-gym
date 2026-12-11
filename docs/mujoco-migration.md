@@ -958,9 +958,13 @@ water inside the cup is neither), success at 75 % of the particles, 200 steps, t
 
 **Differences, with the reason.**
 
-1. **Feeding's physics step is 0.01 s, upstream's 0.02 s.** At 0.02 s a piece of food left the
-   spoon during reset on most seeds. The motors' rate and force and the 0.1 s control step are
-   upstream's.
+1. **Feeding's physics step is 0.01 s, upstream's 0.02 s, and 0.0025 s in the settle at reset.**
+   At 0.02 s a piece of food left the spoon during reset on most seeds. At 0.01 s it still did with
+   the PR2 and the Stretch (one piece, 8 of 10 seeds for the PR2 and 8 of 80 pieces for the
+   Stretch), where upstream keeps all 8: MuJoCo's soft contacts let the landing stack spread. So the
+   0.5 s settle alone runs at 0.0025 s with the food's `solref` at 2 such steps
+   (`Simulator.finer_physics`, `Particles.stiffness`); no piece was lost over 10 seeds with any of
+   the six robots. The motors' rate and force and the 0.1 s control step are upstream's.
 2. **Drinking's `numSubSteps=4` is emulated, not only reproduced as a smaller step.** Probes on
    upstream's engine (hub `experiments/files/2026-12-10-card70-upstream-ref/bullet_probes.json`):
    with four sub-steps a position motor acts with four times the rate and may use four times its
@@ -985,8 +989,42 @@ water inside the cup is neither), success at 75 % of the particles, 200 steps, t
 8. **Spills** are tested by centre distance first, then `mj_geomDistance`: the same 10 cm rule.
 9. **Elliptic friction cone** in these two tasks (ScratchItch keeps the pyramidal one). With the
    pyramidal cone a sliding contact also pushes along its normal: the cup's convex parts squeezed
-   the person's forearm from above and below, and food and water were lost more readily than
-   upstream's.
+   the person's forearm from above and below (true force peak 4903 N with the Stretch, 367 N with
+   the elliptic cone), and more food and water were lost. The price is Feeding's speed (177 to
+   143 steps/s).
+10. **The Stretch loses food and water faster than upstream's** (table below). Under random
+    actions its base tilts up to 2.2 degrees, upstream's 0.39 (Drinking, seed 0); a stiffer floor
+    contact halves the mean tilt but keeps no more water. The cause is not established.
 
-TBD-CHECKS
+### Checks
+
+Fork `7c85d51`, MuJoCo 3.17.0, jetson CPU with another training job beside (load about 5). Files in
+the hub, `projects/hri-assistive-sim/experiments/files/`: `2026-12-10-card70-port-checks/` and
+`2026-12-10-card70-probes/`.
+
+- **Counts.** Particles placed at the mouth, spilled, on the face, and untouched give the same
+  reward, hits, successes and removals as upstream's own reward code.
+- **Reset states.** At upstream's reset states the mouth target agrees within 9e-8 m. Jaco, PR2,
+  Baxter, Sawyer and Panda: tool within 0.05 mm, observation within 1.3e-4. Stretch: tool within
+  0.6 mm (Feeding) and 2.5 mm (Drinking).
+- **Random actions and speed.** Particles still in play after 200 actions from upstream's reset
+  states (port / upstream, mean of seeds 0-4), and the port's env steps per second:
+
+| Robot | Food, of 8 | Water, of 64 | Feeding steps/s | Drinking steps/s |
+| --- | --- | --- | --- | --- |
+| Jaco | 4.0 / 4.6 | 64 / 64 | 160 | 12.6 |
+| PR2 | 4.4 / 4.0 | 64 / 64 | 114 | 12.1 |
+| Baxter | 3.4 / 3.4 | 64 / 64 | 116 | 12.0 |
+| Sawyer | 3.6 / 3.8 | 64 / 64 | 186 | 13.4 |
+| Stretch | 0.0 / 0.6 | 36.8 / 47.8 | 213 | 14.6 |
+| Panda | 1.8 / 3.2 | 64 / 64 | 125 | 13.2 |
+
+  Upstream's Jaco on the same machine: 85.8 (Feeding) and 13.7 (Drinking) steps/s. No run, in
+  either simulator, scored a success.
+- **Water that turns** (`--water rolling`): Jaco 2.9 and Stretch 6.5 steps/s, and the Stretch keeps
+  20.8 of 64. Frictionless water, measured before the elliptic cone, left it 2.0 of 64.
+- **Force on the person** stayed under 1000 N: the largest step-end reading in these runs was 147 N
+  (Stretch Feeding; upstream 52 N).
+- **Tests** (`tests/mujoco/envs/test_mouth_tasks.py` and the rest): 285 passed in 8 min 39 s in a
+  fresh checkout on the jetson.
 

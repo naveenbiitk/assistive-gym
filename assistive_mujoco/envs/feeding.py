@@ -6,7 +6,7 @@ Port of upstream Assistive Gym's ``envs/feeding.py`` (``fb799c3``). What Drinkin
 * tool: the spoon (``envs/agents/tool.py`` ``Spoon``); motor gains of robot and person 0.025;
 * scene: a table, and on it a bowl (a free body) placed after the robot, so the start-pose search
   ignores it; the table counts in the search;
-* food: 2 x 2 x 2 spheres above the spoon, settled for 0.5 s;
+* food: 2 x 2 x 2 spheres above the spoon, settled for 0.5 s (at a finer physics step);
 * reward: ``distance_weight * -|mouth - spoon| + action_weight * -|action| + food_reward_weight *
   (20 per piece eaten - 5 per piece spilled) + preferences``; weights from ``config.ini``;
 * success: at least ``task_success_threshold`` (0.75) of the food eaten.
@@ -33,6 +33,11 @@ class FeedingEnv(MouthTaskEnv):
     TIME_STEP = 0.01
     N_SUBSTEPS = 10
     MOTOR_GAIN = 0.025
+    # While the stack of food lands, MuJoCo's contacts at 0.01 s (solref 0.02 s) are soft enough for a
+    # piece to spread off the spoon: with the PR2 and the Stretch one often did, upstream keeps all 8.
+    # The settle alone is finer, with the food's contacts to match; no piece was lost over 10 seeds
+    # per robot.
+    SETTLE_TIME_STEP = 0.0025
     PARTICLE_KIND = 'food'
     PARTICLE_COUNT = 8
     MOUTH_REWARD = 20.0
