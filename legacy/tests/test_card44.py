@@ -1,6 +1,7 @@
 """Card #44 regression tests (Codex review, finding 1).
 
-Run: python -m pytest tests/test_card44.py (or python tests/test_card44.py).
+Run: python -m pytest -q legacy/tests/test_card44.py
+(or PYTHONPATH=$PWD:$PWD/legacy python legacy/tests/test_card44.py).
 """
 import warnings
 import numpy as np

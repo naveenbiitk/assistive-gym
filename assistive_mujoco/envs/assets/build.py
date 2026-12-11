@@ -648,8 +648,40 @@ GENERATED = (('jaco',) + tuple(ROBOT_URDFS) + ('wheelchair', 'scratcher', 'human
              + ('table', 'bowl', 'wiper', 'nightstand'))
 
 
+_NUMBER = re.compile(r'(-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)')
+ROUNDING = 1e-8   # relative to max(1, |value|): what the last digit may differ by between machines
+
+
+def number_difference(a: str, b: str):
+    """The largest difference, relative to max(1, |value|), between the numbers of two texts that are
+    otherwise identical; None if anything but a number differs."""
+    a, b = _NUMBER.split(a), _NUMBER.split(b)     # text, number, text, number, ..., text
+    if len(a) != len(b) or a[::2] != b[::2]:
+        return None
+    return max((abs(float(x) - float(y)) / max(1.0, abs(float(x))) for x, y in zip(a[1::2], b[1::2])), default=0.0)
+
+
+def _report_difference(built: str, committed: str, name: str) -> int:
+    """0 if the two files differ only in rounding, else 1; either way say what differs."""
+    if not name.endswith('.xml') or not (os.path.isfile(built) and os.path.isfile(committed)):
+        print('differs: %s' % name)
+        return 1
+    with open(built) as f, open(committed) as g:
+        a, b = f.read(), g.read()
+    largest = number_difference(a, b)
+    lines = [(x, y) for x, y in zip(a.splitlines(), b.splitlines()) if x != y]
+    same = largest is not None and largest <= ROUNDING
+    print('%s: %s (%d lines, largest number difference %s)' % ('rounding only' if same else 'differs', name,
+          len(lines), 'n/a: more than numbers differ' if largest is None else '%.1e' % largest))
+    for x, y in lines[:1 if same else 5]:
+        print('  built     %s\n  committed %s' % (x.strip(), y.strip()))
+    return 0 if same else 1
+
+
 def check(out_dir: str = HERE) -> int:
-    """Rebuild into a temporary folder and compare with the committed assets. Returns the number of differences."""
+    """Rebuild into a temporary folder and compare with the committed assets. Returns the number of differences.
+    The MJCF numbers computed from meshes differ in their last digits between machines, so XML files
+    that differ only by rounding (:data:`ROUNDING`) count as the same; everything else byte for byte."""
     tmp = tempfile.mkdtemp(prefix='assistive_mujoco_assets_')
     try:
         build_all(tmp)
@@ -664,8 +696,8 @@ def check(out_dir: str = HERE) -> int:
                         path = os.path.join(side, name)
                         if os.path.isdir(path) and not os.listdir(path):
                             continue   # git keeps no empty folder (the Sawyer has no mesh, card #68)
-                        print('differs: %s/%s' % (os.path.relpath(c.right, out_dir), name))
-                        diffs += 1
+                        rel = '%s/%s' % (os.path.relpath(c.right, out_dir), name)
+                        diffs += _report_difference(os.path.join(c.left, name), os.path.join(c.right, name), rel)
                 stack.extend(c.subdirs.values())
         return diffs
     finally:

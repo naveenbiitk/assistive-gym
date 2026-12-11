@@ -12,7 +12,7 @@ published work use upstream `Healthcare-Robotics/assistive-gym` `fb799c3`.
 | Here | What |
 | --- | --- |
 | `assistive_gym/` | the package; still imported as `assistive_gym` |
-| `tests/` | its tests: `python -m pytest -q legacy/tests` |
+| `tests/` | its tests: `python -m pytest -q legacy/tests` (install `.[pybullet,train,test]`) |
 | `examples/`, `trained_models/`, `Dockerfile` | upstream's, not maintained here |
 | `scripts/`, `screenshots/` | one-off debug scripts and screenshots that were in the repository root |
 
@@ -25,8 +25,13 @@ python -m assistive_gym --env FeedingJaco-v1                       # viewer, nee
 python -m assistive_gym.train_sb3 --config configs/ppo_scratchitch_jaco.yaml --seed 0 --out runs/<name>
 ```
 
-Python started outside the repository finds the package only after `pip install -e .`. An editable
-install made before the move points at the old folder: run `pip install -e .` again.
+`import assistive_gym` needs that install, also from inside the repository: the package is not in
+the root any more. (The trainer, the tests and the tools find it in `legacy/` by themselves.)
+
+**An existing clone or install.** After pulling the move, git leaves the old `assistive_gym/` folder
+behind with its `__pycache__`, and Python imports that empty folder instead of the package. Delete it
+(if you put SMPL-X model files in it, move them to `legacy/assistive_gym/envs/assets/smpl_models/`
+first), then run `pip install -e .` again.
 
 Below is the README that came with the package (upstream's), unchanged. Its install commands fetch
 upstream's repository, not this fork.

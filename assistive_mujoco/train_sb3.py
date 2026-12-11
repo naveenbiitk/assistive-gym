@@ -46,10 +46,13 @@ LEGACY_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file
 def register_envs(module_name=None):
     """Import the package that registers the config's env ids (config key ``env_module``). The
     PyBullet reference (``assistive_gym``, no pybullet import until gym.make) is taken from
-    ``legacy/`` when it is neither installed nor on the path."""
+    ``legacy/`` when it is neither installed nor on the path. A spec with no origin is a bare
+    folder of that name, such as a pull leaves behind with its ``__pycache__``: not the package."""
     name = module_name or DEFAULT_ENV_MODULE
-    if name == DEFAULT_ENV_MODULE and importlib.util.find_spec(name) is None:
-        sys.path.append(LEGACY_DIR)
+    if name == DEFAULT_ENV_MODULE:
+        spec = importlib.util.find_spec(name)
+        if spec is None or spec.origin is None:
+            sys.path.append(LEGACY_DIR)
     return importlib.import_module(name)
 
 ALGOS = ('ppo', 'sac')

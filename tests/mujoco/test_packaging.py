@@ -24,7 +24,7 @@ def test_reference_is_in_legacy():
     for path in ('__init__.py', 'config.ini', 'envs/arm_limits_model.py'):
         assert os.path.isfile(os.path.join(REFERENCE_DIR, path)), path
     assert os.path.isfile(os.path.join(REFERENCE_ASSETS, 'realistic_arm_limits_model.h5'))
-    assert not os.path.exists(os.path.join(REPO, 'assistive_gym'))
+    assert not os.path.isfile(os.path.join(REPO, 'assistive_gym', '__init__.py'))
 
 
 def test_root_has_no_scripts_or_images():
@@ -81,6 +81,18 @@ def test_reference_configs_find_the_package_from_a_checkout():
     assert res.stdout.strip().endswith(os.path.join('assistive_gym', '__init__.py')), res.stdout
 
 
+def test_reference_found_beside_a_leftover_folder(tmp_path):
+    """After a pull, assistive_gym/ stays with only __pycache__ in it and imports as an empty package."""
+    (tmp_path / 'assistive_gym' / '__pycache__').mkdir(parents=True)
+    res = run_python(
+        'import importlib.util\n'
+        'assert importlib.util.find_spec("assistive_gym").origin is None\n'
+        'from assistive_mujoco import train_sb3\n'
+        'print(train_sb3.register_envs(None).__file__)\n', [str(tmp_path), REPO])
+    assert res.returncode == 0, res.stderr[-3000:]
+    assert res.stdout.strip() == os.path.join(REFERENCE_DIR, '__init__.py'), res.stdout
+
+
 def test_asset_builder_reads_the_bad_xml_version(tmp_path):
     """The Sawyer URDF declares XML version "1", which newer expat rejects: the builder must not care."""
     from assistive_mujoco.envs.assets import build
@@ -90,3 +102,15 @@ def test_asset_builder_reads_the_bad_xml_version(tmp_path):
     with open(os.path.join(REFERENCE_ASSETS, 'sawyer', 'sawyer.urdf'), 'rb') as f:
         assert f.readline().strip() == b'<?xml version="1" ?>'   # what read_urdf is for
     assert build.read_urdf(os.path.join(REFERENCE_ASSETS, 'sawyer', 'sawyer.urdf')).tag == 'robot'
+
+
+def test_asset_check_tolerates_rounding_only():
+    from assistive_mujoco.envs.assets import build
+    a = '<body name="link_1" pos="0.1 -2.5e-05 300"/>'
+    assert build.number_difference(a, a) == 0.0
+    assert build.number_difference(a, a.replace('0.1 ', '0.10000000000000002 ')) < build.ROUNDING
+    assert build.number_difference(a, a.replace('0.1 ', '0.1000001 ')) > build.ROUNDING    # a real change
+    assert build.number_difference(a, a.replace('300', '300.001')) > build.ROUNDING
+    assert build.number_difference(a, a.replace('link_1', 'link_2')) > build.ROUNDING
+    assert build.number_difference(a, a.replace('pos', 'size')) is None
+    assert build.number_difference(a, a.replace(' 300', '')) is None

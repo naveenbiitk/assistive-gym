@@ -34,6 +34,41 @@ class _Toy(gym.Env):
         return np.array([value], np.float32), 0.0, False, False, {}
 
 
+class _OneBuffer(gym.Env):
+    """Writes every observation into one array and returns that array (card #60's aliasing case)."""
+
+    def __init__(self, reset_counts=False):
+        self.observation_space = gym.spaces.Box(-10, 10, (1,), np.float32)
+        self.action_space = gym.spaces.Box(-1, 1, (1,), np.float32)
+        self.buf = np.zeros(1, np.float32)
+        self.reset_counts, self.resets, self.steps = reset_counts, 0, 0
+
+    def reset(self, *, seed=None, options=None):
+        self.resets += 1
+        self.steps = 0
+        self.buf[:] = self.resets if self.reset_counts else 1.0
+        return self.buf, {}
+
+    def step(self, action):
+        self.steps += 1
+        self.buf[:] = 0.1 * self.steps
+        return self.buf, 0.0, False, False, {}
+
+
+class _RepeatReset(_Toy):
+    """The second reset raises, or returns another shape."""
+
+    def __init__(self, raises):
+        super().__init__()
+        self.raises = raises
+
+    def reset(self, *, seed=None, options=None):
+        obs, info = super().reset(seed=seed)
+        if self.resets > 1 and self.raises:
+            raise RuntimeError('repeat reset fails')
+        return (np.zeros(2, np.float32) if self.resets > 1 else obs), info
+
+
 TOYS = {'Card74Fine-v0': {}, 'Card74Outside-v0': {'outside': True}, 'Card74Unseeded-v0': {'unseeded': True},
         'Card74CarriesOver-v0': {'carries_over': True}}
 
@@ -57,6 +92,19 @@ def test_sweep_counts_api_space_seed_and_rollout_apart(tmp_path):
     with open(tmp_path / 'env_sweep.csv') as f:
         assert [r['rollout_repeatable'] for r in csv.DictReader(f)] == ['True', 'True', 'False', 'False']
     assert '4 pass the API check' in (tmp_path / 'env_sweep.md').read_text()
+
+
+@pytest.mark.parametrize('env_id, entry, kwargs, seed_ok, rollout_ok, error', [
+    ('Card74SameBuffer-v0', _OneBuffer, {}, True, True, ''),                   # reuse alone is not a fault
+    ('Card74BufferCounts-v0', _OneBuffer, {'reset_counts': True}, False, False, ''),
+    ('Card74OtherShape-v0', _RepeatReset, {'raises': False}, False, False, ''),
+    ('Card74RepeatRaises-v0', _RepeatReset, {'raises': True}, False, False, 'repeat reset fails'),
+])
+def test_sweep_is_not_fooled(env_id, entry, kwargs, seed_ok, rollout_ok, error):
+    gym.register(env_id, entry_point=entry, kwargs=kwargs)
+    r = env_sweep.check_one(env_id, 3, 0)
+    assert (r['api_ok'], r['seed_repeatable'], r['rollout_repeatable']) == (True, seed_ok, rollout_ok), r
+    assert (error in r['error']) if error else r['error'] == '', r
 
 
 @pytest.mark.parametrize('env_id', [ENV_ID, 'assistive_mujoco/FeedingJacoHuman-v0',

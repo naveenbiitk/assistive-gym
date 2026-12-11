@@ -29,7 +29,8 @@ pip install --index-url https://pypi.jetson-ai-lab.io/jp6/cu126 torch==2.8.0
 pip install -e ".[mujoco,train]" "numpy<2"
 ```
 
-An editable install made before the package moved to `legacy/` needs `pip install -e .` again.
+Updating a clone from before the PyBullet package moved to `legacy/`: see
+[legacy/README.md](legacy/README.md).
 
 ## Use
 
@@ -63,7 +64,7 @@ episode is 200 steps.
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | ScratchItch | yes | yes | yes | yes | yes | yes | Original physics. Jaco: arm response within 0.0028 rad; its peak forces on the person run higher. Other robots: kinematics compared, dynamics not |
 | BedBathing | yes | yes | yes | yes | yes | yes | Ported; differences listed in section 11 of the migration notes |
-| Feeding | yes, + Human | yes, + Human | yes, + Human | yes, + Human | yes, + Human | yes, + Human | Ported; reset observations match. Under random actions the Stretch loses food faster than the original's |
+| Feeding | yes, + Human | yes, + Human | yes, + Human | yes, + Human | yes, + Human | yes, + Human | Ported; reset observations match. Under random actions the Stretch and the Panda keep less food than the original's |
 | Drinking | yes, + Human | yes, + Human | yes, + Human | yes, + Human | yes, + Human | yes, + Human | Ported; reset observations match. Under random actions the Stretch loses water faster than the original's |
 | Dressing | yes | yes | yes | yes | yes | yes | A rebuild, not a physics port: the gown's left sleeve alone, as a MuJoCo flex. Forces are not comparable |
 | ArmManipulation | yes | yes | yes | yes | no | yes | Ported. The original's Stretch env fails at its first step, so it is left out |
@@ -84,7 +85,8 @@ python tools/env_sweep.py --out runs/sweep  # load, reset and step every env: AP
 ```
 
 The tests that compare with PyBullet need `pip install -e ".[pybullet]"` and are skipped without it.
-GitHub Actions runs `tests/mujoco` on Python 3.10 (with PyBullet) and 3.12 (without).
+GitHub Actions runs `tests/mujoco` on Python 3.10 (with PyBullet, and `legacy/tests` too) and 3.12
+(without).
 
 ## Layout
 

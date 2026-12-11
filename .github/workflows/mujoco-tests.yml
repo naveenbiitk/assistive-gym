@@ -39,9 +39,18 @@ jobs:
         run: |
           . "$RUNNER_TEMP/venv/bin/activate"
           pip install --only-binary=pybullet -e ".[pybullet]"
+      - name: The committed assets are what the builder writes
+        run: |
+          . "$RUNNER_TEMP/venv/bin/activate"
+          python -m assistive_mujoco.envs.assets.build --check
       - name: Tests
         run: |
           . "$RUNNER_TEMP/venv/bin/activate"
           pip install -e ".[mujoco,train,test]"
           pip list
           python -m pytest -q -rs tests/mujoco
+      - name: The PyBullet package's tests
+        if: matrix.python-version == '3.10'
+        run: |
+          . "$RUNNER_TEMP/venv/bin/activate"
+          python -m pytest -q -rs legacy/tests

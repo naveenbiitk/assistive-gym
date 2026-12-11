@@ -1,4 +1,5 @@
-"""Card #60 regression tests. Run: python -m pytest tests/test_card60.py (or python tests/test_card60.py)."""
+"""Card #60 regression tests. Run: python -m pytest -q legacy/tests/test_card60.py
+(or PYTHONPATH=$PWD:$PWD/legacy python legacy/tests/test_card60.py)."""
 import numpy as np
 import pybullet as p
 import gymnasium as gym
