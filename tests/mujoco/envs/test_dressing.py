@@ -148,7 +148,7 @@ def test_sleeve_after_the_settle(envs, first_base, robot):
                                atol=1e-6)
     held = sleeve.positions()[list(sleeve.held)] - d.mocap_pos[sleeve.anchor_mocap]
     np.testing.assert_allclose(held, sleeve.vertices[list(sleeve.held)] - sleeve.top, atol=5e-3)
-    assert np.abs(d.qvel[sleeve.dofadr]).max() < 1.0
+    assert dressing_checks.vertex_speed(u) < 1.0     # the largest Euclidean norm of a vertex's velocity
     assert dressing_checks.edge_stretch(u) < 0.2
     assert u.cloth_force_newtons < 1.0 and obs[-1] == pytest.approx(u.cloth_force_sum)
 
@@ -482,10 +482,14 @@ def test_stretch_seed_5_keeps_dragging_the_sleeve_across_the_thighs(envs, first_
     the bound: the forces must stay large enough that the bound is tested (above 100 N), and under it.
 
     It is also the negative case of the scripted test's arm check: in the 32 steps of this episode with
-    more than 100 N of cloth force the dressed arm has no contact with the sleeve, the force is the
-    thighs' (read from MuJoCo as in ``_cloth_contacts``), it reaches the observation and the penalty
-    (upstream's rule counts every part of the person), and the "only the arm's contacts" steps of
-    ``test_the_robot_can_pull_the_sleeve_onto_the_arm`` are none of them."""
+    more than 100 N of cloth force the dressed arm has no contact with the sleeve; the force is on the
+    rest of the person (read from MuJoCo as in ``_cloth_contacts``; the body of the largest substep
+    reading is the left thigh, hub ``regression_stretch5.txt``), it reaches the observation (upstream's
+    rule counts every part of the person; the penalty is checked in the scripted Jaco episodes and
+    ``test_a_contact_with_the_arm_changes_the_reward_by_its_force``, not in this episode), and the
+    "only the arm's contacts" steps of ``test_the_robot_can_pull_the_sleeve_onto_the_arm`` are none of
+    them. The values above are in the docstring and the hub files; the test asserts that both readings are
+    above 100 N and under the bound."""
     seen = []
     at_control_steps, over_substeps = _rollout(
         envs('Stretch'), 5, each_step=lambda u, obs, info: seen.append(
