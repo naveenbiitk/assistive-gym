@@ -109,11 +109,14 @@ which the tasks, tests and tools read. The same values are on the agents (`env.r
 
 ## Files over 500 lines
 
+Lines at fork `77847d5` (`wc -l`), with the count at the move (`ff154d3`) in brackets. Every other file in `envs/` is under 400 lines.
+
 | File | Why it is one file |
 | --- | --- |
-| `envs/env.py` (about 660) | One class, as upstream's `AssistiveEnv`. If it grows with the next tasks, the servo code (`set_servo_gains`, `refresh_servo_damping`) is the first candidate to move to `core/`. |
-| `envs/agents/robot.py` (about 600) | The base robot with all three placements (wheelchair IK, TOC base search, mobile base) that upstream's `Robot` also serves. |
-| `envs/assets/build.py` (about 680) | The one generator of every asset; the envs do not import it to run. |
+| `envs/env.py` (753; 589) | One class, as upstream's `AssistiveEnv` (509 lines in `legacy/assistive_gym/envs/env.py`). It grew with the hooks of the later tasks (cards #70 to #72) and with the review rounds of card #118 (the robot's and the person's names as views). If it grows further, the servo code (`set_servo_gains`, `refresh_servo_damping`) is the first candidate to move to `core/`. |
+| `envs/agents/robot.py` (614; 556) | The base robot with all three placements (wheelchair IK, TOC base search, mobile base) that upstream's `Robot` also serves. |
+| `envs/agents/human.py` (533; 488) | The person: draws, joint tables, impairments, the realistic arm limit, `Human` (a person in a robot task) and `HumanController` (a person who takes actions, about 260 lines). Upstream spreads this over `agents/human.py` (159 lines) and the human's branch of `AssistiveEnv.take_step`. If it grows, `HumanController` is the first candidate to move to `envs/agents/human_controller.py`. It crossed 500 lines after the move, with card #69's second review (`5012c21`: 493 to 528 lines; card #70 added 5 and round 3 of this card 5). |
+| `envs/assets/build.py` (733; 536) | The one generator of every asset; the envs do not import it to run. |
 
 ## Adding things
 
@@ -168,7 +171,8 @@ A robot with `arm='both'` has the right arm first in `joint_ids` and one `Hand` 
 
 1. `envs/agents/<robot>.py`: `@dataclass class <Name>(Robot)`, constants copied from upstream's
    `agents/<robot>.py`. `envs/agents/panda.py` is a short example. Annotate every field you
-   override: a dataclass ignores an assignment without an annotation.
+   override: a dataclass ignores an assignment without an annotation. A subclass that defines its own
+   `__post_init__` calls `super().__post_init__()` first (it builds `hands`, which the scene set-up reads).
 2. `envs/assets/build.py`: add the URDF, tool link and end-effector link to `ROBOT_URDFS` (and
    `ROBOT_RIGHT_ARMS` for two arms), then run `python -m assistive_mujoco.envs.assets.build`.
 3. `envs/<task>_envs.py`: one class per task. `__init__.py`: add the name to `ROBOTS`.
@@ -237,7 +241,9 @@ so `env.robot_base_id = 0` after a reset puts the observation in the world frame
 what `mobile_reach` measures. The first four exist after the first `reset`, as before (before it, reading them raises `AttributeError`);
 `REACH_STARTS` is 5 on a Stretch env from the start, also read on the class (`ScratchItchStretchEnv.REACH_STARTS`), as it was a class attribute. An env subclass that sets
 `REACH_STARTS` at class level (`REACH_STARTS = 0` leaves `mobile_reach` no start and an infinite error) decides the number of starts of its own `mobile_reach`, as before: the class's value
-replaces the view on that subclass, and `env.mobile_reach` hands the value it reads to `Stretch.mobile_reach(starts=...)`, a keyword of the robot's own method. The other
+replaces the view on that subclass, and `env.mobile_reach` lends the value it reads to the robot for that one call (the robot's `mobile_reach` reads
+`self.REACH_STARTS`) and gives the robot back as it was. The call is still `robot.mobile_reach(goal, ...)`, so a `Stretch` subclass whose override has
+no `starts` parameter works with and without a class-level value; `starts=` remains a keyword of `Stretch.mobile_reach` for a caller that wants it. The other
 ids the env keeps from its robot (`robot_joint_ids`, `robot_actuators`, `robot_qadr`, `robot_dofadr`, `robot_lower`, `robot_upper`,
 `robot_obs_qadr`, `lift_qadr`, `wheel_geoms`, `robot_geoms`, `robot_mount_geoms`, `robot_moving_geoms`) are still copies made at the reset:
 no public method of the env reads them through the robot, and the next `reset` sets them again.
@@ -258,7 +264,7 @@ nothing. As at `25cab20`, `env.human_actuators` does not exist before the first 
 (`env.servo_ids`) are resolved at reset: assigning `human_actuators` moves the person's writes, not those.
 
 Differences from `25cab20` that the round-5 probes found (a subclass or an assignment on the robot or the env class; `robot_reassign_wide.py`,
-`env_class_override_probe.py` in the hub record) and that are **not** restored, each with its reason:
+`env_class_override_probe.py` in the hub record) and Codex's round 6 (the last row), and that are **not** restored, each with its reason:
 
 | What | `25cab20` | Now | Why |
 | --- | --- | --- | --- |
@@ -269,6 +275,7 @@ Differences from `25cab20` that the round-5 probes found (a subclass or an assig
 | `TIME_STEP`, `N_SUBSTEPS` overridden at class level in an env subclass | no effect: the constructor's default came from the module constant | sets the physics step | card #70 (`dec9d0d`) made them class-level settings, which Feeding, Drinking and Dressing use; not a result of the reorganisation |
 | `ScratchItchJacoEnv.REACH_STARTS` | a class attribute that nothing read on the Jaco env | on an instance, `AttributeError` (the `Jaco` has no `REACH_STARTS`); on the class, the `_RobotField` view object | only the Stretch has `mobile_reach`; the name is the robot's field (round 4) |
 | `env.furniture` read on the env class | the string `'wheelchair'` | `None` (an instance holds the `Wheelchair` object, above) | `create_agents` sets `furniture` on the instance; the class attribute is `None` |
+| A `@dataclass` `Jaco` subclass with its own `__post_init__` that sets a field (`self.action_multiplier = 2.0`) and does not call the base one | resets and steps (the old `Jaco` had no `__post_init__` to call) | `AttributeError: ... no attribute 'hands'` at the reset | `Robot.__post_init__` builds `hands` (and checks `arm` and applies `right_arm`), and `bind()` reads it (card #71). Call `super().__post_init__()` first: the subclass then gives the observation and reward of `25cab20` (`round6-repro-*.txt`). Making `hands` lazy would reach into the dataclass set-up of every robot to rescue an override that sets a field the constructor already takes (`Jaco(action_multiplier=2.0)` does the same) |
 
 Private methods of the start-pose search moved to `Robot` too; overriding
 `env._robot_self_penetration` no longer changes the TOC search (override `Robot.self_penetration`).
