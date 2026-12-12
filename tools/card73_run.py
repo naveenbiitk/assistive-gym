@@ -1,12 +1,16 @@
 """Card #73: train, evaluate and describe the physics of ScratchItchJaco with one code path for both simulators.
 
     python tools/card73_run.py train   --config configs/card73_ppo_scratchitch_jaco_<sim>.yaml --seed 0 --out <new dir> [--timesteps N]
+                                       [--resume-from <run>/checkpoints/ppo_<steps>_steps.zip --part K] [--stop-after-updates N]
+    python tools/card73_run.py checkpoint <run folder>...     # newest usable checkpoint of the folders (prints its path)
     python tools/card73_run.py eval    --config <same> --out <new>.csv [--model <dir>/model.zip] [--policy deterministic|sampled|random]
     python tools/card73_run.py physics --config <same> --out <new>.json
 
 <sim> is ``mujoco`` (venv ``~/venvs/assistive-mj``) or ``upstream`` (``~/venvs/agym-upstream-sb3``). Run from any
 folder except the fork root, so that ``assistive_gym`` in the upstream venv is upstream's, not this fork's.
 Training is ``assistive_gym/train_sb3.py``; this file only sets the import paths and adds the card's evaluation.
+``--resume-from`` continues an interrupted run from a checkpoint as part K >= 1 (see that file's docstring); ``--timesteps``
+changes the total (and with it the learning-rate schedule), ``--stop-after-updates`` only stops early.
 """
 import argparse
 import csv
@@ -187,9 +191,13 @@ def physics(cfg, trainer, args):
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    p.add_argument('command', choices=('train', 'eval', 'physics'))
-    p.add_argument('--config', required=True)
-    p.add_argument('--out', required=True)
+    p.add_argument('command', choices=('train', 'eval', 'physics', 'checkpoint'))
+    p.add_argument('runs', nargs='*', help='checkpoint: run folders to look in')
+    p.add_argument('--config')
+    p.add_argument('--out')
+    p.add_argument('--resume-from', default=None, help='train: a checkpoint zip to continue (needs --part)')
+    p.add_argument('--part', type=int, default=0, help='train: part number of a continued run, 1 for the first continuation')
+    p.add_argument('--stop-after-updates', type=int, default=None, help='train: stop after N updates (a trial)')
     p.add_argument('--seed', type=int, default=0, help='train: run seed')
     p.add_argument('--timesteps', type=int, default=None, help='train: override total_timesteps (benchmark, preflight)')
     p.add_argument('--model', default=None)
@@ -197,11 +205,19 @@ def main(argv=None):
     p.add_argument('--episodes', type=int, default=100)
     p.add_argument('--first-seed', type=int, default=100000)
     args = p.parse_args(argv)
+    if args.command == 'checkpoint':  # prints the path, or nothing when no folder has a usable checkpoint
+        sys.path[:0] = [ROOT, os.path.join(ROOT, 'assistive_gym')]
+        import train_sb3
+        print(train_sb3.latest_checkpoint(args.runs) or '')
+        return
+    if not args.config or not args.out:
+        p.error('%s needs --config and --out' % args.command)
     cfg, trainer = setup(args.config)
     if args.command == 'train':
         if args.timesteps:
             cfg = dict(cfg, total_timesteps=args.timesteps)
-        trainer.train(cfg, args.seed, args.out)
+        trainer.train(cfg, args.seed, args.out, resume_from=args.resume_from, part=args.part,
+                      stop_after_updates=args.stop_after_updates)
     elif args.command == 'eval':
         evaluate(cfg, trainer, args)
     else:

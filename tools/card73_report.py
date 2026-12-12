@@ -11,6 +11,7 @@ Venv ~/venvs/assistive-mj.
 import argparse
 import csv
 import glob
+import json
 import os
 import sys
 
@@ -32,24 +33,65 @@ SEEDS = (0, 1, 2)
 FINAL_UPDATES = 10  # the paper ranks its seeds by the average reward over the last 10 policy updates
 
 
-def load_run(run):
-    """Episodes of one training run with the global env step at which each ended, and its settings."""
-    with open(os.path.join(run, 'config.yaml')) as f:
+def segments(run):
+    """The folders of one training run in order: <run>.part0, <run>.part1, ... (interrupted parts, kept whole), then
+    <run>, the part that finished. A run that was never interrupted is just [run]."""
+    parts = sorted(glob.glob(run + '.part[0-9]*'), key=lambda p: int(p.rsplit('.part', 1)[1]))
+    return [p for p in parts if os.path.isdir(p)] + [run]
+
+
+def start_step(folder):
+    """Global step at which a part began: 0, or the step counter restored from its checkpoint (resume.json)."""
+    path = os.path.join(folder, 'resume.json')
+    if os.path.isfile(path):
+        with open(path) as f:
+            return int(json.load(f)['steps'])
+    return 0
+
+
+def load_part(folder):
+    """One part's episodes with the global env step at which each ended, and its progress rows."""
+    with open(os.path.join(folder, 'config.yaml')) as f:
         cfg = yaml.safe_load(f)
     n_envs = int(cfg['n_envs'])
-    rollout = n_envs * int(cfg['algo_kwargs']['n_steps'])
+    start = start_step(folder)
     frames = []
-    for path in sorted(glob.glob(os.path.join(run, 'monitor', '*.monitor.csv'))):
+    for path in sorted(glob.glob(os.path.join(folder, 'monitor', '*.monitor.csv'))):
         d = pd.read_csv(path, skiprows=1)
-        d['step'] = d['l'].cumsum() * n_envs  # the workers step together
+        d['step'] = start + d['l'].cumsum() * n_envs  # the workers step together
         frames.append(d)
     if len(frames) != n_envs:
-        sys.exit('%s: %d monitor files for %d workers' % (run, len(frames), n_envs))
-    episodes = pd.concat(frames, ignore_index=True)
-    progress = pd.read_csv(os.path.join(run, 'progress.csv'))
-    last = progress.iloc[-1]
-    return {'episodes': episodes, 'rollout': rollout, 'steps': int(last['time/total_timesteps']),
-            'seconds': float(last['time/time_elapsed'])}
+        sys.exit('%s: %d monitor files for %d workers' % (folder, len(frames), n_envs))
+    return {'cfg': cfg, 'start': start, 'rollout': n_envs * int(cfg['algo_kwargs']['n_steps']),
+            'episodes': pd.concat(frames, ignore_index=True), 'progress': pd.read_csv(os.path.join(folder, 'progress.csv'))}
+
+
+def load_run(run):
+    """Episodes of one training run (all its parts, each cut where a later part took over) with the global env step at
+    which each ended, its settings, and, for an interrupted run, the consistency data: the episodes the interrupted part
+    went on to run beyond the point where the next part resumed, beside the next part's over the same steps."""
+    parts = [load_part(f) for f in segments(run)]
+    kept, consistency, seconds = [], [], 0.0
+    for i, part in enumerate(parts):
+        limit = min([q['start'] for q in parts[i + 1:]], default=None)   # a later part restarts from this step
+        ep, prog = part['episodes'], part['progress']
+        if limit is not None:
+            beyond = ep[ep['step'] > limit]
+            ep = ep[ep['step'] <= limit]
+            prog = prog[prog['time/total_timesteps'] <= limit]
+            if len(beyond):
+                last = int(beyond['step'].max())
+                again = pd.concat([q['episodes'] for q in parts[i + 1:]])
+                again = again[(again['step'] > limit) & (again['step'] <= last)]
+                consistency.append({'from_step': limit, 'to_step': last, 'interrupted': beyond, 'resumed': again})
+        kept.append(ep)
+        if len(prog):
+            seconds += float(prog['time/time_elapsed'].iloc[-1])
+    last = parts[-1]['progress'].iloc[-1]
+    steps = int(last['time/total_timesteps'])
+    return {'episodes': pd.concat(kept, ignore_index=True), 'rollout': parts[-1]['rollout'], 'steps': steps,
+            'seconds': seconds, 'starts': [q['start'] for q in parts], 'consistency': consistency,
+            'steps_per_s_note': 'continued run: seconds are summed over the parts' if len(parts) > 1 else ''}
 
 
 def load_eval(path):
@@ -78,6 +120,7 @@ def main(argv=None):
     p.add_argument('--out', required=True)
     a = p.parse_args(argv)
     os.makedirs(a.out)
+    a_out = a.out
     paper_reward, paper_success = paper_numbers(a.paper_csv)
 
     runs, missing = {}, []
@@ -181,6 +224,37 @@ def main(argv=None):
             continue
         lines.append('| %s | %.1f | %.0f | %.2f | %.3f | %.2f |' % (
             LABEL[s], e['return'], e['success_pct'], e['scratches'], e['mean_force_N'], e['peak_force_N']))
+    # a continued run: the span the interrupted part had already run, as the interrupted and as the continued part saw it
+    consistency = []
+    for (sim, seed), r in runs.items():
+        for c in r['consistency']:
+            first, again = c['interrupted'], c['resumed']
+            row = {'sim': sim, 'seed': seed, 'from_step': c['from_step'], 'to_step': c['to_step']}
+            for name, d in (('interrupted', first), ('continued', again)):
+                row.update({name + '_episodes': len(d), name + '_return': d['r'].mean(), name + '_return_sd': d['r'].std(ddof=1),
+                            name + '_success_pct': 100 * d['task_success'].mean()})
+            row['return_diff'] = row['continued_return'] - row['interrupted_return']
+            row['return_diff_se'] = float(np.sqrt(row['interrupted_return_sd'] ** 2 / len(first) + row['continued_return_sd'] ** 2 / len(again)))
+            consistency.append(row)
+    if consistency:
+        consistency = pd.DataFrame(consistency)
+        consistency.to_csv(os.path.join(a_out, 'consistency.csv'), index=False, float_format='%.4f')
+        lines += ['', '## Continued runs: the same steps seen twice', '',
+                  'Each interrupted part kept training for a while after its last checkpoint; the continued part then covered '
+                  'those steps again from the checkpoint. Training episodes, sampled actions, return per episode; '
+                  'difference = continued - interrupted, with its standard error (Welch). Descriptive: different env streams.', '',
+                  '| sim | seed | steps | episodes (interrupted / continued) | return, interrupted | return, continued | '
+                  'difference ± SE | success %, interrupted | success %, continued |',
+                  '| --- | --- | --- | --- | --- | --- | --- | --- | --- |']
+        for _, c in consistency.iterrows():
+            lines.append('| %s | %d | %s to %s | %d / %d | %.1f | %.1f | %+.1f ± %.1f | %.1f | %.1f |' % (
+                c['sim'], c['seed'], '{:,}'.format(int(c['from_step'])), '{:,}'.format(int(c['to_step'])),
+                c['interrupted_episodes'], c['continued_episodes'], c['interrupted_return'], c['continued_return'],
+                c['return_diff'], c['return_diff_se'], c['interrupted_success_pct'], c['continued_success_pct']))
+    resumed = {(sim, seed): r['starts'][1:] for (sim, seed), r in runs.items() if len(r['starts']) > 1}
+    if resumed:
+        lines += ['', 'Resumed from a checkpoint at step: ' + '; '.join(
+            '%s seed %d: %s' % (sim, seed, ', '.join('{:,}'.format(x) for x in v)) for (sim, seed), v in sorted(resumed.items())) + '.']
     lines += ['', 'Missing: ' + ('; '.join(missing) if missing else 'nothing') + '.']
     with open(os.path.join(a.out, 'table.md'), 'w') as f:
         f.write('\n'.join(lines) + '\n')
@@ -215,7 +289,14 @@ def main(argv=None):
             axes[1].plot([end * offset] * len(d), d[key], MARKER[sim], color=COLOR[sim], markerfacecolor='none',
                          markersize=4, linestyle='none')
     axes[1].set_ylim(-3, 103)
-    axes[1].text(0.98, 0.97, 'lines: training episodes (sampled actions)\nopen markers, right: final policies on\nheld-out seeds (mean action)',
+    note = 'lines: training episodes (sampled actions)\nopen markers, right: final policies on\nheld-out seeds (mean action)'
+    for sim in SIMS:  # where an interrupted run went on from a checkpoint
+        for x in sorted({x for (s_, _), v in resumed.items() if s_ == sim for x in v}):
+            for ax in axes:
+                ax.axvline(x / 1e6, color=COLOR[sim], linestyle=':', linewidth=0.7, alpha=0.6)
+    if resumed:
+        note += '\nthin vertical lines: runs resumed from a checkpoint'
+    axes[1].text(0.98, 0.97, note,
                  transform=axes[1].transAxes, ha='right', va='top', fontsize=6.5, color='0.25')
     for ax in axes:
         ax.set_xlim(0, end * 1.08)
