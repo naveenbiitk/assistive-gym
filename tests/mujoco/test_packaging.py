@@ -111,7 +111,7 @@ def test_asset_check_tolerates_rounding_only():
     assert build.number_difference(a, a.replace('0.1 ', '0.10000000000000002 ')) < build.ROUNDING
     assert build.number_difference(a, a.replace('0.1 ', '0.1000001 ')) > build.ROUNDING    # a real change
     assert build.number_difference(a, a.replace('300', '300.001')) > build.ROUNDING
-    assert build.number_difference(a, a.replace('link_1', 'link_2')) > build.ROUNDING
+    assert build.number_difference(a, a.replace('link_1', 'link_2')) is None   # names match exactly
     assert build.number_difference(a, a.replace('pos', 'size')) is None
     assert build.number_difference(a, a.replace(' 300', '')) is None
     # what x86 and aarch64 differ by: a default pose written on one and left out on the other
@@ -122,3 +122,14 @@ def test_asset_check_tolerates_rounding_only():
         moved = bare.replace('size="1"', other + ' size="1"')
         assert build.number_difference(build.without_default_poses(moved), build.without_default_poses(geom)) is None
     assert build.without_default_poses('<body pos="0 0 0">') == '<body pos="0 0 0">'   # geoms only
+
+
+def test_asset_check_compares_names_exactly():
+    """Card #74 review: mesh_01.obj and mesh_1.obj are different names; a tolerance is for numbers only."""
+    from assistive_mujoco.envs.assets import build
+    a = '<geom mesh="mesh_01" file="meshes/mesh_01.obj" size="0.5 1"/>'
+    assert build.number_difference(a, a) == 0.0
+    assert build.number_difference(a, a.replace('mesh_01', 'mesh_1')) is None
+    assert build.number_difference(a, a.replace('mesh_01.obj', 'mesh_1.obj')) is None
+    assert build.number_difference(a, a.replace('"0.5 1"', '"0.50000000000000001 1"')) == 0.0
+    assert build.number_difference(a, a.replace('"0.5 1"', '"0.6 1"')) > build.ROUNDING
