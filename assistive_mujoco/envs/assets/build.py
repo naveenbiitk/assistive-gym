@@ -648,7 +648,9 @@ GENERATED = (('jaco',) + tuple(ROBOT_URDFS) + ('wheelchair', 'scratcher', 'human
              + ('table', 'bowl', 'wiper', 'nightstand'))
 
 
-_NUMBER = re.compile(r'(-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)')
+# A number is a whole whitespace- or quote-delimited token (an attribute value or one entry of a list of
+# them); digits inside a name or path (``mesh_01.obj``, ``link_1``) are text and must match exactly.
+_NUMBER = re.compile(r'(?<=["\s])(-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)(?=["\s])')
 ROUNDING = 1e-8   # relative to max(1, |value|): what the last digit may differ by between machines
 _GEOM = re.compile(r'<geom [^>]*>')
 _DEFAULT_POSE = re.compile(r' (?:pos="-?0 -?0 -?0"|quat="1 -?0 -?0 -?0")')
@@ -663,7 +665,7 @@ def without_default_poses(xml: str) -> str:
 
 def number_difference(a: str, b: str):
     """The largest difference, relative to max(1, |value|), between the numbers of two texts that are
-    otherwise identical; None if anything but a number differs."""
+    otherwise identical; None if anything but a number differs (names and paths must match exactly)."""
     a, b = _NUMBER.split(a), _NUMBER.split(b)     # text, number, text, number, ..., text
     if len(a) != len(b) or a[::2] != b[::2]:
         return None

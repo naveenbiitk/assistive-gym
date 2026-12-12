@@ -402,3 +402,21 @@ def test_forward_kinematics_matches_pybullet_in_the_scene(first_base_pose, name,
     finally:
         p.disconnect(cid)
         env.close()
+
+
+def test_jaco_keeps_its_pre_reorganisation_positional_constructor():
+    """Card #118 review: Jaco("jaco", "jaco/jaco.xml") worked before the move under Robot and must still work.
+    The old order is name, asset, prefix, base_body, ... (finger_joints, now gripper_joints, is the eighth)."""
+    from assistive_mujoco.envs.agents.jaco import Jaco
+    j = Jaco('jaco', 'jaco/jaco.xml')
+    assert (j.name, j.asset, j.arm) == ('jaco', 'jaco/jaco.xml', 'left')
+    assert Jaco('jaco', 'jaco/jaco.xml', 'r/', 'root2').prefix == 'r/'
+    assert Jaco('jaco', 'jaco/jaco.xml', 'r/', 'root2').base_body == 'root2'
+    fingers = ['f1', 'f2']
+    assert Jaco('a', 'b', 'c/', 'd', 'e', 'f', ['j'], fingers).gripper_joints == fingers
+    assert Jaco(finger_joints=fingers).gripper_joints == fingers          # the old keyword
+    assert Jaco(name='x').name == 'x' and Jaco().name == 'jaco'
+    with pytest.raises(TypeError):
+        Jaco('jaco', name='again')
+    with pytest.raises(TypeError):
+        Jaco(*range(27))

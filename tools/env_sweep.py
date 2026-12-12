@@ -142,11 +142,22 @@ def write_report(out_dir, rows, package, steps, seed):
     return n
 
 
+def positive_int(text):
+    """argparse type: an integer of at least 1 (zero steps would report a pass for an env that never stepped)."""
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError('%r is not an integer' % text)
+    if value < 1:
+        raise argparse.ArgumentTypeError('must be at least 1, got %d' % value)
+    return value
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument('--out', required=True)
     p.add_argument('--package', choices=PACKAGES, default=PACKAGES[0])
-    p.add_argument('--steps', type=int, default=10)
+    p.add_argument('--steps', type=positive_int, default=10, help='steps per env, at least 1')
     p.add_argument('--seed', type=int, default=0)
     p.add_argument('--one', default=None, help=argparse.SUPPRESS)
     args = p.parse_args()

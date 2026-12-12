@@ -24,7 +24,7 @@ import colorsys
 import importlib.util
 import os
 from dataclasses import dataclass
-from typing import Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 import mujoco
@@ -56,6 +56,9 @@ MOTOR_FORCE = 1.0
 PYBULLET_TIMESTEP = 0.02       # Bullet position gain is per physics step (see envs/env.py set_servo_gains)
 ACTION_MULTIPLIER = 0.05       # env.take_step's action_multiplier (a Human has no extra multiplier)
 FRAME_SKIP = 5
+
+# the joints the realistic arm limit reads, per side (upstream ``enforce_realistic_joint_limits``)
+ARM_JOINT_PATTERNS = ('j_%s_shoulder_x', 'j_%s_shoulder_y', 'j_%s_shoulder_z', 'j_%s_elbow')
 
 ARM_LIMITS_MODEL_FILE = os.path.join(REFERENCE_DIR, 'envs', 'arm_limits_model.py')
 ARM_LIMITS_WEIGHTS = os.path.join(os.path.dirname(ARM_LIMITS_MODEL_FILE), 'assets', 'realistic_arm_limits_model.h5')
@@ -214,7 +217,9 @@ class HumanController:
       ``reactive_force x strength``), or, without a reactive force, the joints are free (upstream
       disables the motors);
     * a controllable human with a shoulder among its controllable joints also gets
-      ``enforce_realistic_joint_limits`` after every substep (after the clamp, as upstream).
+      ``enforce_realistic_joint_limits`` after every substep (after the clamp, as upstream). The
+      classifier reads that arm's shoulder x, y, z and elbow; one that is not controllable is welded
+      and enters at its fixed angle (``reset(fixed_angles=...)``), as upstream reads a static joint.
     """
 
     POSITION = 'position'
@@ -244,20 +249,27 @@ class HumanController:
         self.qadr = model.jnt_qposadr[self.joint_ids].copy()
         self.dofadr = model.jnt_dofadr[self.joint_ids].copy()
         # the realistic arm limit acts on one arm: the right one if its shoulder is controllable
+        # (upstream ``enforce_realistic_joint_limits``). It classifies the arm's shoulder x, y, z and
+        # elbow, whichever of them are live; the others are welded at the pose and their angles come
+        # from ``reset(fixed_angles=...)`` (card #69 review 2: a shoulder-only selection is valid).
         self.arm_side = None
         if 'j_right_shoulder_x' in self.controllable_joints:
             self.arm_side = 'right'
         elif 'j_left_shoulder_x' in self.controllable_joints:
             self.arm_side = 'left'
+        self.arm_names: Tuple[str, ...] = ()
+        self.arm_live = np.zeros(0, dtype=bool)
+        self.arm_ids = np.zeros(0, dtype=int)       # the live ones among the four, in the order x, y, z, elbow
+        self.arm_qadr = np.zeros(0, dtype=int)
+        self.arm_dofadr = np.zeros(0, dtype=int)
         if self.arm_side is not None:
-            names = ['j_%s_shoulder_x', 'j_%s_shoulder_y', 'j_%s_shoulder_z', 'j_%s_elbow']
-            arm = [name2id(J, prefix + (n % self.arm_side)) for n in names]
-            if min(arm) < 0:
-                raise KeyError('the %s shoulder is controllable but its elbow or shoulder joints are not live'
-                               % self.arm_side)
-            self.arm_qadr = model.jnt_qposadr[arm].copy()
-            self.arm_dofadr = model.jnt_dofadr[arm].copy()
-            self.arm_ids = np.array(arm)
+            self.arm_names = tuple(n % self.arm_side for n in ARM_JOINT_PATTERNS)
+            all_ids = np.array([name2id(J, prefix + n) for n in self.arm_names], dtype=int)
+            self.arm_live = all_ids >= 0
+            self.arm_ids = all_ids[self.arm_live]
+            self.arm_qadr = model.jnt_qposadr[self.arm_ids].copy()
+            self.arm_dofadr = model.jnt_dofadr[self.arm_ids].copy()
+        self.fixed_angles: Dict[str, float] = {}
         self.sim = None
         self.draws: Optional[HumanDraws] = None
         self.in_agents = False
@@ -283,12 +295,19 @@ class HumanController:
 
     # ------------------------------------------------------------------ reset
     def reset(self, sim, draws: HumanDraws, start_angles: np.ndarray, reactive_force: Optional[float] = None,
-              reactive_gain: float = 0.05, motor_gain: float = MOTOR_GAIN, motor_force: float = MOTOR_FORCE):
+              reactive_gain: float = 0.05, motor_gain: float = MOTOR_GAIN, motor_force: float = MOTOR_FORCE,
+              fixed_angles: Optional[Mapping[str, float]] = None):
         """Set the live joints up after the task has posed the human (``qpos`` of the controllable
         joints = ``start_angles``, ranges already scaled by ``limit_scale``). ``start_angles`` is in the
         order of ``controllable_joints`` (``SeatedPoser`` returns its angles in the order of the live
         joints it was given). The joints' ranges in the model are upstream's
-        ``controllable_joint_lower_limits`` / ``upper_limits``."""
+        ``controllable_joint_lower_limits`` / ``upper_limits``.
+
+        ``fixed_angles`` (joint name without prefix, rad): the angles of the welded joints of this
+        episode, at least those of the arm the realistic limit classifies and that are not live. Upstream
+        reads every joint of that arm from Bullet, static ones too (``get_joint_angles``); here a welded
+        joint has no ``qpos``. Needed only by a controllable human whose arm is not entirely live, since
+        only then does the classifier run with a welded input (``KeyError`` at reset if one is missing)."""
         if sim.model is not self.model:
             raise ValueError('the simulator does not run the model this controller was made for')
         if self.control == self.TORQUE and self.controllable and draws.impairment == 'tremor':
@@ -328,7 +347,12 @@ class HumanController:
             d.ctrl[self.actuator_ids] = self.target_joint_angles
         self.arm_previous_valid_pose = {True: None, False: None}
         self.realistic_limit_resets = 0
+        self.fixed_angles = {k: float(v) for k, v in dict(fixed_angles or {}).items()}
         if self.controllable and self.arm_side is not None:
+            missing = [n for n, live in zip(self.arm_names, self.arm_live) if not live and n not in self.fixed_angles]
+            if missing:
+                raise KeyError('the realistic arm limit reads the welded joints %s: pass their angles as '
+                               'reset(fixed_angles={...})' % missing)
             self._hook = self.enforce_realistic_joint_limits
             sim.substep_hooks.append(self._hook)
         else:
@@ -381,14 +405,25 @@ class HumanController:
         d.ctrl[self.actuator_ids] = q
         return q
 
+    def arm_angles(self) -> np.ndarray:
+        """The four angles the realistic arm limit classifies (shoulder x, y, z, elbow of the limited
+        arm): live joints from ``qpos``, welded ones from ``fixed_angles``."""
+        q = np.empty(len(self.arm_names))
+        q[self.arm_live] = self.sim.data.qpos[self.arm_qadr]
+        for k, name in enumerate(self.arm_names):
+            if not self.arm_live[k]:
+                q[k] = self.fixed_angles[name]
+        return q
+
     def enforce_realistic_joint_limits(self) -> bool:
         """Upstream ``Human.enforce_realistic_joint_limits``: classify the arm's (shoulder x, y, z,
         elbow) with the realistic-limit model; remember a valid pose, and move an invalid one back to
         the last valid pose (angles clipped to the joint ranges, velocities 0, as upstream's
-        ``set_joint_angles``). Returns True when it moved the arm."""
+        ``set_joint_angles``). Welded joints of the arm enter the classifier at their fixed angles and
+        stay where they are. Returns True when it moved the arm."""
         d = self.sim.data
         right = self.arm_side == 'right'
-        q = d.qpos[self.arm_qadr].copy()
+        q = self.arm_angles()
         valid = arm_pose_valid(q[0], q[1], q[2], q[3], right)
         if valid:
             self.arm_previous_valid_pose[right] = q
@@ -397,7 +432,7 @@ class HumanController:
         if prev is None:
             return False
         rng = self.sim.model.jnt_range[self.arm_ids]
-        d.qpos[self.arm_qadr] = np.clip(prev, rng[:, 0], rng[:, 1])
+        d.qpos[self.arm_qadr] = np.clip(prev[self.arm_live], rng[:, 0], rng[:, 1])
         d.qvel[self.arm_dofadr] = 0.0
         self.realistic_limit_resets += 1
         return True
