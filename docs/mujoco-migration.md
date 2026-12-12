@@ -1191,7 +1191,7 @@ hub's record, `experiments/2026-12-11-card71-bed-tasks.md`. Files in the hub,
   Output: hub `experiments/files/2026-12-12-card71-review1/`.
   * **ArmManipulation, arm poses** (17 poses from far to near the target, seeds 20-21): Jaco and PR2
     agree on both seeds, Baxter and Sawyer on seed 21: the distance to the target within 2.6 cm of
-    upstream's, the reward within 0.055 from the third pose on (0.222 at most in the first two,
+    upstream's, the reward within 0.055 from the fourth pose on (0.222 at most in the first three,
     while the arm is still moving), `task_success` equal to upstream's everywhere but within 2.5 cm of
     the -0.7 threshold (one pose, PR2 seed 21 at -0.692, differs). The poses cross the threshold, so
     both outcomes are exercised through `step()`. **Baxter and Sawyer on seed 20 do not agree**
