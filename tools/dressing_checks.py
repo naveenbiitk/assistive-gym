@@ -39,9 +39,11 @@ from assistive_mujoco.envs.agents.sleeve import Sleeve  # noqa: E402
 from assistive_mujoco.envs.human_params import human_params  # noqa: E402
 
 ROBOTS = ('Jaco', 'PR2', 'Baxter', 'Sawyer', 'Stretch', 'Panda')
-# N, the cloth force on the person (over physics substeps) that a random 200-step episode must stay under.
-# A blow-up detector, not a safe force: nothing in the design limits the force. Fixed in the commit that
-# adds this constant, before the independent sweep of INDEPENDENT_SEEDS was run (card #72, review round 1).
+# N: the cloth force on the person, read over the physics substeps, that a random 200-step episode must stay
+# under. A blow-up detector, not a safe force: nothing in the design limits the force. Chosen after the
+# episodes of seeds 0-9 (largest 143.46 N over substeps; the test stream's Stretch seed 5: 212.18 N at
+# control steps, 219.63 N over substeps), and fixed on 2026-12-12 before the independent sweep of
+# INDEPENDENT_SEEDS was run (hub files/2026-12-12-card72-review1/threshold.md; card #72, review round 1).
 CLOTH_FORCE_LIMIT = 300.0
 INDEPENDENT_SEEDS = range(100, 120)
 

@@ -462,10 +462,11 @@ def test_random_rollout_200_steps(envs, first_base, robot, seed):
 
 
 def test_stretch_seed_5_keeps_dragging_the_sleeve_across_the_thighs(envs, first_base):
-    """The episode with the largest cloth force of the 60 first measured: at the control steps 212.18 N
-    (Stretch, seed 5, this action stream; the base moves the gripper half a metre and the sleeve is pulled
-    across the person's thighs, hub ``spike.txt``). It stays a regression of the bound: the forces must
-    stay large enough that the bound is tested, and under it."""
+    """The episode with the largest cloth force of the 60 first measured: Stretch, seed 5, this action
+    stream (the base moves the gripper half a metre and the sleeve is pulled across the person's thighs,
+    hub ``spike.txt``). On the jetson it reads 212.18 N at the control steps and 219.63 N over the physics
+    substeps (hub ``files/2026-12-12-card72-review1/regression_stretch5.txt``). It stays a regression of
+    the bound: the forces must stay large enough that the bound is tested (above 100 N), and under it."""
     at_control_steps, over_substeps = _rollout(envs('Stretch'), 5)
     assert 100.0 < at_control_steps < CLOTH_FORCE_LIMIT and 100.0 < over_substeps < CLOTH_FORCE_LIMIT, (
         at_control_steps, over_substeps)
