@@ -986,9 +986,32 @@ water inside the cup is neither), success at 75 % of the particles, 200 steps, t
    reading (`REPORTED_FORCE_SCALE`), so they stay comparable with upstream's.
    `info['total_force_on_human_newtons']` is the true force.
 3. **A drop of water does not turn** (three translation joints; upstream's spheres are free
-   bodies), for speed: with free bodies the 64 drops dominate the constraint solve. Friction
-   stays upstream's 0.25, so a drop slides where upstream's can also roll. Frictionless water is
-   faster still and was rejected: it leaves a fast-moving cup far more readily (checks below).
+   bodies). Friction stays upstream's 0.25, so a drop slides where upstream's can also roll.
+   Frictionless water is faster still and was rejected: it leaves a fast-moving cup far more
+   readily (checks below). Card #70's first review asked for free bodies, so the cost and the
+   alternatives were measured (review 1, Jaco, hub `experiments/files/2026-12-12-card70-review1/`):
+   - *Why it is slow.* 64 turning drops give 391 degrees of freedom against 199 (contacts 210
+     against 202): the constraint stage of MuJoCo's Newton solver takes 13.0 ms per physics step
+     against 2.4 ms, 3.1 against 13.6 env steps/s. A sparse or dense Jacobian (dense: 0.37 steps/s),
+     islands, a tighter tolerance and damping on the spin change nothing.
+   - *A setting that fixes the speed.* The projected Gauss-Seidel solver
+     (`DrinkingEnv.SOLVER = 'pgs'`, `SOLVER_ITERATIONS = 20`) gives turning drops 11.1 steps/s
+     with the Jaco, 10.6-11.3 with the other arms and 24.8 with the Stretch, against 12.5 for
+     upstream's Jaco in the same session (50 iterations: 6.4-7.8 with the arms, 14.7 with the
+     Stretch; Newton: 3.0 with the Jaco, 6.6 with the Stretch). With 20 iterations the five arms
+     keep all 64 drops in all 25 paired episodes. CG with 20 iterations is not usable: 1 of 64
+     drops left after 60 random actions (Jaco).
+   - *Why they still do not replace the translation-only drops.* The rule set before measuring
+     was: free bodies replace them if Drinking runs at at least half of upstream's steps/s and
+     loses no more water in the paired runs. With the Stretch it does: after 200 random actions
+     from upstream's reset states (mean of 5 seeds, of 64 left) upstream 47.8, translation-only
+     drops 42.2 (Newton) and 36.4 (PGS 20), turning drops 20.8 (Newton) and 17.4, 24.4, 18.8,
+     18.6 (PGS 10, 20, 30, 50). The loss comes with the turning, not with the solver (Newton, which
+     solves the contacts exactly, loses as much). Its cause is not established; the Stretch's base
+     already rocks more than upstream's (item 10). The criterion is therefore open for the owner:
+     `PARTICLES_ROTATE = True` with `SOLVER = 'pgs'`, `SOLVER_ITERATIONS = 20` on a Drinking env
+     class gives free-body water at the speed above (tested, `test_turning_water_option_builds_and_runs`),
+     at the price of that Stretch difference.
 4. **Particle contacts** have priority 1, `solref` (2 time steps, 1), card #81's `solimp` and
    friction 0.25 against everything. Upstream multiplies the two bodies' values, which gives 0.25
    against spoon, cup, person and bowl, but 0.5 against the table and 0.5 times the drawn floor
@@ -1007,13 +1030,23 @@ water inside the cup is neither), success at 75 % of the particles, 200 steps, t
    143 steps/s).
 10. **The Stretch loses food and water faster than upstream's** (table below). Under random
     actions its base tilts up to 2.2 degrees, upstream's 0.39 (Drinking, seed 0); a stiffer floor
-    contact halves the mean tilt but keeps no more water. The cause is not established.
+    contact halves the mean tilt but keeps no more water. The cause is not established. With
+    turning water it loses more still (item 3).
+11. **The person's servos during the reset (live-head envs).** As upstream (`setup_joints(
+    reactive_force=None)` disables the person's motors, `take_step` drives the head from the first
+    control step): no servo acts on the head while the particles settle, and the task's gain and
+    force are on, with the state's constraints solved again, when `reset` returns
+    (`MouthTaskEnv.release_person` / `engage_person`). The earlier order, servos on during the
+    settle, moved the head by at most 8.4e-11 rad from upstream's angles in the Jaco's 10 resets,
+    and no observation differed (hub `-review1/head/`): a difference of order, not a measured effect.
 
 ### Checks
 
-Fork `b4fa71b`, MuJoCo 3.17.0, jetson CPU with another training job beside (load about 5). Files in
-the hub, `projects/hri-assistive-sim/experiments/files/`: `2026-12-10-card70-port-checks/` and
-`2026-12-10-card70-probes/`.
+Review 1 of card #70 (Codex, 2026-12-11) asked for four things; the numbers below are from its
+rework. Fork `2fbce5c` to `67489d8` (code the same; the later commits change comments, the doc and
+tests), MuJoCo 3.17.0, jetson CPU with another training job beside (load 4.2-5.4 in the same-session
+speed runs, 7 in the paired runs). Hub, `projects/hri-assistive-sim/experiments/files/`:
+`2026-12-10-card70-port-checks/`, `2026-12-10-card70-probes/` and `2026-12-12-card70-review1/`.
 
 - **Reset.** With the port's own reset, the spoon holds all 8 pieces on seeds 0-9 with every robot
   (`-probes/settle.txt`).
@@ -1021,27 +1054,59 @@ the hub, `projects/hri-assistive-sim/experiments/files/`: `2026-12-10-card70-por
   reward, hits, successes and removals as upstream's own reward code.
 - **Reset states.** At upstream's reset states the mouth target agrees within 9e-8 m. Jaco, PR2,
   Baxter, Sawyer and Panda: tool within 0.05 mm, observation within 1.3e-4. Stretch: tool within
-  0.6 mm (Feeding) and 2.5 mm (Drinking).
-- **Random actions and speed.** Particles still in play after 200 actions from upstream's reset
-  states (port / upstream, mean of seeds 0-4), and the port's env steps per second:
+  0.6 mm (Feeding) and 2.5 mm (Drinking). The cooperative Jaco env, from the port's own reset with
+  upstream's draws: head angles within 7e-15 rad of upstream's after its reset, observations
+  within 1.3e-4 (`-review1/head/`).
+- **Random actions from upstream's reset states, matched in poses, particle places and motion.**
+  The reference run now records what upstream's reset leaves moving
+  (`-review1/upstream-state/`, bundled gzipped in `tests/mujoco/reference/upstream_fb799c3/card70/`):
+  the floor's friction (drawn at every reset), each particle's velocity and spin, the robot's joint
+  velocities and a free base's velocity. The port replays all of it (`tools/particle_checks.py
+  --state`). The person's joint velocities are 0 in every upstream reset and the tool moves with
+  the robot, so nothing recorded is left out; what stays unmatched is the engines' internal solver
+  state (warm starts, contact manifolds). Particles still in play after 200 actions (port /
+  upstream, mean of seeds 0-4), the largest step-end force reading, and the port's env steps per
+  second from the first run (`b4fa71b`, load about 5):
 
-| Robot | Food, of 8 | Water, of 64 | Feeding steps/s | Drinking steps/s |
-| --- | --- | --- | --- | --- |
-| Jaco | 4.0 / 4.6 | 64 / 64 | 154 | 12.9 |
-| PR2 | 4.6 / 4.0 | 64 / 64 | 112 | 12.2 |
-| Baxter | 3.4 / 3.4 | 64 / 64 | 105 | 11.8 |
-| Sawyer | 3.8 / 3.8 | 64 / 64 | 166 | 13.3 |
-| Stretch | 0.0 / 0.6 | 36.8 / 47.8 | 222 | 14.6 |
-| Panda | 1.8 / 3.2 | 64 / 64 | 126 | 12.9 |
+| Robot | Food, of 8 | Water, of 64 | Largest step-end force, N: Feeding ; Drinking | Feeding steps/s | Drinking steps/s |
+| --- | --- | --- | --- | --- | --- |
+| Jaco | 4.4 / 4.6 | 64 / 64 | 0 / 0 ; 0 / 0 | 154 | 12.9 |
+| PR2 | 4.4 / 4.0 | 64 / 64 | 0 / 0 ; 0 / 0 | 112 | 12.2 |
+| Baxter | 3.6 / 3.4 | 64 / 64 | 0 / 0 ; 0 / 0 | 105 | 11.8 |
+| Sawyer | 4.0 / 3.8 | 64 / 64 | 5.4 / 3.4 ; 15.1 / 4.6 | 166 | 13.3 |
+| Stretch | 0.0 / 0.6 | 42.2 / 47.8 | 83.9 / 52.3 ; 129 / 14.5 | 222 | 14.6 |
+| Panda | 2.0 / 3.2 | 64 / 64 | 19.1 / 31.2 ; 0 / 0 | 126 | 12.9 |
 
-  Upstream's Jaco on the same machine: 85.8 (Feeding) and 13.7 (Drinking) steps/s. No run, in
-  either simulator, scored a success.
-- **Water that turns** (`--water rolling`): Jaco 2.9 and Stretch 6.4 steps/s, and the Stretch keeps
-  20.8 of 64. Frictionless water, measured before the elliptic cone, left it 2.0 of 64.
-- **Force on the person** stayed under 1000 N: the largest step-end reading in these runs was 147 N
-  (Stretch Feeding; upstream 52 N).
-- **Tests** (`tests/mujoco/envs/test_mouth_tasks.py` and the rest): 291 passed in 9 min 2 s in a
-  fresh checkout on the jetson.
+  Port / upstream; Drinking's reading is a quarter of the true force, as upstream's. Before the
+  state was replayed (poses and particle places only) the Stretch kept 36.8 of 64 water, read
+  147 N in Feeding and 31.3 N in Drinking, and the Sawyer read 17.1 N in Feeding. The replay moved
+  those four numbers (42.2, 84, 129 and 5.4); no food count changed by more than 0.4 and the
+  arms' water stays 64. The Stretch's trajectory is sensitive to its start state, which is why
+  the replay matters. Upstream's Jaco in the same session as the port's speed runs of item 3:
+  12.5 steps/s in Drinking, 80.1 in Feeding. No run, in either simulator, scored a success.
+- **Water that turns** (item 3): speeds with 64 free-body drops in one session (upstream 12.5):
+  Newton 3.0 (Jaco) and 6.6 (Stretch); projected Gauss-Seidel with 20 iterations 10.6-11.3 (arms)
+  and 24.8 (Stretch). Frictionless water, measured before the elliptic cone, left the Stretch 2.0
+  of 64.
+- **Force on the person.** Two readings, over two sets of runs.
+  - *Step-end reading, as upstream reads it* (the observation's and the reward's number; Drinking's
+    is a quarter of the true force): at most 129 N in every run (Feeding 118 N in the port's own
+    resets, 84 N from upstream's states), far under the card #44 bound of 1000 N; upstream's
+    largest in the same runs 52 N (Feeding Stretch) and 14.5 N (Drinking Stretch).
+  - *True force after any physics substep*, robot and tool on the person, unscaled (hook on every
+    substep, `substep_force_probe`): the port's own resets, 6 robots x 2 tasks x passive and
+    cooperative ids x seeds 0-4 x 200 random actions = 120 episodes (`-review1/force/force.csv`):
+    at most 252 N in Feeding and 513 N in Drinking, all of it with the Stretch (the arms: at most
+    23 N), nothing non-finite, 0 of 120 over 1000 N. Upstream's reset states replayed, 60
+    episodes (Feeding 30, Drinking 30 with the port's water; `-review1/variants/`): **one episode,
+    Stretch Drinking seed 4, has a substep of 1329 N** (its step-end reading was 129 N); the
+    next largest are 514 N and 195 N (Stretch Drinking seeds 2 and 0), 121 N (Stretch Feeding)
+    and 57 N (Sawyer Drinking). So the bound holds at step ends everywhere and after every
+    substep in 179 of 180 episodes; it is not met after every substep in that one. Not covered:
+    zero actions, other seeds, human draws other than each seed's own.
+- **Tests** (`tests/mujoco/envs/test_mouth_tasks.py` and the rest): 484 passed, 63 deselected in 495 s (8 min 15 s) in a fresh clone of `9b1dd98` on the jetson with card #73 training
+  beside (card #109's `arm_fall.json` copied in, card #167); `-m slow`: 63 passed in 718 s. Later commits change this
+  paragraph only.
 
 ## 11. BedBathing and ArmManipulation (card #71)
 
