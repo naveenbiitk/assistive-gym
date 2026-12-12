@@ -1331,9 +1331,14 @@ hub's record, `experiments/2026-12-11-card71-bed-tasks.md`. Files in the hub,
     are teleported states, not ones a random policy reached.
   * **The success threshold through `step()`**: 38 points already wiped at the far end of the upper
     arm, the sequence stepped, `task_success` turns 1 on the step that takes the count to 39 or more.
-- **Tests** (`tests/mujoco/envs/test_bed_tasks.py` and the rest, `920e35a`): all of `tests/` 351
-  passed in 9 min 48 s, `tests/mujoco` alone 332 in 8 min 24 s. The 10-minute limit is 11 s away
-  for all of `tests/` with another training job beside.
+- **Tests.** First version (`920e35a`): all of `tests/` 351 passed in 9 min 48 s. After review
+  round 1, in a fresh clone of `b0a8f1c` on the jetson with card #73 training beside (card #109's
+  `arm_fall.json` copied in, card #167): the default run 668 passed, 4 skipped, 63 deselected,
+  9 xfailed in 493 s (8 min 13 s); `-m slow` 63 passed in 723 s (12 min 2 s)
+  (hub `experiments/files/2026-12-12-card71-review1/suite/`). The 4 skips are PR2 seed 22 at 3 mm,
+  where upstream itself does not reach the success count; the 9 xfails are the two Baxter and Sawyer
+  seed-20 arm poses, the two scooper cases and the five force episodes above, each with its
+  measured numbers as the reason. Later commits change this paragraph only.
 
 ## 12. Dressing (card #72)
 
