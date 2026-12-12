@@ -231,10 +231,18 @@ Attributes of a ScratchItch env that moved to its agents:
 
 `env.tremors`, `env.human_target_angles` and `env.human_actuators` keep their names and their meaning: they are
 properties that read and write the current person's `env.human.tremors`, `env.human.target_angles` and
-`env.human.actuators`, the arrays `Human.update_targets` uses to set the servo targets of a person with a
+`env.human.actuators`, the arrays `Human.drive_tremor` uses to set the servo targets of a person with a
 tremor, so an assignment (`env.tremors = np.zeros_like(env.tremors)`) reaches the next step as it did before the
-move, and an edit in place does too. They exist where `env.human` is a `Human`, which is every robot task (the person of
-`HumanSceneEnv` is a `HumanController`, which has neither; it had neither at `25cab20`).
+move, and an edit in place does too. `env.impairment` stays a plain attribute of the env and decides whether those targets
+are written (`env.update_human_targets` tests it, as `25cab20` did, not the person's own `Human.impairment`), so
+assigning `'none'` to it after a reset stops the offsets and assigning `'tremor'` restores them.
+
+These names exist where `env.human` is a `Human` that the env drives: every robot task, with two exceptions. The person of
+`HumanSceneEnv` is a `HumanController`, which has none of them (it had none at `25cab20`). In the Feeding and Drinking tasks
+with a controllable person (`human_controllable`, which `25cab20` did not have) the person is driven through
+`HumanController.apply_action` from its own copy of the draws and its own target array, so assigning these names there reaches
+nothing. As at `25cab20`, `env.human_actuators` does not exist before the first `reset`, and the servo ids the env keeps
+(`env.servo_ids`) are resolved at reset: assigning `human_actuators` moves the person's writes, not those.
 
 Private methods of the start-pose search moved to `Robot` too; overriding
 `env._robot_self_penetration` no longer changes the TOC search (override `Robot.self_penetration`).
