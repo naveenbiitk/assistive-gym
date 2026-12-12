@@ -426,12 +426,17 @@ def test_jaco_observes_every_arm_joint_whatever_wheel_joints_says():
     """Card #118 review round 2: the moved Jaco inherited Robot.obs_joints, which drops ``wheel_joints``, so a
     ScratchItchJaco with ``robot_kwargs = {'wheel_joints': ['j2s7s300_joint_1']}`` observed 29 values where
     ``25cab20`` gave 30. The Jaco has no wheels: the field exists for the old positional constructor and
-    changes nothing, in the properties and in the env."""
+    changes nothing, in the properties (``obs_joints`` and the control properties the old ``Jaco`` overrode) and in the env."""
     from assistive_mujoco.envs.agents.jaco import Jaco
     from assistive_mujoco.envs.agents.stretch import Stretch
     joint_1, joint_7 = 'j2s7s300_joint_1', 'j2s7s300_joint_7'
-    assert Jaco(wheel_joints=[joint_1]).obs_joints == Jaco().arm_joints
-    assert Jaco(wheel_joints=[joint_1, joint_7]).obs_joints == Jaco().arm_joints
+    plain_robot = Jaco()
+    assert Jaco(wheel_joints=[joint_1]).obs_joints == plain_robot.arm_joints
+    for wheel_joints in ([joint_1], [joint_1, joint_7]):
+        wheeled_robot = Jaco(wheel_joints=wheel_joints)
+        assert wheeled_robot.obs_joints == plain_robot.arm_joints
+        for prop in ('servo_joints', 'servo_force_limit', 'action_scale', 'duplication', 'servo_rate'):
+            np.testing.assert_array_equal(getattr(wheeled_robot, prop), getattr(plain_robot, prop))
     # a robot that does have wheels still does not observe them
     stretch = Stretch()
     assert stretch.wheel_joints and not set(stretch.wheel_joints) & set(stretch.obs_joints)
