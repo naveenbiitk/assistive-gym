@@ -427,7 +427,7 @@ def test_jaco_positional_patterns_use_the_pre_reorganisation_order():
     dataclass took ``__match_args__`` from its new field order, whose second slot is ``arm``."""
     from assistive_mujoco.envs.agents.jaco import Jaco
     assert Jaco.__match_args__[:3] == ('name', 'asset', 'prefix') and len(Jaco.__match_args__) == 26
-    assert Jaco.__match_args__[7] == 'gripper_joints'          # ``finger_joints`` at 25cab20: same value, see below
+    assert Jaco.__match_args__[7] == 'finger_joints'           # as at 25cab20; the property reads ``gripper_joints``
     match Jaco():
         case Jaco('jaco', 'jaco/jaco.xml', 'robot/', 'root', 'j2s7s300_end_effector', 'end_effector'):
             matched = True

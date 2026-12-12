@@ -150,9 +150,9 @@ def _init(self, *args, **kwargs):
 _init.__doc__ = _dataclass_init.__doc__
 Jaco.__init__ = _init
 # ``case Jaco('jaco', 'jaco/jaco.xml')`` reads the positional fields in ``__match_args__`` order, which the
-# dataclass took from the new field order: keep the old one (its eighth is ``gripper_joints``, once ``finger_joints``;
-# the property above makes both names read the same value). Codex round 3, card #118.
-Jaco.__match_args__ = _LEGACY_POSITIONAL
+# dataclass took from the new field order: set the old one, with its old names (the eighth is ``finger_joints``,
+# which the property above makes read ``gripper_joints``). Codex round 3, card #118.
+Jaco.__match_args__ = tuple('finger_joints' if name == 'gripper_joints' else name for name in _LEGACY_POSITIONAL)
 
 
 # Joint limits of the real arm as Kinova publishes them in its ROS description
