@@ -113,7 +113,7 @@ Lines when card #118's round 6 was written (`wc -l`), with the count at the move
 
 | File | Why it is one file |
 | --- | --- |
-| `envs/env.py` (753; 585) | One class, as upstream's `AssistiveEnv` (509 lines in `legacy/assistive_gym/envs/env.py`). It grew with the hooks of the later tasks (cards #70 to #72) and with the review rounds of card #118 (the robot's and the person's names as views). If it grows further, the servo code (`set_servo_gains`, `refresh_servo_damping`) is the first candidate to move to `core/`. |
+| `envs/env.py` (754; 585) | One class, as upstream's `AssistiveEnv` (509 lines in `legacy/assistive_gym/envs/env.py`). It grew with the hooks of the later tasks (cards #70 to #72) and with the review rounds of card #118 (the robot's and the person's names as views). If it grows further, the servo code (`set_servo_gains`, `refresh_servo_damping`) is the first candidate to move to `core/`. |
 | `envs/agents/robot.py` (614; 550) | The base robot with all three placements (wheelchair IK, TOC base search, mobile base) that upstream's `Robot` also serves. |
 | `envs/agents/human.py` (533; 488) | The person: draws, joint tables, impairments, the realistic arm limit, `Human` (a person in a robot task) and `HumanController` (a person who takes actions, about 260 lines). Upstream spreads this over `agents/human.py` (159 lines) and the human's branch of `AssistiveEnv.take_step`. If it grows, `HumanController` is the first candidate to move to `envs/agents/human_controller.py`. It crossed 500 lines after the move, with card #69's second review (`5012c21`: 493 to 528 lines; card #70 added 5 and round 3 of this card 5). |
 | `envs/assets/build.py` (733; 536) | The one generator of every asset; the envs do not import it to run. |
@@ -265,7 +265,8 @@ nothing. As at `25cab20`, `env.human_actuators` does not exist before the first 
 (`env.servo_ids`) are resolved at reset: assigning `human_actuators` moves the person's writes, not those.
 
 Differences from `25cab20` that are **not** restored, each with its reason. The first seven rows were found by the round-5 probes (a subclass or an
-assignment on the robot or the env class; `robot_reassign_wide.py`, `env_class_override_probe.py` in the hub record); the last was reported by Codex in round 6:
+assignment on the robot or the env class; `robot_reassign_wide.py`, `env_class_override_probe.py` in the hub record); the last two come from Codex's round 6
+(finding 2, and the reproduction of finding 1):
 
 | What | `25cab20` | Now | Why |
 | --- | --- | --- | --- |
@@ -277,6 +278,7 @@ assignment on the robot or the env class; `robot_reassign_wide.py`, `env_class_o
 | `ScratchItchJacoEnv.REACH_STARTS` | a class attribute that nothing read on the Jaco env | on an instance, `AttributeError` (the `Jaco` has no `REACH_STARTS`); on the class, the `_RobotField` view object | only the Stretch has `mobile_reach`; the name is the robot's field (round 4) |
 | `env.furniture` read on the env class | the string `'wheelchair'` | `None` (an instance holds the `Wheelchair` object, above) | `create_agents` sets `furniture` on the instance; the class attribute is `None` |
 | A `@dataclass` `Jaco` subclass with its own `__post_init__` that sets a field (`self.action_multiplier = 2.0`) and does not call the base one | resets and steps (the old `Jaco` had no `__post_init__` to call) | `AttributeError: ... no attribute 'hands'` at the reset | `Robot.__post_init__` builds `hands` (and checks `arm` and applies `right_arm`), and `bind()` reads it (card #71). Call `super().__post_init__()` first: the subclass then gives the observation and reward of `25cab20` (`round6-repro-*.txt`). Making `hands` lazy would reach into the dataclass set-up of every robot to rescue an override that sets a field the constructor already takes (`Jaco(action_multiplier=2.0)` does the same) |
+| A `Stretch` subclass that overrides `mobile_reach` | never called: `mobile_reach` was a method of the env (`tasks/scratch_itch.py`), and a subclass of the env could override it | called, with the same arguments: `env.mobile_reach` calls `robot.mobile_reach`. During the call the robot reads the env's `REACH_STARTS` as its own (a class-level value on an env subclass is lent for the call and taken back) | the method belongs to the robot now, as the rest of the robot's behaviour. An env subclass that overrides `mobile_reach` still replaces the env's method as before (`round6-repro-*.txt`, first rows: the numbers equal `25cab20`'s) |
 
 Private methods of the start-pose search moved to `Robot` too; overriding
 `env._robot_self_penetration` no longer changes the TOC search (override `Robot.self_penetration`).
