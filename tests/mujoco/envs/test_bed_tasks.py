@@ -215,6 +215,30 @@ def test_first_observation_reads_no_contact_but_the_next_does(envs, first_base, 
     assert obs[-1] > 50.0 and obs[-2] == 0.0              # (the right scooper; the force fields are left, right)
 
 
+@pytest.mark.parametrize('task, robot', [('ArmManipulation', 'PR2'), ('BedBathing', 'Jaco')])
+def test_reset_returns_an_observation_read_without_contacts(envs, first_base, task, robot):
+    """What ``env.reset()`` itself returns (the tests above call ``_get_obs`` inside ``no_contact_readings``
+    by hand): its first observation is built with the contacts unread, and the next one, after a step, is not."""
+    env = envs(task, robot)
+    u = env.unwrapped
+    seen = []
+    original = u._get_obs
+
+    def watched():
+        seen.append(u.contacts_unread)
+        return original()
+
+    u._get_obs = watched
+    try:
+        obs, _ = env.reset(seed=1)
+        assert seen and seen[-1] is True, seen
+        assert not obs[-(1 if task == 'BedBathing' else 2):].any()        # the force fields
+        env.step(np.zeros(env.action_space.shape, dtype=np.float32))
+        assert seen[-1] is False, seen
+    finally:
+        del u._get_obs
+
+
 def test_wiping_points():
     for gender, counts in (('male', (81, 48)), ('female', (56, 35))):
         for part, count in zip(('upperarm', 'forearm'), counts):

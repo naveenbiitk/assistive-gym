@@ -147,10 +147,10 @@ class BedBathingEnv(BedTaskEnv):
     def collect_substep_wiping(self):
         """Substep hook: the contact points of the cloth with the person that the physics substep just run
         found (its collision detection, before its integration: what PyBullet lists after ``stepSimulation``),
-        one per pair of geoms. PyBullet keeps the contact points of the earlier substeps in its manifold
-        while the shapes stay close, so a wiper that was on the arm for part of the step is listed at its end;
-        MuJoCo's contact list at the end of the step holds the end state only, and a wiper that a placement
-        overlapped with the arm leaves it within the step (card #71 review round 1)."""
+        one per pair of geoms. In upstream's recorded step the wiper's contact is still listed after the fifth
+        substep; MuJoCo's contact list at the end of the step holds the end state only, and a wiper that a
+        placement overlapped with the arm leaves it within the step, faster than in upstream (card #71 review
+        round 1; whether PyBullet's manifold also plays a part was not tested)."""
         if self.substep_wiping is None:
             return
         deepest = {}

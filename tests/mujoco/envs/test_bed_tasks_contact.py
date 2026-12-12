@@ -24,7 +24,8 @@ What agrees and what does not is in ``docs/mujoco-migration.md`` section 11; the
 the differences so that fixing one turns its test red (strict) until the mark is removed. The sequential
 wipe was first compared with the contacts read at the end of the step: the port wiped 0.11-0.58 of upstream's
 points and never reached the success count. It reads the wiper's contacts after every physics substep now
-(``BedBathingEnv.collect_substep_wiping``), as PyBullet's manifold keeps them."""
+(``BedBathingEnv.collect_substep_wiping``): in upstream's recorded step the wiper's contact is still listed
+after the fifth substep, in the port's the wiper has already left by then (hub ``probes/``)."""
 import numpy as np
 import pytest
 
@@ -206,9 +207,8 @@ def test_stepped_wipe_reward_off_the_wipe_matches_upstream(replay, robot, seed, 
 def test_stepped_wipe_counts_like_upstream(replay, robot, seed, depth):
     """What the card asks of the port: from the same placements, one ``step()`` each, the port wipes about what
     upstream does: between 0.9 and 1.5 times its count (measured per episode 0.96-1.32 on both sets; 911 points in
-    the port against 786 in upstream over the 18 design episodes, 659 against 590 over the 18 held-out ones). It
-    wipes more because it keeps one contact per pair after each of the five substeps and PyBullet's manifold has
-    four at most."""
+    the port against 786 in upstream over the 18 design episodes, 659 against 590 over the 18 held-out ones). Why
+    it wipes 1.12-1.16 of upstream's and not 1.00 was not traced."""
     _, _, steps = replay(robot, seed, depth)
     port, upstream = steps[-1]['count'], steps[-1]['up']['task_success_count']
     assert 0.9 * upstream <= port <= 1.5 * upstream, (port, upstream)
@@ -222,7 +222,7 @@ def test_stepped_wipe_reaches_success_like_upstream(replay, robot, seed, depth):
     the 33, one placement later (Jaco seed 41, 12 mm)."""
     _, _, steps = replay(robot, seed, depth)
     if not steps[-1]['up']['success']:
-        pytest.skip('upstream itself does not reach the success count here (PR2 seed 22, 3 mm)')
+        pytest.skip('upstream itself does not reach the success count here (%s seed %d, %g mm)' % (robot, seed, 1000 * depth))
     assert steps[-1]['success'] == 1
     first_up = next(i for i, s in enumerate(steps) if s['up']['success'])
     first_port = next(i for i, s in enumerate(steps) if s['success'])
@@ -230,10 +230,10 @@ def test_stepped_wipe_reaches_success_like_upstream(replay, robot, seed, depth):
 
 
 def test_a_wiper_that_leaves_the_arm_within_the_step_still_wipes(replay):
-    """The rule behind the two tests above, pinned on its own: a placement 3-12 mm into the arm is pushed out
-    within the step (MuJoCo's contact resolves in about 0.05 s, PyBullet's moves the wiper 5 mm in the five
-    substeps), so the contact list at the step's end is empty, and the points are wiped from the contacts of the
-    substeps. Read at the end only, the port wiped nothing in those steps."""
+    """The rule behind the two tests above, pinned on its own: a wiper that a placement puts into the arm
+    leaves it within the step (traced at 12 mm: the port's cloth moves 10.3 mm in the step, upstream's 5.2 mm),
+    so the contact list at the step's end is empty, and the points are wiped from the contacts of the substeps.
+    Read at the end only, the port wiped nothing in those steps."""
     wiped, left = 0, 0
     for robot, seed in SEQUENCES:
         for depth in DEPTHS:
@@ -245,9 +245,9 @@ def test_a_wiper_that_leaves_the_arm_within_the_step_still_wipes(replay):
     assert left >= 700 and wiped >= 0.6 * left, (wiped, left)       # measured: 610 of 852 (361 of 516 on the design seeds, 249 of 336 held out)
 
 
-OVER = ('replaying upstream\'s joints puts the port\'s wiper 13-43 mm and fingers up to 35 mm into the arm (hub '
-        'probes/force_spike_*.txt), where upstream reads 330-384 N the port reads 23-90 kN; Jaco 40 at 12 mm: the '
-        'robot\'s own links 17-57 mm into the bed, 1005 N (upstream 42 N)')
+OVER = ('replaying upstream\'s joints puts the port\'s wiper 3.8-43 mm and fingers up to 35 mm into the person (hub '
+        'probes/force_spike_*.txt), where upstream reads 275-384 N the port reads 23-90 kN; Jaco 40 at 12 mm: the '
+        'robot\'s own links up to 80 mm into the bed, 1005 N (upstream 42 N)')
 OVER_EPISODES = {('Jaco', 21, 0.003), ('Jaco', 40, 0.012), ('Jaco', 43, 0.003), ('Jaco', 43, 0.006), ('Jaco', 43, 0.012)}
 
 
@@ -256,10 +256,10 @@ OVER_EPISODES = {('Jaco', 21, 0.003), ('Jaco', 40, 0.012), ('Jaco', 43, 0.003), 
     for e in EPISODES])
 def test_stepped_wipe_force_on_the_person_is_bounded(replay, robot, seed, depth):
     """No step of upstream's placements reads 1000 N or more on the person (upstream's largest is 568 N; the
-    port's other 31 episodes 851 N at most, a PR2 episode 12 mm deep), but for five episodes whose placement
-    puts the wiper and the gripper deep into the arm, or the robot's links into the bed (states upstream's IK
-    reached and its contact eased out: 330-384 N, and 42 N for the bed one). Teleported states: none of the 220
-    random-action episodes reached 1000 N."""
+    port's other 31 episodes 851 N at most, Jaco seed 40 at 6 mm), but for five episodes whose placement puts the
+    wiper and the gripper deep into the person, or the robot's links into the bed (states upstream's IK reached
+    and its contact eased out: 275-384 N, and 42 N for the bed one). Teleported states, not ones random actions
+    reach (see the sweep in ``docs/mujoco-migration.md`` section 11)."""
     _, _, steps = replay(robot, seed, depth)
     assert max(s['force'] for s in steps) < 1000.0
 
