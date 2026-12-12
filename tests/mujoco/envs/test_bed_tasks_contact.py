@@ -245,9 +245,9 @@ def test_a_wiper_that_leaves_the_arm_within_the_step_still_wipes(replay):
     assert left >= 700 and wiped >= 0.6 * left, (wiped, left)       # measured: 610 of 852 (361 of 516 on the design seeds, 249 of 336 held out)
 
 
-OVER = ('replaying upstream\'s joints puts the port\'s wiper 15-43 mm into the arm (and the fingers 12-35 mm: '
-        'hub probes/force_spike_*.txt), where upstream reads 330-414 N the port reads 23-90 kN; Jaco 40 at 12 mm: the '
-        'robot\'s own links 17-57 mm into the bed, 1005 N')
+OVER = ('replaying upstream\'s joints puts the port\'s wiper 13-43 mm and fingers up to 35 mm into the arm (hub '
+        'probes/force_spike_*.txt), where upstream reads 330-384 N the port reads 23-90 kN; Jaco 40 at 12 mm: the '
+        'robot\'s own links 17-57 mm into the bed, 1005 N (upstream 42 N)')
 OVER_EPISODES = {('Jaco', 21, 0.003), ('Jaco', 40, 0.012), ('Jaco', 43, 0.003), ('Jaco', 43, 0.006), ('Jaco', 43, 0.012)}
 
 
@@ -257,8 +257,9 @@ OVER_EPISODES = {('Jaco', 21, 0.003), ('Jaco', 40, 0.012), ('Jaco', 43, 0.003), 
 def test_stepped_wipe_force_on_the_person_is_bounded(replay, robot, seed, depth):
     """No step of upstream's placements reads 1000 N or more on the person (upstream's largest is 568 N; the
     port's other 31 episodes 851 N at most, a PR2 episode 12 mm deep), but for five episodes whose placement
-    puts the wiper and the gripper deep into the arm, or the arm's links into the bed (a state upstream's IK
-    reached and its contact eased out: 330-414 N there). Not a state a policy reaches in one step."""
+    puts the wiper and the gripper deep into the arm, or the robot's links into the bed (states upstream's IK
+    reached and its contact eased out: 330-384 N, and 42 N for the bed one). Teleported states: none of the 220
+    random-action episodes reached 1000 N."""
     _, _, steps = replay(robot, seed, depth)
     assert max(s['force'] for s in steps) < 1000.0
 

@@ -1125,7 +1125,8 @@ their base; the Stretch draws a base pose. Observation, reward terms and weights
 * **BedBathing:** the wiper (three boxes, 0.3 kg, with upstream's cloth link as the contact surface)
   in the left arm; wiping points about 3 cm apart on the right upper arm and forearm (male 81 + 48,
   female 56 + 35); a contact of the cloth with the person, the chest excepted, wipes every remaining
-  point within 2.5 cm, each once; 5 reward per point; success at 30 % of the points.
+  point within 2.5 cm, each once (in a step: a contact of any of its five physics substeps, difference 2);
+  5 reward per point; success at 30 % of the points.
 * **ArmManipulation:** both arms of the PR2 and the Baxter, one scooper in each, motor force 20 N m;
   after the first settle the bed's friction drops from 5 to 0.3, the right arm is set to shoulder x
   60, shoulder y -60, elbow 0 degrees and falls for 2 s at gravity -1 with weak motors (gain 0.05,
@@ -1153,14 +1154,38 @@ Not ported for these two tasks: upstream's cooperative `...Human` envs.
    keeps earlier points of a pair while it stays in contact, so a wiper that moves along the arm
    or rests just above it need not wipe the same points in both. The pressure term of
    ArmManipulation counts tool-person pairs within 1 cm, one per pair, in both (numbers below).
-   **One control step at a time the difference is large** (card #71, review round 1): replaying
-   upstream's placements, with the port's own mask, the port wipes about half of the points upstream
-   wipes (a tenth on the Jaco at 3 mm) and never reaches the success count (section "Checks",
-   "Wiping, one step per placement"). The 55-point parity above reads the contacts of a fresh
-   placement without stepping; it does not carry over to stepping. Not fixed in this card: a contact
-   `margin` and `gap` on the cloth (2 mm, 10 mm) did not close it (probe in the hub's
-   `experiments/files/2026-12-12-card71-review1/`), and it needs a decision on how MuJoCo should
-   read what PyBullet keeps reporting.
+   **Inside `step()` the wiper's contacts of all five substeps count** (card #71, review round 1).
+   PyBullet lists, after `stepSimulation`, the contacts its last substep found, and its manifold keeps
+   the earlier substeps' points while the shapes stay close; MuJoCo's contact list after a control
+   step (`Simulator.forward`) is the end state's. A wiper that a placement puts 3-12 mm into the arm
+   leaves it within the step, in the port much faster than in upstream: the deepest contact after
+   substeps 1-5 is -12.0, -11.0, -9.9, -8.9, -8.0 mm in upstream (cloth 5 mm further out at the step's
+   end, a contact listed after every substep) and -12.0, -8.3, -5.6, -3.7, -2.1 mm in the port (cloth
+   10 mm out; over the first 16 placements 7.6-39 mm, and in 3 of them the contact is gone by the
+   fourth substep; hub `probes/upstream_substeps_Jaco_s21_12mm.txt`, `port_substeps_Jaco_s21_12mm.txt`).
+   Read at the step's end, as the first version did, the port found no cloth contact in 516 of the
+   846 steps of the 18 design episodes, so it wiped nothing in them where upstream wiped in 300,
+   wiped 345 of the 786 points upstream wiped in all (0.44) and reached the success count in none
+   (upstream 17; `sequence-design/end_of_step_contacts_before.txt`, `episode_table_before.txt`). Now
+   `BedBathingEnv.collect_substep_wiping`, a substep hook, keeps the deepest contact of the cloth
+   with each part of the person after every substep, and the step wipes the points within 2.5 cm of
+   any of them: 911 against 786 (1.16; 0.96-1.32 per episode), success in all 18 episodes (upstream
+   17); on 18 held-out episodes recorded afterwards (seeds 40-43 and 40-41, other bodies and
+   impairments), with nothing changed, 659 against 590 (1.12; 0.96-1.32), the success flag equal
+   in all 18 (15 reach it, 3 do not in either; `sequence-heldout/episode_table_after.txt`). The port
+   probably wipes more because it keeps up to five contacts per pair a step and PyBullet's manifold
+   holds four (not tested). A call of `get_total_force`
+   outside `step` (a scripted placement) still reads the present contacts, which the 55-point
+   parity above does. Tried and dropped (hub `probes/`): reading MuJoCo's inactive contacts out
+   to a `margin` of 5 and 20 mm (0.19-0.55 of upstream's), the contacts of the last substep only
+   (0.23-0.64), and a softer cloth-person contact (`solref` 0.1 and 0.2 s with a higher priority;
+   the cloth ends the step just as far out). **Not changed: the forces.** They are read at the step's
+   end as before, where the wiper has left the arm: the port reads a tool force on the person in
+   116 of the 846 steps, upstream in 391, so the preference term of the reward feels a pressing
+   wiper less than upstream's does. Why the port's arm yields to the contact about twice as fast was
+   not traced: the first substep moves the cloth 3.8 mm with the cloth's contact at 0.04 or at 0.2 s;
+   every geom at 0.2 s slows it to -12.0 ... -10.7 mm after five substeps, slower than upstream's -8.0,
+   but that changes every contact in the scene, which card #81 chose (`probes/all_soft_*.txt`).
 3. **A robot with one arm keeps upstream's 14 actions and 45 observations** in ArmManipulation.
    Upstream lists its joints twice: only actions 7-13 move the arm, actions 0-6 only cost reward,
    the one scooper counts as both, and the reward has the elbow term twice and no wrist term. It is
@@ -1261,32 +1286,49 @@ hub's record, `experiments/2026-12-11-card71-bed-tasks.md`. Files in the hub,
     the -0.7 threshold (one pose, PR2 seed 21 at -0.692, differs). The poses cross the threshold, so
     both outcomes are exercised through `step()`. **Baxter and Sawyer on seed 20 do not agree**
     (distance up to 0.79 m from upstream's after pose 8, then `SimulationUnstable` at the pose of shoulder
-    90, 30 and -30 degrees); Jaco and PR2 take the same poses from the same person; not understood, pinned
-    by two strict xfails.
+    90, 30 and -30 degrees). The same seed with the Jaco and the PR2 agrees. What differs is what the arm
+    touches: with the Baxter's and the Sawyer's recorded person, the poses press the arm into the bed
+    (bed contact forces up to 4.2e5 N before the failure, joint speeds of 6-16 rad/s from the first poses),
+    with the Jaco's person the largest is 145 N (`arm-poses/*_s20_contacts.txt`; the recorded people differ
+    in the other joints by up to 1.2 rad). Not traced further. Pinned by two strict xfails; a policy
+    reaches such a pose only by pressing the arm into the bed.
   * **ArmManipulation, the scooper on the forearm** (7, 5 and 3 cm above it, three steps each): the
     reward is within 0.25 (Jaco seed 20), 0.55 (PR2, both seeds) and 0.65 (Sawyer seed 20) of
     upstream's. **Jaco seed 21 and Sawyer seed 21 differ**: up to 1.2 and 2.4 in reward; the total
     force on the person is 33-146 N in the port against 0-28 N in upstream (Jaco), and 0-555 N against
     57-137 N (Sawyer); pinned by two strict xfails. On Jaco seed 20, where the rewards agree, the port
     also reads up to 38 N where upstream reads none.
-  * **BedBathing, a sequential wipe, one placement per `step()`** (held-out seeds, Jaco 21, 22, 23, 26 and
-    PR2 21, 22, at 3, 6 and 12 mm: 18 episodes, 846 placements; the port keeps its own mask):
-    bookkeeping holds in all (a point once, 5 per new point, success flag = the count passing 30 %),
-    and the reward without the wiping term is upstream's (median difference 0.028 over the 323 steps with
-    no force from anything but the tool, 94 % within 0.25). **The count does not**: summed over the
-    episodes of each depth upstream wipes 173 / 178 / 185 points (Jaco, 3 / 6 / 12 mm) and the port 19 / 91 /
-    96; PR2: upstream 78 / 83 / 89, the port 44 / 48 / 47. Upstream reaches the success count (39 of
-    129) in 17 of the 18 episodes, the port in none. The port reads a tool force in 116 of the 846 steps,
-    upstream in 391. With the tool within 5 mm of upstream's after the step the ratio is the same (194
-    of 302), so it is the contact reading, not the tool's path. The reason is not settled: after a
-    step the port's cloth has no contact with the arm in about half of the placements even 12 mm in
-    (probe in the hub's folder), while PyBullet's persistent contact points stay. A `margin` and
-    `gap` on the cloth geoms did not help (the sums of 2 mm: 0.32-0.58 of upstream's, 10 mm: 0.19-0.35).
-    Pinned: the port never wipes more than upstream and keeps a floor (`test_stepped_wipe_never_wipes_more_than_upstream_and_keeps_a_floor`);
-    the two comparisons that would hold if it matched are strict xfails.
-  * **Force.** One of the 846 placements (Jaco seed 21, 3 mm, placement 47) reads 23.3 kN in the port
-    against 384 N in upstream: replaying upstream's joints puts the port's wiper 31-43 mm into the arm
-    (strict xfail). The others stay under 805 N (upstream 568 N).
+  * **BedBathing, a sequential wipe, one placement per `step()`** (the port keeps its own mask; Jaco
+    21, 22, 23, 26 and PR2 21, 22 at 3, 6 and 12 mm, 18 episodes, 846 placements, then the same on
+    seeds 40-43 and 40-41, 18 episodes, 585 placements, recorded after the rule below was fixed): the
+    bookkeeping holds in all (a point once, 5 per new point, the success flag is the count passing 30 %),
+    and the reward without the wiping term is upstream's (median difference 0.028 over the 323 steps
+    of the design set with no force from anything but the tool, 94 % within 0.25; largest episode
+    median 0.101 and 0.086). **The counts, summed over the episodes** (upstream / port; design
+    set before the rule / now; held out now):
+
+| | design set, before | design set, now | held out, now |
+| --- | --- | --- | --- |
+| wiped points, all 18 episodes | 786 / 345 (0.44) | 786 / 911 (1.16) | 590 / 659 (1.12) |
+| per episode, port / upstream | 0.07-0.60 | 0.96-1.32 | 0.96-1.32 |
+| episodes reaching the success count | 17 / 0 | 17 / 18 | 15 / 15 |
+| steps with a tool force on the person | 391 / 116 | 391 / 116 | 310 / 87 |
+
+    Files: `sequence-design/episode_table_{before,after}.txt`, `sequence-heldout/episode_table_{before,after}.txt`
+    in the hub's `experiments/files/2026-12-12-card71-review1/`. The success count is reached 1-17
+    placements earlier in the port (design set) and -1 to 14 earlier (held out, one placement later in
+    one episode). With the tool within 5 mm of upstream's after the step the two wipe alike (302 and 299
+    points over 257 placements; before the rule 302 and 194). What the rule does not change: the forces
+    (difference 2). Pinned by `test_stepped_wipe_counts_like_upstream` (0.9-1.5 of upstream's),
+    `..._reaches_success_like_upstream`, `test_a_wiper_that_leaves_the_arm_within_the_step_still_wipes`.
+  * **Force.** Five of the 36 episodes read 1000 N or more on the person at a step end, each at a
+    placement that puts the wiper 13-43 mm and the gripper's fingers up to 35 mm into the arm or the
+    chest, or the robot's links 17-57 mm into the bed: Jaco 21 at 3 mm, placement 47, 23.3 kN; Jaco 43
+    (placement 28 at 3 and 12 mm) 42.8, 71.2 and 89.6 kN at 3, 6 and 12 mm; Jaco 40 at 12 mm, 1005 N.
+    Upstream reads 330-384 N in the first four of these states and 42 N in the last
+    (`probes/force_spike_*.txt`). Strict xfails. The other 31 episodes stay under 851 N (upstream 568 N
+    at most), and none of the 220 random-action episodes above reached 1000 N (largest 242 N): these
+    are teleported states, not ones a random policy reached.
   * **The success threshold through `step()`**: 38 points already wiped at the far end of the upper
     arm, the sequence stepped, `task_success` turns 1 on the step that takes the count to 39 or more.
 - **Tests** (`tests/mujoco/envs/test_bed_tasks.py` and the rest, `920e35a`): all of `tests/` 351
