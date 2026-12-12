@@ -39,6 +39,27 @@ CONFIG_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__fil
 _MODEL_CACHE: Dict[tuple, mujoco.MjModel] = {}
 
 
+class _RobotField:
+    """An env name that is a field of the env's robot: ``env.robot_base_id`` reads and writes ``env.robot.base_id``.
+
+    ``25cab20`` kept the robot's ids in the env, and the env's own methods read them there; the ids are now the
+    robot's (``agents/robot.py`` binds and reads them). A name that held a copy would let an assignment after a
+    reset (``env.robot_base_id = 0``) reach the env's reads and not the robot's, or the other way round. The
+    names that are views, not copies, are those that a public method of the env reads through the robot:
+    ``robot_base_frame`` (the base body, the base-frame site) and ``mobile_reach`` (the end effector's site, the
+    base's free joint). Card #118, Codex round 4 (``env_method_probe.py`` in the hub record finds these four).
+    """
+
+    def __init__(self, field):
+        self.field = field
+
+    def __get__(self, env, owner=None):
+        return self if env is None else getattr(env.robot, self.field)
+
+    def __set__(self, env, value):
+        setattr(env.robot, self.field, value)
+
+
 class AssistiveMujocoEnv(gym.Env):
     metadata = {'render_modes': list(RENDER_MODES), 'render_fps': 10}  # fps: 1 / control_dt, set per env
 
@@ -80,6 +101,11 @@ class AssistiveMujocoEnv(gym.Env):
     human = None        # agents.human.Human in a robot task (HumanSceneEnv: a HumanController)
     tool = None
     furniture = None
+    # the robot's ids under the env's old names (see _RobotField); set by the robot's bind, not by the env
+    robot_base_id = _RobotField('base_id')
+    base_free_qadr = _RobotField('base_free_qadr')
+    ee_site = _RobotField('ee_site')
+    base_frame_site = _RobotField('base_site')
     human_clearance = 0.05             # reference human_init_clearance (card #44)
     # what Human.init draws the impairment from ('random'; ArmManipulation: 'no_tremor')
     HUMAN_IMPAIRMENTS = ('none', 'limits', 'weakness', 'tremor')
@@ -397,11 +423,8 @@ class AssistiveMujocoEnv(gym.Env):
         self.robot_qadr, self.robot_dofadr = robot.qadr, robot.dofadr
         self.robot_lower, self.robot_upper = robot.lower, robot.upper
         self.robot_obs_qadr = robot.obs_qadr
-        self.robot_base_id = robot.base_id
-        self.base_free_qadr = robot.base_free_qadr
         if robot.mobile:
             self.lift_qadr, self.wheel_geoms = robot.lift_qadr, robot.wheel_geoms
-        self.ee_site = robot.ee_site
         self.robot_geoms = robot.geoms
         self.robot_mount_geoms, self.robot_moving_geoms = robot.mount_geoms, robot.moving_geoms
 
