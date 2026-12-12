@@ -55,7 +55,11 @@ class _RobotField:
         self.field = field
 
     def __get__(self, env, owner=None):
-        return self if env is None else getattr(env.robot, self.field)
+        if env is None:
+            # read on the class: what the old class attribute gave (``ScratchItchStretchEnv.REACH_STARTS`` is 5) when the
+            # robot class has a default of that name; the descriptor itself otherwise (the ids exist only on a bound robot)
+            return getattr(getattr(owner, 'robot_class', None), self.field, self)
+        return getattr(env.robot, self.field)
 
     def __set__(self, env, value):
         setattr(env.robot, self.field, value)
@@ -612,7 +616,7 @@ class AssistiveMujocoEnv(gym.Env):
         robot with duplicated actions (the Stretch) keeps its own gains, as upstream's ``take_step``
         passes them instead of ``motor_gains``."""
         rate = self.robot.servo_rate
-        if self.MOTOR_GAIN is not None and self.robot.action_duplication is None:
+        if self.MOTOR_GAIN is not None and not self.robot.duplicates_actions:
             rate = np.full_like(rate, self.MOTOR_GAIN / self.robot.pybullet_timestep)
         n = self.BULLET_SUBSTEPS
         return rate * n, self.robot.servo_force_limit * n
@@ -648,9 +652,13 @@ class AssistiveMujocoEnv(gym.Env):
         return self.robot.self_penetration()
 
     def mobile_reach(self, goal_pos, *args, **kwargs):
-        """The Stretch's reach check (:meth:`agents.stretch.Stretch.mobile_reach`)."""
+        """The Stretch's reach check (:meth:`agents.stretch.Stretch.mobile_reach`). The number of starts is whatever
+        ``self.REACH_STARTS`` reads, as at ``25cab20`` where it was a class attribute of the env: the robot's value
+        (through :class:`_RobotField`, which an instance assignment also writes), or the value of a class-level override in
+        an env subclass, which replaces the view on that subclass and is the env's own (card #118, Codex round 5)."""
         if not self.robot.mobile:
             raise ValueError('mobile_reach is for a mobile robot')
+        kwargs.setdefault('starts', self.REACH_STARTS)
         return self.robot.mobile_reach(goal_pos, *args, **kwargs)
 
     # ------------------------------------------------------------------ rendering (card #82)

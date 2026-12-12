@@ -146,7 +146,7 @@ class DressingEnv(AssistiveMujocoEnv):
     def robot_servo_settings(self):
         """Upstream divides the Stretch's own gains by the 8 sub-steps, so only its forces grow."""
         rate, force = super().robot_servo_settings()
-        if self.robot.action_duplication is not None:
+        if self.robot.duplicates_actions:
             rate = rate / self.BULLET_SUBSTEPS
         return rate, force
 
