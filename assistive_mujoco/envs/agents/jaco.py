@@ -81,7 +81,9 @@ class Jaco(Robot):
     @property
     def finger_joints(self) -> List[str]:
         """The old name of :attr:`gripper_joints`: the Jaco had a field ``finger_joints`` before card #118 and
-        code (and pattern matching) reads it by that name. The constructor accepts the old keyword too."""
+        code (and pattern matching) reads it by that name. The constructor accepts the old keyword too.
+        :meth:`add_to_scene` reads this name, so a subclass that declares a ``finger_joints`` field of its own
+        (as the old class had) freezes the fingers it names, as before."""
         return self.gripper_joints
 
     @finger_joints.setter
@@ -103,8 +105,10 @@ class Jaco(Robot):
         """Attach the arm at the base pose, freeze the fingers at the task's gripper opening,
         add the servos (gains set per reset by the task) and gravity compensation."""
         attach_asset(spec, self.asset, self.prefix, base_pos, base_quat)
-        freeze_joints(spec, {self.n(j): v for j, v in zip(self.gripper_joints, self.gripper_pos[task])},
-                      [self.n(j) for j in self.gripper_joints])
+        # ``finger_joints``, not ``gripper_joints``: a subclass that declares its own ``finger_joints`` field (the
+        # Jaco's field before card #118) decides which fingers are frozen, as it did (Codex round 4)
+        freeze_joints(spec, {self.n(j): v for j, v in zip(self.finger_joints, self.gripper_pos[task])},
+                      [self.n(j) for j in self.finger_joints])
         root = spec.body(self.n(self.base_body))
         stack = [root]
         while stack:

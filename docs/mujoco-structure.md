@@ -209,7 +209,7 @@ records a fork commit still runs at that commit.
 | `tasks.human_testing` | `envs.human_testing` |
 | `robots.base.URDFRobot` | `envs.agents.robot.Robot` |
 | `robots.<robot>` | `envs.agents.<robot>` |
-| `Jaco.finger_joints` | `Jaco.gripper_joints`, as on every robot. The old name still reads and writes the same list (a property), the old keyword and the old positional order of `Jaco(...)` still work, and so does `case Jaco('jaco', 'jaco/jaco.xml', ...)` (`Jaco.__match_args__` is the old order) |
+| `Jaco.finger_joints` | `Jaco.gripper_joints`, as on every robot. The old name still reads and writes the same list (a property), the old keyword and the old positional order of `Jaco(...)` still work, and so does `case Jaco('jaco', 'jaco/jaco.xml', ...)` (`Jaco.__match_args__` is the old order). `Jaco.add_to_scene` reads `finger_joints`, so a subclass that declares a `finger_joints` field of its own freezes the fingers it names (`()` leaves all three live), as before |
 | `Jaco.wheel_joints` (a field, empty) | unchanged: the Jaco has no wheels and observes every arm joint whatever it says (`Jaco.obs_joints`; `Robot.obs_joints`, which drops the wheels, is for the Stretch) |
 | `human.params` | `envs.human_params` |
 | `human.builder`, `human.human` | `envs.human_creation` |
@@ -224,10 +224,19 @@ Attributes of a ScratchItch env that moved to its agents:
 | Before | Now |
 | --- | --- |
 | `env.set_robot_base(pos, quat)` | `env.robot.set_base_pos_orient(pos, quat)` |
-| `env.base_frame_offset`, `env.base_frame_site` | `env.robot.base_offset`, `env.robot.base_site` |
+| `env.base_frame_offset` | `env.robot.base_offset` |
 | `env.ee_dofs`, `env.jlw_lower`, `env.jlw_upper` | the same names on `env.robot` |
-| `env.REACH_STARTS` | `env.robot.REACH_STARTS` (the Stretch) |
 | `env.furniture` (the string `'wheelchair'`) | the `Wheelchair` object |
+
+`env.robot_base_id`, `env.base_frame_site`, `env.ee_site`, `env.base_free_qadr` and `env.REACH_STARTS` keep their names and their meaning: each reads
+and writes the field of `env.robot` that the robot's own methods read (`base_id`, `base_site`, `ee_site`, `base_free_qadr`, `REACH_STARTS`). They are the
+names that a public method of the env reads through the robot (`robot_base_frame()` reads the first two, `mobile_reach()` the others; `REACH_STARTS`
+exists on a Stretch env only, as only the Stretch has `mobile_reach`),
+so `env.robot_base_id = 0` after a reset puts the observation in the world frame, as it did before the move, and `env.ee_site = k` changes
+what `mobile_reach` measures. They exist after the first `reset`, as before (before it, reading them raises `AttributeError`). The other
+ids the env keeps from its robot (`robot_joint_ids`, `robot_actuators`, `robot_qadr`, `robot_dofadr`, `robot_lower`, `robot_upper`,
+`robot_obs_qadr`, `lift_qadr`, `wheel_geoms`, `robot_geoms`, `robot_mount_geoms`, `robot_moving_geoms`) are still copies made at the reset:
+no public method of the env reads them through the robot, and the next `reset` sets them again.
 
 `env.tremors`, `env.human_target_angles` and `env.human_actuators` keep their names and their meaning: they are
 properties that read and write the current person's `env.human.tremors`, `env.human.target_angles` and

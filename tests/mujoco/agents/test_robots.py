@@ -467,6 +467,155 @@ def test_jaco_still_reads_and_writes_its_old_finger_joints_name():
     assert Jaco('a', 'b', 'c/', 'd', 'e', 'f', ['j'], ['z']).finger_joints == ['z']   # the old eighth slot
 
 
+def test_a_jaco_that_names_its_own_finger_joints_freezes_those_fingers():
+    """Card #118 review round 4: a ``Jaco`` subclass that declares a ``finger_joints`` field (the Jaco's field
+    before the move, now a property of ``gripper_joints``) decides which fingers the scene freezes. At ``25cab20``
+    ``finger_joints: tuple = ()`` left all three fingers live; after the move the scene read ``gripper_joints`` and
+    froze all three. Checked against the compiled model: a finger is live when its joint is in it. Each env class
+    has a name of its own: the compiled-model cache is keyed by module and qualified class name."""
+    import dataclasses
+    from assistive_mujoco.envs.agents.jaco import Jaco
+
+    def live_fingers(env_class):
+        env = env_class()
+        try:
+            env.reset(seed=0)
+            m = env.sim.model
+            return [i for i in (1, 2, 3)
+                    if mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, 'robot/j2s7s300_joint_finger_%d' % i) >= 0]
+        finally:
+            env.close()
+
+    @dataclasses.dataclass
+    class JacoNoFingers(Jaco):
+        finger_joints: tuple = ()
+
+    @dataclasses.dataclass
+    class JacoFactoryFingers(Jaco):
+        finger_joints: list = dataclasses.field(default_factory=list)
+
+    @dataclasses.dataclass
+    class JacoOneFinger(Jaco):
+        finger_joints: tuple = ('j2s7s300_joint_finger_1',)
+
+    def env_class(name, **attrs):
+        return type(name, (sie.ScratchItchJacoEnv,), attrs)
+
+    # these two fail without the change (the subclass's own field is read); the rest pass on 20b70bb too and pin the
+    # cases that already worked: the default Jaco, and a field with ``default_factory``, which leaves the property of
+    # the base class in place, so that the subclass writes ``gripper_joints`` through it
+    assert live_fingers(env_class('ScratchItchJacoDefaultFingersEnv')) == []            # all three frozen, as always
+    assert live_fingers(env_class('ScratchItchJacoNoFingersEnv', robot_class=JacoNoFingers)) == [1, 2, 3]
+    assert live_fingers(env_class('ScratchItchJacoFactoryFingersEnv', robot_class=JacoFactoryFingers)) == [1, 2, 3]
+    assert live_fingers(env_class('ScratchItchJacoOneFingerEnv', robot_class=JacoOneFinger)) == [2, 3]
+    # the old keyword of the constructor, and the new name, name the same fingers
+    one = ['j2s7s300_joint_finger_1']
+    assert live_fingers(env_class('ScratchItchJacoOldKeywordEnv', robot_kwargs={'finger_joints': one})) == [2, 3]
+    assert live_fingers(env_class('ScratchItchJacoNewKeywordEnv', robot_kwargs={'gripper_joints': one})) == [2, 3]
+
+
+# Card #118 review round 4 (Codex, finding 2): ``env.robot_base_id = 0`` after a seeded Jaco reset put the observation
+# in the world frame at ``25cab20`` and left it in the robot's frame after the move, because the env's name held
+# a copy of the id that ``Robot.base_pose`` reads. Four names are read by a public method of the env that exists on
+# both sides (found by ``env_method_probe.py``): ``robot_base_id`` and ``base_frame_site`` by ``robot_base_frame``,
+# ``ee_site`` and ``base_free_qadr`` by ``mobile_reach``. Each reads and writes the robot's field, so assigning
+# through either name reaches both. The numbers in the comments are those of ``25cab20``: the hub record's
+# ``round4-repro-25cab20.txt`` (base id) and ``round4-stretch-reach-25cab20.txt`` (the three ``mobile_reach`` tests).
+# One test per name, so that each fails on its own without the change.
+
+def test_assigning_env_robot_base_id_reaches_the_robots_base_frame():
+    env = sie.ScratchItchJacoEnv()
+    try:
+        zero = np.zeros(env.action_space.shape)
+        env.reset(seed=0)
+        obs_ref = env.step(zero)[0]
+        assert env.robot_base_id == env.robot.base_id > 0
+
+        env.reset(seed=0)                    # Codex's case: the id of the world body
+        env.robot_base_id = 0
+        assert env.robot.base_id == 0
+        pos, quat = env.robot_base_frame()
+        np.testing.assert_array_equal(pos, np.zeros(3))
+        np.testing.assert_array_equal(quat, [1.0, 0.0, 0.0, 0.0])
+        assert np.abs(env.step(zero)[0] - obs_ref).max() > 0.1     # 25cab20: 0.7071
+
+        env.reset(seed=0)                    # the other direction: through the robot
+        env.robot.base_id = 0
+        assert env.robot_base_id == 0
+        np.testing.assert_array_equal(env.robot_base_frame()[0], np.zeros(3))
+    finally:
+        env.close()
+
+
+def test_assigning_env_base_frame_site_reaches_the_robots_base_frame():
+    env = sie.ScratchItchSawyerEnv()         # the base-frame site is 0.1 m behind and 0.07 m above the base body's origin
+    try:
+        env.reset(seed=0)
+        assert env.base_frame_site is not None and env.base_frame_site == env.robot.base_site
+        body_pos, _ = env.sim.body_pose(env.robot_base_id)
+        assert np.linalg.norm(env.robot_base_frame()[0] - body_pos) > 0.05    # the site's frame, not the body's
+        env.base_frame_site = None           # the frame is the base body's then, as at 25cab20
+        assert env.robot.base_site is None
+        for got, want in zip(env.robot_base_frame(), env.sim.body_pose(env.robot_base_id)):
+            np.testing.assert_array_equal(got, want)
+    finally:
+        env.close()
+
+
+def _stretch_reach_setup():
+    env = sie.ScratchItchStretchEnv()
+    try:
+        env.reset(seed=0)                    # mobile_reach reads the end effector's site and the base's free joint
+        goal = env.sim.data.site_xpos[env.ee_site] + np.array([0.0, 0.0, 0.04])
+        reach = env.mobile_reach(goal, seed=0)
+        assert reach < 1e-6                  # 25cab20: 3.1e-8
+    except BaseException:
+        env.close()
+        raise
+    return env, goal, reach
+
+
+def test_assigning_env_ee_site_reaches_the_robots_mobile_reach():
+    env, goal, reach = _stretch_reach_setup()
+    try:
+        site = env.ee_site
+        assert site == env.robot.ee_site
+        env.ee_site = 0                      # a site that is not the end effector's; 25cab20: error 0.787
+        assert env.robot.ee_site == 0
+        assert env.mobile_reach(goal, seed=0) > 0.01
+        env.robot.ee_site = site             # and back, through the robot
+        assert env.ee_site == site and env.mobile_reach(goal, seed=0) == reach
+    finally:
+        env.close()
+
+
+def test_assigning_env_base_free_qadr_reaches_the_robots_mobile_reach():
+    env, goal, reach = _stretch_reach_setup()
+    try:
+        qadr = env.base_free_qadr
+        assert qadr == env.robot.base_free_qadr
+        env.base_free_qadr = 0               # 25cab20: 4.0e-6
+        assert env.robot.base_free_qadr == 0
+        assert abs(env.mobile_reach(goal, seed=0) - reach) > 1e-7
+        env.robot.base_free_qadr = qadr
+        assert env.mobile_reach(goal, seed=0) == reach
+    finally:
+        env.close()
+
+
+def test_assigning_env_reach_starts_reaches_the_robots_mobile_reach():
+    env, goal, reach = _stretch_reach_setup()
+    try:
+        assert env.REACH_STARTS == env.robot.REACH_STARTS == 5
+        env.REACH_STARTS = 0                 # no start at all: the best error stays infinite (25cab20: inf)
+        assert env.robot.REACH_STARTS == 0
+        assert env.mobile_reach(goal, seed=0) == np.inf
+        del env.REACH_STARTS                 # back to the class's 5 (the name is deletable, as an instance attribute was)
+        assert env.REACH_STARTS == 5 and env.mobile_reach(goal, seed=0) == reach
+    finally:
+        env.close()
+
+
 def test_jaco_observes_every_arm_joint_whatever_wheel_joints_says():
     """Card #118 review round 2: the moved Jaco inherited Robot.obs_joints, which drops ``wheel_joints``, so a
     ScratchItchJaco with ``robot_kwargs = {'wheel_joints': ['j2s7s300_joint_1']}`` observed 29 values where
