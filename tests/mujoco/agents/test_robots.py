@@ -420,3 +420,36 @@ def test_jaco_keeps_its_pre_reorganisation_positional_constructor():
         Jaco('jaco', name='again')
     with pytest.raises(TypeError):
         Jaco(*range(27))
+
+
+def test_jaco_observes_every_arm_joint_whatever_wheel_joints_says():
+    """Card #118 review round 2: the moved Jaco inherited Robot.obs_joints, which drops ``wheel_joints``, so a
+    ScratchItchJaco with ``robot_kwargs = {'wheel_joints': ['j2s7s300_joint_1']}`` observed 29 values where
+    ``25cab20`` gave 30. The Jaco has no wheels: the field exists for the old positional constructor and
+    changes nothing, in the properties and in the env."""
+    from assistive_mujoco.envs.agents.jaco import Jaco
+    from assistive_mujoco.envs.agents.stretch import Stretch
+    joint_1, joint_7 = 'j2s7s300_joint_1', 'j2s7s300_joint_7'
+    assert Jaco(wheel_joints=[joint_1]).obs_joints == Jaco().arm_joints
+    assert Jaco(wheel_joints=[joint_1, joint_7]).obs_joints == Jaco().arm_joints
+    # a robot that does have wheels still does not observe them
+    stretch = Stretch()
+    assert stretch.wheel_joints and not set(stretch.wheel_joints) & set(stretch.obs_joints)
+
+    plain = sie.ScratchItchJacoEnv()
+    wheeled = type('ScratchItchJacoWheelJointEnv', (sie.ScratchItchJacoEnv,),
+                   {'robot_kwargs': {'wheel_joints': [joint_1]}})()
+    try:
+        obs_plain, _ = plain.reset(seed=0)
+        obs_wheeled, _ = wheeled.reset(seed=0)
+        assert plain.observation_space.shape == wheeled.observation_space.shape == (30,)
+        assert obs_plain.shape == obs_wheeled.shape == (30,)
+        np.testing.assert_array_equal(obs_plain, obs_wheeled)
+        action = np.full(plain.action_space.shape, 0.3)
+        for _ in range(3):
+            step_plain, step_wheeled = plain.step(action), wheeled.step(action)
+            np.testing.assert_array_equal(step_plain[0], step_wheeled[0])
+            assert step_plain[1] == step_wheeled[1]
+    finally:
+        plain.close()
+        wheeled.close()
