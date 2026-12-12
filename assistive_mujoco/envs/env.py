@@ -344,8 +344,35 @@ class AssistiveMujocoEnv(gym.Env):
         self.gender = None
         self.impairment = None
         self.poser = None
-        self.human_target_angles = np.zeros(len(self.human.live_joints))
-        self.tremors = np.zeros(len(self.human.live_joints))
+
+    # The person's servo targets, tremor offsets and servo ids, as ScratchItchEnv's attributes of these names
+    # at ``25cab20`` (card #118, review round 3). ``Human.update_targets`` reads the arrays ``Human`` holds,
+    # so these read and write the *current* person's: a copy made at reset would let an assignment such
+    # as ``env.tremors = np.zeros_like(env.tremors)`` reach nothing, and the bed and mouth tasks swap the
+    # person between model variants. Only for an env whose ``human`` is a :class:`Human`.
+    @property
+    def human_actuators(self) -> np.ndarray:
+        return self.human.actuators
+
+    @human_actuators.setter
+    def human_actuators(self, value):
+        self.human.actuators = value
+
+    @property
+    def human_target_angles(self) -> np.ndarray:
+        return self.human.target_angles
+
+    @human_target_angles.setter
+    def human_target_angles(self, value):
+        self.human.target_angles = value
+
+    @property
+    def tremors(self) -> np.ndarray:
+        return self.human.tremors
+
+    @tremors.setter
+    def tremors(self, value):
+        self.human.tremors = value
 
     def tools(self):
         """The task's tools, the one in ``tool`` first (ArmManipulation: two with a two-armed robot;
@@ -384,7 +411,6 @@ class AssistiveMujocoEnv(gym.Env):
 
         self.human_joint_ids = human.joint_ids
         self.human_qadr, self.human_dofadr = human.qadr, human.dofadr
-        self.human_actuators = human.actuators
         self.human_bodies, self.human_geoms = human.bodies, human.geoms
         self.human_visual_geoms = human.visual_geoms
         self.shoulder_id, self.elbow_id, self.wrist_id = human.shoulder_id, human.elbow_id, human.wrist_id
@@ -453,8 +479,6 @@ class AssistiveMujocoEnv(gym.Env):
 
         # seated human (Human.init + setup_joints): limits scaled, pose clipped, right arm live
         self.pose_human(draws)
-        self.human_target_angles = self.human.target_angles
-        self.tremors = self.human.tremors
         mujoco.mj_kinematics(m, d)
         return draws
 
