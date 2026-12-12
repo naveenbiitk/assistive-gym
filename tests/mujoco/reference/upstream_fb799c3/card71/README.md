@@ -7,7 +7,8 @@ unmodified) on pybullet 2.4.8 built from `Zackory/bullet3`. Copied unchanged fro
 `make_tremor.py` (a trembling arm on the bed), `make_contacts.py` (`hover`, `stroke`, `points`:
 wiping and the pressure term's contact count) and, from review round 1, `make_contact_steps.py`
 (`arm_poses`, `scooper`, `sequence`: upstream's own `env.step()` with contact, a wipe kept in one episode,
-arm poses either side of the success distance) made them. Read by
+arm poses either side of the success distance; `sequence_heldout` is the same script with `--first-seed 40`, recorded
+after the substep wiping rule was fixed on `sequence`) made them. Read by
 `tests/mujoco/envs/test_bed_tasks.py`, `test_bed_tasks_contact.py`, `test_human_setups.py` and
 `tools/check_card71_*.py`.
 
@@ -25,5 +26,6 @@ arm poses either side of the success distance) made them. Read by
 | `arm_poses.jsonl.gz` | `7e30f300475fa3f7e7f6b484c053f0c4f941c6ab5150c255e1ea97fac1437133` |
 | `scooper.jsonl.gz` | `3c8b2d988db875feede7c45f8a92f69c0bc55b79e142ac0f7c8ae6e3db493038` |
 | `sequence.jsonl.gz` | `34f693b52bbe92dfd62c140645535e27413cf0cbfc173ea412f78b850e8d5f61` |
+| `sequence_heldout.jsonl.gz` | `73eb795f1e3fcf9763b92e7232da419cb605d8b0a9ec1983f6afa3683e635ffb` |
 
 Do not edit. To test against another recording, point `ASSISTIVE_UPSTREAM_REFERENCE_CARD71` at its folder.
