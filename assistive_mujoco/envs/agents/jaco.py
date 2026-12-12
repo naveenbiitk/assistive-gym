@@ -95,6 +95,14 @@ class Jaco(Robot):
         return self.pybullet_position_gain / self.pybullet_timestep
 
     @property
+    def duplication(self) -> np.ndarray:
+        """One target per action, whatever ``action_duplication`` says. The old ``Jaco`` kept ``action_duplication =
+        None`` as a plain class attribute that nothing read, and its ``duplication`` was ones; :class:`Robot` reads
+        the field (the Stretch's arm drives 4 joints), so this restores the old property. The field is still
+        accepted and can be assigned, and is ignored here as it was (card #118, Codex round 5)."""
+        return np.ones(len(self.arm_joints), dtype=int)
+
+    @property
     def obs_joints(self) -> List[str]:
         """Every arm joint, as before card #118 (upstream observes all of the Jaco's controlled joints).
         ``wheel_joints`` is a field only so that the old positional constructor still works; the Jaco has no
