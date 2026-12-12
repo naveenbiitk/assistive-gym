@@ -165,11 +165,13 @@ class HumanSceneEnv(AssistiveMujocoEnv):
         self.settled = None
         if self.setup == 'seated':
             q_live = self.poser.apply(ls)
+            q_all = np.clip(self.poser.ref_joint_value, *self.poser.joint_ranges(ls).T)
         elif self.setup == 'standing':
             rng_all = self.poser.joint_ranges(ls)
             q = np.clip(self.poser.configuration(self.pose), rng_all[:, 0], rng_all[:, 1])
             height = setups.standing_root_height(self.poser, q)
             q_live = self.poser.apply_configuration(q, ls, root_pos=(0.0, 0.0, height), root_quat=(1.0, 0.0, 0.0, 0.0))
+            q_all = q
         else:
             noise = setups.draw_settle_noise(rng)
             if draws.gender not in self._settlers:
@@ -179,14 +181,18 @@ class HumanSceneEnv(AssistiveMujocoEnv):
             q = settler.ordered(self.settled.q, self.poser.ref)
             q_live = self.poser.apply_configuration(q, ls, root_pos=self.settled.root_pos,
                                                     root_quat=self.settled.root_quat)
+            q_all = q
         mujoco.mj_kinematics(m, d)
         if self.live:
             # the poser's angles come in upstream index order (``self.live``); the controller keeps the
             # caller's order of ``controllable_joints``, so match them by joint name
             by_name = dict(zip(self.live, q_live))
             q_live = np.array([by_name[j] for j in self.human.controllable_joints])
+            # every joint's angle by name: the welded ones of the arm enter the realistic-limit classifier
+            fixed = {self.poser.ref.joint(i).name: float(q_all[i]) for i in range(self.poser.ref.njnt)}
             self.human.reset(self.sim, draws, q_live, reactive_force=self.reactive_force,
-                             reactive_gain=self.reactive_gain, motor_gain=self.motor_gain, motor_force=self.motor_force)
+                             reactive_gain=self.reactive_gain, motor_gain=self.motor_gain, motor_force=self.motor_force,
+                             fixed_angles=fixed)
             torque = self.control == HumanController.TORQUE and self.controllable
             self.servo_ids = np.array([] if torque else self.human.actuator_ids, dtype=int)
         else:

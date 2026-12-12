@@ -141,9 +141,10 @@ def test_bed_settle_is_deterministic():
 @pytest.mark.parametrize('impairment', ['none', 'tremor'])
 def test_setups_stable_for_5_seconds(setup, impairment):
     """50 control steps (5 s) with zero actions, both genders: welded bodies stay put, live joints
-    stay near their start pose, contact forces bounded, no NaN. Card #69 setups_summary.txt: live
-    drift at most 0.22 rad and peak forces at most 114 N at any physics substep (a standing tremor
-    arm starting inside the hips); bounds here are looser regression bounds."""
+    stay near their start pose at every physics substep (not only at the end), contact forces
+    bounded, no NaN. Card #69 setups_summary.txt: the largest live drift and the peak forces at any
+    physics substep are in the record (a standing tremor arm starts inside the hips); bounds here are
+    looser regression bounds."""
     joints = group_joints('right_arm')
     env = HumanSceneEnv(setup=setup, controllable_joints=joints, human_impairment=impairment, reactive_force=1.0)
     try:
@@ -155,8 +156,12 @@ def test_setups_stable_for_5_seconds(setup, impairment):
             fixed = [b for b in env.human_bodies if not any(_descends(m, b, lb) for lb in live_bodies)]
             x0 = d.xpos[fixed].copy()
             q0 = env.human.joint_angles()
-            peaks, substeps = [env.total_force_on_human], []        # reset state; every physics substep
-            env.sim.on_substep = lambda: substeps.append(env.force_on_human())
+            peaks, substeps, drifts = [env.total_force_on_human], [], []   # reset state; every physics substep
+
+            def on_substep():
+                substeps.append(env.force_on_human())
+                drifts.append(np.abs(env.human.joint_angles() - q0).max())
+            env.sim.on_substep = on_substep
             try:
                 for _ in range(50):
                     env.step(np.zeros(env.action_space.shape))
@@ -167,7 +172,7 @@ def test_setups_stable_for_5_seconds(setup, impairment):
             assert len(substeps) == 50 * env.n_substeps
             peak = max(peaks + substeps)
             assert np.abs(d.xpos[fixed] - x0).max() < 1e-9
-            assert np.abs(env.human.joint_angles() - q0).max() < 0.5
+            assert len(drifts) == len(substeps) and max(drifts) < 0.5     # the largest, not the final, drift
             assert peak < 200.0
     finally:
         env.close()

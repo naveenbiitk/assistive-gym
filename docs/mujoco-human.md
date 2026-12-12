@@ -106,6 +106,15 @@ Upstream's rules, kept:
   (`legacy/assistive_gym/envs/arm_limits_model.py`, loaded by path so the PyBullet envs are not
   imported); a pose is valid when the output is above 0.5 (Keras `predict_classes`). An invalid
   pose is set back to the last valid one, clipped to the joint ranges, with zero velocity.
+  * The classifier reads all four joints of the arm whether or not they are controllable, as
+    upstream does (`get_joint_angles` reads a static joint too). Live ones come from `qpos`; a
+    welded one is read at the angle it is welded at, which the task gives to
+    `HumanController.reset(fixed_angles={joint name: angle})` (`HumanSceneEnv` passes every joint's
+    angle from its poser, in all three set-ups). So `controllable_joints=('j_right_shoulder_x',)`
+    works, and the set-back moves the live joints only. A controllable human with a welded arm
+    joint and no `fixed_angles` entry for it raises a `KeyError` at reset; without the classifier
+    (no controllable shoulder, or not controllable) none is needed. With both shoulders
+    controllable the right arm is classified, as upstream.
 * **The action space** is upstream's `action_space_human`: [-1, 1] per controllable joint,
   float32, empty when the human is not controllable.
 * **Joint order.** `controllable_joints` may be listed in any order. Actions, tremor draws and
@@ -187,9 +196,10 @@ independent one with `servo_rule='independent'`.
 
 ## 7. Checks (card #69)
 
-All from `tools/human_checks.py`. The tremor, set-up, arm-limit, control and speed numbers
-below are card #102's rerun with the coupled servos (hub
-`experiments/files/2026-12-10-card102-coupled-servos/merged/card69/`). Card #69's own numbers, with
+All from `tools/human_checks.py`. The tremor, arm-limit, control and speed numbers below are
+card #102's rerun with the coupled servos (hub
+`experiments/files/2026-12-10-card102-coupled-servos/merged/card69/`); the set-up and passive
+numbers are card #69 review 2's rerun on the current fork `main`. Card #69's own numbers, with
 card #85's servos, are in hub `experiments/files/2026-12-10-card69-human/`.
 
 * **Tremor** (the card #44 failure). 100 seeds × 200 steps per case, with the impairment forced
@@ -212,11 +222,19 @@ card #85's servos, are in hub `experiments/files/2026-12-10-card69-human/`.
   * The controllable case does **not** meet the force bound (section 6, difference 8). It has no
     NaN and no solver failure.
 * **Set-ups.** 5 s with zero actions, every set-up × impairment × gender, seeds 0–3, with
-  upstream's gravity compensation.
+  upstream's gravity compensation. Card #69 review 2, hub `port-review2-setups/`: fork `0f4f5ce`
+  (fork `main` `aa20634` and the review's changes), which measures the motion at every physics
+  substep and not only after the last step. Where this changed no number, the old tool on fork
+  `main` gives the same values (hub `compare_setups_main_vs_review2.txt`).
   * Welded bodies do not move, and there is no NaN.
-  * Live joints drift at most 0.25 rad (seated head tremor).
+  * Live joints, largest drift from the start pose at any physics substep (the drift at the last
+    step in brackets; tremor humans, the only ones with live joints in these runs apart from the
+    seated arm with a reactive force): seated head 0.247 (0.247) rad, seated right arm 0.161 (0.150),
+    standing right arm 0.128 (0.125), lying right arm 0.106 (0.088). The largest motion of any body:
+    0.034 m (0.034), 0.093 (0.062), 0.108 (0.093), 0.036 (0.036). Until review 2 only the last step
+    was read.
   * Peak forces with a tremor, at the reset state / at any physics substep / at the step ends after
-    reset: lying 16.8 / 28.7 / 29.7 N, standing 157.0 / 157.5 / 66.5 N, seated right arm
+    reset: lying 13.95 / 39.29 / 27.40 N, standing 157.0 / 157.5 / 66.5 N, seated right arm
     0 / 17.0 / 20.9 N, seated head 0 N. The other
     impairments (no live joints in these runs, apart from the seated arm with a reactive force)
     read 0 N. At upstream's zero pose the female's right forearm starts 16.2 mm inside the hips,
@@ -224,14 +242,16 @@ card #85's servos, are in hub `experiments/files/2026-12-10-card69-human/`.
     `standing_overlaps.py`). These overlaps are the likely source of the standing peak; the force
     was not attributed to particular contacts.
 * **Passive checks**, beyond upstream: every joint free and unactuated, under real gravity, for
-  5 s (`setups_summary.txt`).
-  * Lying, five settle draws per gender: at the last step the signed vertical contact force of
-    the bed (normal and friction) is 0.994–1.003 of the weight. Under full gravity the body is
-    not at rest after 5 s: on 3 of the 10 draws the largest velocity entry (joint or chest rad/s,
-    or chest m/s) in the last second is still 2.6–5.1, on the other 7 it is 0.12–1.07. Nothing damps the
-    free joints; which body moves was not checked. So the 5 s stability above holds with
-    upstream's gravity compensation, not under full gravity.
-  * Seated: the arms and head swing as undamped pendulums, without NaN.
+  5 s (`setups_summary.txt`, review 2 run).
+  * Lying, five settle draws per gender, with card #71's settle: at the last step the signed
+    vertical contact force of the bed (normal and friction) is 0.999–1.004 of the weight, and the
+    largest velocity entry (joint or chest rad/s, or chest m/s) in the last second is 0.05–0.17 on
+    all 10 draws (0.58–5.5 in the first second). Card #69's run 3, before card #71's settle, had
+    3 of 10 draws still at 2.6–5.1 in the last second; the change was not traced (the settled start
+    poses and the contact settings both changed). Nothing damps the free joints, and 0.17 is not
+    zero: "at rest" here means the last-second speeds above.
+  * Seated: the arms and head swing as undamped pendulums, without NaN (last-second peak 1.9 and
+    8.8 rad/s, male and female).
 * **Arm limits** (`arm_limits.txt`).
   * The classifier marks 43 % of uniform in-limit arm poses valid.
   * An arm driven into an invalid pose is reset 430 (male) and 427 (female) times in 100 steps
@@ -252,7 +272,8 @@ card #85's servos, are in hub `experiments/files/2026-12-10-card69-human/`.
 
 * Dressing (#72), the last task env that uses the human. Feeding and Drinking (#70), BedBathing and
   ArmManipulation (#71) are ported. Cooperative `*Human` envs and their training are out of scope.
-* The lying numbers of section 7 (tremor, set-up forces, passive checks, speed) were measured with
-  the settle before card #71 changed it, and were not measured again.
+* The lying numbers of section 7's tremor table and of the speed line were measured with the
+  settle before card #71 changed it, and were not measured again. The set-up and passive checks
+  were (card #69 review 2).
 * SMPL-X mesh humans: out of scope until the owner settles the SMPL registration question.
 * The cause of difference 8: card #124. Difference 7 (card #123) is handled in card #71.
