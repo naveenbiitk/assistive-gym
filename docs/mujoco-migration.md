@@ -376,16 +376,20 @@ rest are choices.
    hub `2026-12-09-card85-run5-probes/energy_test_margin0.txt`). That shows the margin stops
    that rise in this setup, not that the clamp adds no energy in every state. With contacts on,
    the falling hand touches the robot's links 1 and 2 at `limit_scale` 0.6 and then rises:
-   3 mm at `a2b4ad9`, 1.15 cm after card #81's contact settings were merged (fork PR #13). Card
-   #81 run 3 measured that this rise needs both the contact and the clamp: with the clamp off,
-   or with the robot and tool colliding with nothing, the hand does not rise. Of card #81's
-   settings only the friction changes behaviour (0.25 instead of 1.0), and the friction alone
-   takes the rise from 2.9 mm to 1.15 cm (hub `…card81-contact/port-r3/clamp-contact-rise/arm_rise.txt`;
-   follow-up hub card #109). So a contact pushing a clamped joint can lift the arm by about a
-   centimetre in this setup; the energy balance of that case was not measured. Run 4 called
-   the rise "the contact, not the clamp"; card #81's measurement shows it needs both. In the
-   env the clamp acts only on a tremor human, and no tremor seed of 0–999 reached a limit
-   under random actions (below).
+   3 mm at `a2b4ad9`, 1.15 cm after card #81's contact settings were merged (fork PR #13), with
+   card #85's per-joint servos. Card #81 run 3 measured that this rise needs both the contact and
+   the clamp: with the clamp off, or with the robot and tool colliding with nothing, the hand does
+   not rise (hub `…card81-contact/port-r3/clamp-contact-rise/arm_rise.txt`). Run 4 called the
+   rise "the contact, not the clamp"; card #81's measurement shows it needs both. **Card #109
+   ran the same setup in upstream: its clamp lifts the arm under contact too** (6–28 mm on 50
+   of its poses with the clamp switched on by hand, none without it). From the port's own 50
+   start poses, with card #102's coupled servos, the port's rise is at most 6.6 mm and never
+   above upstream's at the same pose; from upstream's 50 poses it reaches 36 mm and is above
+   upstream's on 19 poses, by up to 22 mm, where the robot's contact force is 2.4 times
+   upstream's at the same pose (median; 1.3 times elsewhere; the cause was not isolated). A tremor human, the only one the env clamps, rises on neither side. The clamp is
+   unchanged; `tests/mujoco/envs/test_clamp_under_contact.py` pins the result with contacts on
+   (`docs/mujoco-contact.md` section 7). In the env the clamp acts only on a tremor human, and
+   no tremor seed of 0–999 reached a limit under random actions (below).
 
    *Measured, seeds 0–999 × 200 random steps at the run 5 code* (hub
    `2026-12-09-card85-run5-probes/`, `README.md`). The clamp is on for the 246 tremor seeds,
@@ -739,7 +743,10 @@ parity bound since card #102 (difference 2): the coupled servos differ from upst
   switched off (a tremor human at `limit_scale` 1, and the clamp by hand at 0.6; 5 s), the hand
   sinks more than 0.1 m and never rises more than 1 cm above its start
   (`test_clamped_arm_under_gravity_sinks_and_never_rises`; with the limit margin set to 0 it
-  fails, +0.63 and +0.59 m).
+  fails, +0.63 and +0.59 m). With contacts on, from the port's own start poses, the hand never
+  rises more than upstream's at the same pose plus 1 mm, for a `limits` human with and without the
+  clamp and for a tremor human (`test_clamp_under_contact.py`, card #109; seeds 1 and 8, all 50
+  under `-m slow`; limit margin 0 fails it, +536 mm).
 * **`close()`** and **vec-env seeds**: as card #67.
 
 ## 6. Human model plan

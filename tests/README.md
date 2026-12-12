@@ -20,6 +20,7 @@ filter, so `-m "not parity"` also runs the slow tests; use
 | `test_force_bound_100_seeds_200_random_steps` (`mujoco/envs/test_upstream_physics.py`) | 100 seeds x 200 steps | `test_force_bound_10_seeds_200_random_steps`, seeds 0-9 |
 | `test_100_seeds_10_random_steps_no_nan_no_large_force` (`mujoco/envs/test_forces_ik_lifetime.py`) | 100 seeds x 10 steps | `test_10_seeds_10_random_steps_no_nan_no_large_force`, seeds 0-9 |
 | `test_tremor_human_trembles_with_bounded_forces`, the `100 seeds` and `25 seeds` cases (`mujoco/agents/test_human_tremor.py`) | 100 or 25 seeds x 200 steps per case | the `10 seeds` cases, seeds 0-9 |
+| `test_arm_falling_onto_the_robot_50_poses` (`mujoco/envs/test_clamp_under_contact.py`), 3 cases | 50 start poses x 50 steps per case, 130 s | `test_arm_falling_onto_the_robot_rises_no_higher_than_upstream`, seeds 1 and 8 |
 
 Run the slow set after a change to physics, contacts, servos, the human model or
 a robot's reset. A new test that sweeps many seeds should be marked `slow` and
