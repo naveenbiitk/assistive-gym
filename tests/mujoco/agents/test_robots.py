@@ -616,6 +616,46 @@ def test_assigning_env_reach_starts_reaches_the_robots_mobile_reach():
         env.close()
 
 
+def test_a_class_level_reach_starts_on_an_env_subclass_decides_mobile_reach():
+    """Card #118 review round 5 (Codex, finding 1): at ``25cab20`` ``REACH_STARTS`` was a class attribute of the env and
+    ``mobile_reach`` read it through ``self``, so an env subclass could override it at class level. Round 4 made the
+    env's name a view of the robot's (:class:`_RobotField`), and a class-level override replaces that view on the
+    subclass; ``mobile_reach`` delegated to the robot, which read its own 5. The env now hands its own value over.
+    Numbers of ``25cab20`` (``round5-repro-25cab20.txt``, seed 0, goal 4 cm above the end effector): 0 starts inf,
+    1 start 4.0e-6 m, the default 5 starts 3.1e-8 m."""
+    env, goal, reach = _stretch_reach_setup()
+    env.close()                              # the default env's 5-start error, for comparison
+    assert reach < 1e-6
+
+    def reach_of(name, starts):
+        sub = type(name, (sie.ScratchItchStretchEnv,), {'REACH_STARTS': starts})
+        e = sub()
+        try:
+            e.reset(seed=0)
+            g = e.sim.data.site_xpos[e.ee_site] + np.array([0.0, 0.0, 0.04])
+            return e, e.mobile_reach(g, seed=0), g
+        except BaseException:
+            e.close()
+            raise
+
+    env, error, goal = reach_of('ScratchItchStretchNoStartsEnv', 0)
+    try:
+        assert env.REACH_STARTS == 0 and error == np.inf                 # 25cab20: inf; the robot's own 5 gave 3.1e-8
+        assert env.robot.REACH_STARTS == 5                               # the override is the env's, as before
+        assert env.robot.mobile_reach(goal, seed=0) == reach             # the robot called directly keeps its default
+        assert env.robot.mobile_reach(goal, seed=0, starts=0) == np.inf  # and takes the number as a keyword
+        assert env.mobile_reach(goal, seed=0, starts=3) < 1e-6           # an explicit number wins over the env's name
+        env.REACH_STARTS = 2                                             # an instance assignment on top of the class's
+        assert env.mobile_reach(goal, seed=0) < 1e-6
+    finally:
+        env.close()
+    env, error, goal = reach_of('ScratchItchStretchOneStartEnv', 1)
+    try:
+        assert abs(error - reach) > 1e-7                                 # 25cab20: 4.0e-6 against 3.1e-8
+    finally:
+        env.close()
+
+
 def test_jaco_observes_every_arm_joint_whatever_wheel_joints_says():
     """Card #118 review round 2: the moved Jaco inherited Robot.obs_joints, which drops ``wheel_joints``, so a
     ScratchItchJaco with ``robot_kwargs = {'wheel_joints': ['j2s7s300_joint_1']}`` observed 29 values where
@@ -652,3 +692,41 @@ def test_jaco_observes_every_arm_joint_whatever_wheel_joints_says():
     finally:
         plain.close()
         wheeled.close()
+
+
+def test_jaco_sends_one_target_per_action_whatever_action_duplication_says():
+    """Card #118 review round 5 (Codex, finding 2): the old ``Jaco`` kept ``action_duplication = None`` as a class
+    attribute that nothing read, and its ``duplication`` was one target per action. The moved ``Jaco`` inherited
+    ``Robot.duplication``, so ``env.robot.action_duplication = [2, 0, 1, 1, 1, 1, 1]`` changed the servo targets of
+    a step and ``[2, 1, 1, 1, 1, 1, 1]`` raised ValueError, where ``25cab20`` changed and raised nothing
+    (``round5-repro-25cab20.txt``). The Stretch's duplication is its own and stays.
+
+    The targets are compared as well as the observation: the servos saturate (1 N m), so a different target on the
+    same side of the joint gives the same motion."""
+    from assistive_mujoco.envs.agents.jaco import Jaco
+    from assistive_mujoco.envs.agents.stretch import Stretch
+    values = ([2, 0, 1, 1, 1, 1, 1], [2, 1, 1, 1, 1, 1, 1], [1, 1, 1, 4, 1])
+    robot = Jaco()
+    for value in values:
+        robot.action_duplication = value
+        np.testing.assert_array_equal(robot.duplication, np.ones(7, dtype=int))
+    np.testing.assert_array_equal(Stretch().duplication, [1, 1, 1, 4, 1])
+
+    def run(value, action):
+        env = sie.ScratchItchJacoEnv()
+        try:
+            env.reset(seed=0)
+            if value is not None:
+                env.robot.action_duplication = value
+            obs, reward, _, _, _ = env.step(action)
+            return env.sim.data.ctrl[env.robot_actuators].copy(), obs, reward
+        finally:
+            env.close()
+
+    for action in (np.zeros(7), np.ones(7)):
+        ctrl, obs, reward = run(None, action)
+        for value in values:
+            got = run(value, action)         # [2, 1, ...] and [1, 1, 1, 4, 1] raised ValueError before the fix
+            np.testing.assert_array_equal(got[0], ctrl)
+            np.testing.assert_array_equal(got[1], obs)
+            assert got[2] == reward
