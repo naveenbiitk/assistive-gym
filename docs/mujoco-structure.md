@@ -210,6 +210,7 @@ records a fork commit still runs at that commit.
 | `robots.base.URDFRobot` | `envs.agents.robot.Robot` |
 | `robots.<robot>` | `envs.agents.<robot>` |
 | `Jaco.finger_joints` | `Jaco.gripper_joints`, as on every robot. The old name still reads and writes the same list (a property), the old keyword and the old positional order of `Jaco(...)` still work, and so does `case Jaco('jaco', 'jaco/jaco.xml', ...)` (`Jaco.__match_args__` is the old order). `Jaco.add_to_scene` reads `finger_joints`, so a subclass that declares a `finger_joints` field of its own freezes the fingers it names (`()` leaves all three live), as before |
+| `Jaco.action_duplication` (a plain class attribute, `None`, that nothing read) | a field inherited from `Robot`, so `Jaco(action_duplication=...)` and `robot_kwargs` take it (a `TypeError` before). The Jaco ignores it, as before: `Jaco.duplication` is one target per action and `Jaco.duplicates_actions` is `False`, so neither the targets of a step nor the gain rules of Feeding, Drinking and Dressing read it. The Stretch's `[1, 1, 1, 4, 1]` is its own |
 | `Jaco.wheel_joints` (a field, empty) | unchanged: the Jaco has no wheels and observes every arm joint whatever it says (`Jaco.obs_joints`; `Robot.obs_joints`, which drops the wheels, is for the Stretch) |
 | `human.params` | `envs.human_params` |
 | `human.builder`, `human.human` | `envs.human_creation` |
@@ -233,7 +234,10 @@ and writes the field of `env.robot` that the robot's own methods read (`base_id`
 names that a public method of the env reads through the robot (`robot_base_frame()` reads the first two, `mobile_reach()` the others; `REACH_STARTS`
 exists on a Stretch env only, as only the Stretch has `mobile_reach`),
 so `env.robot_base_id = 0` after a reset puts the observation in the world frame, as it did before the move, and `env.ee_site = k` changes
-what `mobile_reach` measures. They exist after the first `reset`, as before (before it, reading them raises `AttributeError`). The other
+what `mobile_reach` measures. The first four exist after the first `reset`, as before (before it, reading them raises `AttributeError`);
+`REACH_STARTS` is 5 on a Stretch env from the start, also read on the class (`ScratchItchStretchEnv.REACH_STARTS`), as it was a class attribute. An env subclass that sets
+`REACH_STARTS` at class level (`REACH_STARTS = 0` leaves `mobile_reach` no start and an infinite error) decides the number of starts of its own `mobile_reach`, as before: the class's value
+replaces the view on that subclass, and `env.mobile_reach` hands the value it reads to `Stretch.mobile_reach(starts=...)`, a keyword of the robot's own method. The other
 ids the env keeps from its robot (`robot_joint_ids`, `robot_actuators`, `robot_qadr`, `robot_dofadr`, `robot_lower`, `robot_upper`,
 `robot_obs_qadr`, `lift_qadr`, `wheel_geoms`, `robot_geoms`, `robot_mount_geoms`, `robot_moving_geoms`) are still copies made at the reset:
 no public method of the env reads them through the robot, and the next `reset` sets them again.
@@ -252,6 +256,17 @@ with a controllable person (`human_controllable`, which `25cab20` did not have) 
 `HumanController.apply_action` from its own copy of the draws and its own target array, so assigning these names there reaches
 nothing. As at `25cab20`, `env.human_actuators` does not exist before the first `reset`, and the servo ids the env keeps
 (`env.servo_ids`) are resolved at reset: assigning `human_actuators` moves the person's writes, not those.
+
+Differences from `25cab20` that the round-5 probes found (a subclass or an assignment on the robot or the env class; `robot_reassign_wide.py`,
+`env_class_override_probe.py` in the hub record) and that are **not** restored, each with its reason:
+
+| What | `25cab20` | Now | Why |
+| --- | --- | --- | --- |
+| A bare class attribute `base_frame_site = ...` or `tool_mount_site = ...` in a `Jaco` subclass (no annotation) | read through the instance (`tool_mount_site = 'x'` raised when the tool was attached; `base_frame_site = 'x'` changed the rollout) | ignored: both are dataclass fields of `Robot` now, and the generated `__init__` sets them | the Jaco is a `Robot`. Declare the field in a `@dataclass` subclass (`base_frame_site: str = '...'`), which works as before. The same override of any other field was ignored then too |
+| A bare class attribute `finger_joints = [...]` in a `Jaco` subclass | ignored (the `__init__` set the field) | names the fingers to freeze | `finger_joints` is a property of `gripper_joints` that `Jaco.add_to_scene` reads (round 4), and a class attribute replaces a property; the annotated form `finger_joints: tuple = ...` is what worked at `25cab20` and still does |
+| `Jaco.placement = 'toc'` assigned before the first `reset` | `AttributeError` at reset (the old class had no `root_pose`, which the base placement reads) | the arm is placed by the TOC search | the Jaco is a `Robot` and has `position_robot_toc` |
+| `Robot.ARM_FIELDS` overridden in a subclass to drop a name | no effect | `TypeError` at construction | the constant is read by `Robot._hand`, which builds the `Hand` of every robot; it is an internal list, not a setting |
+| `TIME_STEP`, `N_SUBSTEPS` overridden at class level in an env subclass | no effect: the constructor's default came from the module constant | sets the physics step | card #70 (`dec9d0d`) made them class-level settings, which Feeding, Drinking and Dressing use; not a result of the reorganisation |
 
 Private methods of the start-pose search moved to `Robot` too; overriding
 `env._robot_self_penetration` no longer changes the TOC search (override `Robot.self_penetration`).
