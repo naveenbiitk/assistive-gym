@@ -160,7 +160,9 @@ class ArmManipulationEnv(BedTaskEnv):
     # ------------------------------------------------------------------ forces
     def get_total_force(self):
         """Upstream ``get_total_force``: (right and left tool force, right and left tool force on the
-        person, total force on the person)."""
+        person, total force on the person); zeros while the first observation is read."""
+        if self.contacts_unread:
+            return 0.0, 0.0, 0.0, 0.0, 0.0
         right, left = self.tool, self.tool_left
         tool_right = float(sum(f for _, _, _, f in self.sim.contacts(right.geoms)))
         tool_left = float(sum(f for _, _, _, f in self.sim.contacts(left.geoms)))

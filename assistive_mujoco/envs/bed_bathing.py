@@ -107,7 +107,9 @@ class BedBathingEnv(BedTaskEnv):
     def get_total_force(self):
         """Upstream ``get_total_force``: the forces, and the wiping of the points the cloth touches
         now. Returns (force on the tool, tool's force on the person, total force on the person,
-        newly wiped points)."""
+        newly wiped points); zeros and no wiping while the first observation is read."""
+        if self.contacts_unread:
+            return 0.0, 0.0, 0.0, 0
         total = self.robot_force_on_person()
         tool_force = float(sum(f for _, _, _, f in self.sim.contacts(self.tool_geoms)))
         on_person, new_points = 0.0, 0

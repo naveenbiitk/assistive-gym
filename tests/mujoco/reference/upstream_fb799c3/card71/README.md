@@ -4,9 +4,12 @@ Recorded by card #71 from upstream Assistive Gym (`Healthcare-Robotics/assistive
 unmodified) on pybullet 2.4.8 built from `Zackory/bullet3`. Copied unchanged from the research hub,
 `projects/hri-assistive-sim/experiments/files/2026-12-11-card71-upstream-ref/`, whose
 `make_reference.py` (resets, steps, wipe, counts), `make_settles.py` (settles on seeds 100-131),
-`make_tremor.py` (a trembling arm on the bed) and `make_contacts.py` (`hover`, `stroke`, `points`:
-wiping and the pressure term's contact count) made them. Read by
-`tests/mujoco/envs/test_bed_tasks.py`, `test_human_setups.py` and `tools/check_card71_*.py`.
+`make_tremor.py` (a trembling arm on the bed), `make_contacts.py` (`hover`, `stroke`, `points`:
+wiping and the pressure term's contact count) and, from review round 1, `make_contact_steps.py`
+(`arm_poses`, `scooper`, `sequence`: upstream's own `env.step()` with contact, a wipe kept in one episode,
+arm poses either side of the success distance) made them. Read by
+`tests/mujoco/envs/test_bed_tasks.py`, `test_bed_tasks_contact.py`, `test_human_setups.py` and
+`tools/check_card71_*.py`.
 
 | File | SHA-256 |
 | --- | --- |
@@ -19,5 +22,8 @@ wiping and the pressure term's contact count) made them. Read by
 | `hover.jsonl.gz` | `ed5a0210bb06e6eb3b9dfdb5595b66a5cb50c7f0774f5b205441e0667dc1bb3b` |
 | `stroke.jsonl.gz` | `429880448484c2f0ade2fa59451e3fb31cb986ef5d88148fe4fcc55c6d8d4cd9` |
 | `points.jsonl.gz` | `dd87e73d237a8959603781c9c504c59827496e6bd3bd18bf10b248713a00bfe1` |
+| `arm_poses.jsonl.gz` | `7e30f300475fa3f7e7f6b484c053f0c4f941c6ab5150c255e1ea97fac1437133` |
+| `scooper.jsonl.gz` | `3c8b2d988db875feede7c45f8a92f69c0bc55b79e142ac0f7c8ae6e3db493038` |
+| `sequence.jsonl.gz` | `34f693b52bbe92dfd62c140645535e27413cf0cbfc173ea412f78b850e8d5f61` |
 
 Do not edit. To test against another recording, point `ASSISTIVE_UPSTREAM_REFERENCE_CARD71` at its folder.

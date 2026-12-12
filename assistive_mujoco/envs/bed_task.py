@@ -13,6 +13,7 @@ differs. Kept from the reference, in its reset order:
 * gravity: the world's -9.81; robot (but the Stretch) and tools weightless; the person's per-body
   gravity is the task's.
 """
+import contextlib
 from typing import Optional
 
 import numpy as np
@@ -74,6 +75,7 @@ class BedTaskEnv(AssistiveMujocoEnv):
     LYING_START_POS = (-0.15, 0.2, 0.95)   # where the person is let go
     NIGHTSTAND_POS = (-0.9, 0.7, 0.0)      # + the base search's random offset in x, y
     ARM_ALWAYS_LIVE = False                # False: the right arm is live only with a tremor
+    contacts_unread = False                # True while ``reset`` reads the first observation (see ``no_contact_readings``)
 
     def __init__(self, **kwargs):
         robot = self.make_robot()
@@ -220,8 +222,22 @@ class BedTaskEnv(AssistiveMujocoEnv):
         self.reset_targets()
         self.start_servos(draws['strength'])
         self.render_human()
-        obs = self._get_obs()
+        with self.no_contact_readings():
+            obs = self._get_obs()
         return obs, self.reset_info(draws)
+
+    @contextlib.contextmanager
+    def no_contact_readings(self):
+        """The first observation reads no contact: its forces are 0 and nothing is wiped. Upstream's ``reset``
+        ends with ``_get_obs()``, which reads the contact points of the last physics step, the settle's, before
+        the robot and the tools were placed: 0 in all eleven envs and seeds 0-2 recorded (card #71). The port
+        has just placed everything, and a contact of the placed state (the PR2's scooper overlapping its own
+        shoulder link, 224-376 N in two seeds) would reach the policy as the first observation only."""
+        self.contacts_unread = True
+        try:
+            yield
+        finally:
+            self.contacts_unread = False
 
     def place_nightstand(self):
         """Upstream: the nightstand goes where the base search's random offset put the mounted arm."""

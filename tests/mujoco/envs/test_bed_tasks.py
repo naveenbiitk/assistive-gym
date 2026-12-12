@@ -3,11 +3,8 @@ terms against upstream, the wiping bookkeeping, the pressure term, force bound, 
 
 Reference values: upstream Assistive Gym ``fb799c3`` (``reference/upstream_fb799c3/card71/``, recorded
 by the research hub's ``experiments/files/2026-12-11-card71-upstream-ref/make_reference.py``;
-``ASSISTIVE_UPSTREAM_REFERENCE_CARD71`` points at another recording)."""
-import gzip
-import json
-import os
-
+``ASSISTIVE_UPSTREAM_REFERENCE_CARD71`` points at another recording). The replay helpers are in
+``bed_replay.py``; ``test_bed_tasks_contact.py`` compares ``step()`` with upstream's where there is contact."""
 import numpy as np
 import pytest
 import gymnasium as gym
@@ -15,26 +12,19 @@ from gymnasium.utils.env_checker import check_env
 
 import mujoco
 import assistive_mujoco
-from assistive_mujoco.core.transforms import invert_transform, multiply_transforms, xyzw_to_wxyz
+from assistive_mujoco.core.transforms import xyzw_to_wxyz
 from assistive_mujoco.envs.agents import robot as robot_module
-from assistive_mujoco.envs.agents.human import joint_names_by_index
 from assistive_mujoco.envs.arm_manipulation_envs import ArmManipulationEnv
 from assistive_mujoco.envs.bed_bathing import wiping_points
 from assistive_mujoco.envs.human_setups import human_gravcomp
 
-from conftest import JOINT_LIMIT_TOL, REPO, _assert_settings
+from bed_replay import (read_reference as _read, replay_reset, set_robot, place_tool, upstream_pose, wipe_at)
+from conftest import JOINT_LIMIT_TOL, _assert_settings
 
 BED_ROBOTS = ('Jaco', 'PR2', 'Baxter', 'Sawyer', 'Stretch', 'Panda')
 ARM_ROBOTS = ('Jaco', 'PR2', 'Baxter', 'Sawyer', 'Panda')
 ENVS = [('BedBathing', r) for r in BED_ROBOTS] + [('ArmManipulation', r) for r in ARM_ROBOTS]
 FORCE_LIMIT = 1000.0  # N, the card #44 threshold
-REFERENCE = os.environ.get('ASSISTIVE_UPSTREAM_REFERENCE_CARD71',
-                           os.path.join(REPO, 'tests', 'mujoco', 'reference', 'upstream_fb799c3', 'card71'))
-
-
-def _read(name):
-    with gzip.open(os.path.join(REFERENCE, name), 'rt') as f:
-        return [json.loads(line) for line in f]
 
 
 @pytest.fixture(scope='module')
@@ -65,64 +55,6 @@ def envs():
         e.close()
 
 
-def upstream_pose(state):
-    """A recorded upstream person (``chest_pos``, ``chest_quat`` x, y, z, w, ``q`` by joint index) as
-    the port's settled pose."""
-    names = joint_names_by_index()
-    return dict(root_pos=state['chest_pos'], root_quat=xyzw_to_wxyz(state['chest_quat']),
-                q={name: state['q'][i] for i, name in names.items()})
-
-
-def replay_reset(env, r):
-    """The env in upstream's reset state ``r``: the person's draws and pose, robot base and joints."""
-    u = env.unwrapped
-    draws = {k: r[k] for k in ('gender', 'impairment', 'limit_scale', 'strength', 'tremors')}
-    draws.update(settled=upstream_pose(r['human']), arm_settle=False)
-    env.reset(seed=r['seed'], options={'human_draws': draws})
-    # (ArmManipulation sets the right arm after the settle; upstream's final pose replaces that)
-    u.human.lie(draws['settled'], r['limit_scale'], u.impairment, u.human.tremors)
-    set_robot(u, r['robot_state'])
-    return u
-
-
-def set_robot(u, state):
-    u.robot.set_base_pos_orient(np.array(state['base_pos']), xyzw_to_wxyz(state['base_quat']))
-    # upstream lists a one-armed robot's joints twice in ArmManipulation
-    u.sim.data.qpos[u.robot.qadr] = state['q'][-len(u.robot.joint_ids):]
-    u.hold_initial_pose()
-    u.sim.forward()
-
-
-def place_tool(u, pos, quat, site=None):
-    """Move the (welded) tool's ``site`` (its base) to a world pose by moving the robot's base: a scripted
-    contact."""
-    if site is None:
-        site = mujoco.mj_name2id(u.sim.model, mujoco.mjtObj.mjOBJ_SITE, 'tool/tool_base')
-    tool = u.sim.site_pose(site)
-    in_base = multiply_transforms(*invert_transform(*u.robot.base_pose()), *tool)
-    u.robot.set_base_pos_orient(*multiply_transforms(pos, quat, *invert_transform(*in_base)))
-    u.sim.forward()
-
-
-def arm_surface(u, link, point):
-    """Outward normal of the arm's capsule (axis along the link's -z) at a world ``point`` on it."""
-    pos, quat = u.sim.body_pose(u.link_ids[link])
-    local = multiply_transforms(*invert_transform(pos, quat), point, [1, 0, 0, 0])[0]
-    length = {'male': (0.279, 0.257), 'female': (0.264, 0.234)}[u.gender][link == 'right_elbow']
-    normal = local - [0.0, 0.0, np.clip(local[2], -length, 0.0)]
-    rot = np.zeros(9)
-    mujoco.mju_quat2Mat(rot, quat)
-    return rot.reshape(3, 3) @ (normal / np.linalg.norm(normal))
-
-
-def wipe_at(u, link, point, depth=0.003):
-    """Put the wiper's face ``depth`` m into the arm at ``point``, flat on the surface."""
-    normal = arm_surface(u, link, point)
-    axis = np.cross([0.0, 0.0, 1.0], normal)
-    quat = np.array([1.0 + normal[2], axis[0], axis[1], axis[2]])
-    place_tool(u, point + normal * (0.0415 - depth), quat / np.linalg.norm(quat))
-
-
 # --------------------------------------------------------------------------- envs, settings, spaces
 def test_registered_ids_and_stretch_arm_manipulation_excluded():
     assert len(assistive_mujoco.BED_BATHING_IDS) == 6 and len(assistive_mujoco.ARM_MANIPULATION_IDS) == 5
@@ -146,6 +78,7 @@ def test_reset_settings_and_spaces(envs, task, robot):
     else:
         assert obs.shape == (45,) and env.action_space.shape == (14,)
     assert env.observation_space.contains(obs) and np.isfinite(obs).all()
+    assert not obs[-(1 if task == 'BedBathing' else 2):].any()       # the first observation reads no contact
     assert info['human_clearance'] >= u.human_clearance - 1e-9
     m = u.sim.model
     bed = [g for g in u.furniture_geoms]
@@ -239,22 +172,26 @@ def test_two_arms_right_first(envs, first_base, robot):
 # --------------------------------------------------------------------------- against upstream
 @pytest.mark.parametrize('task, robot', ENVS)
 def test_reset_matches_upstream(envs, first_base, resets, task, robot):
-    """In upstream's reset state (person's pose, robot base and joints) the observation, the wiping
-    points and the nightstand are upstream's. Forces are left out: upstream's are those of the last
-    physics step before the reset placed the tool."""
+    """In upstream's reset state (person's pose, robot base and joints) the observation, forces included,
+    the wiping points and the nightstand are upstream's. Upstream's first observation reads the contact
+    points of the last physics step before the tools were placed: its forces are 0 (the 11 envs, seeds
+    0-2); the port reads none either (``no_contact_readings``), where the PR2's scooper overlapping its own
+    shoulder link had given 224 N."""
     env = envs(task, robot)
     seeds = [s for s in range(3) if (task, robot, s) in resets]
     assert seeds == [0, 1, 2]
     for seed in seeds:
         r = resets[(task, robot, seed)]
         u = replay_reset(env, r)
-        obs, ref = u._get_obs(), np.array(r['obs'])
+        with u.no_contact_readings():
+            obs = u._get_obs()
+        ref = np.array(r['obs'])
         quats = [(3, 7)] if task == 'BedBathing' else [(3, 7), (10, 14)]
         for a, b in quats:                                # q and -q are one orientation
             if np.dot(obs[a:b], ref[a:b]) < 0:
                 ref[a:b] *= -1
-        n = len(obs) - (1 if task == 'BedBathing' else 2)
-        np.testing.assert_allclose(obs[:n], ref[:n], atol=3e-4)
+        np.testing.assert_allclose(obs, ref, atol=3e-4)
+        assert not obs[-(1 if task == 'BedBathing' else 2):].any() and not np.any(ref[-(1 if task == 'BedBathing' else 2):])
         if task == 'BedBathing':
             up = np.array(r['targets']['upperarm'] + r['targets']['forearm'])
             assert len(up) == u.total_target_count == {'male': 129, 'female': 91}[u.gender]
@@ -262,6 +199,20 @@ def test_reset_matches_upstream(envs, first_base, resets, task, robot):
         if 'nightstand_pos' in r:
             u.place_nightstand()
             np.testing.assert_allclose(u.sim.model.body_pos[u.nightstand_id], r['nightstand_pos'], atol=1e-6)
+
+
+def test_first_observation_reads_no_contact_but_the_next_does(envs, first_base, resets):
+    """ArmManipulationPR2 seed 1 as upstream starts it has the scooper against the robot's own shoulder (the
+    port reads 224 N there once it reads contacts). The first observation reads none; the step's does."""
+    env = envs('ArmManipulation', 'PR2')
+    u = replay_reset(env, resets[('ArmManipulation', 'PR2', 1)])
+    assert u.get_total_force()[0] > 100.0                 # the placed state does have the contact
+    with u.no_contact_readings():
+        assert u.get_total_force() == (0.0, 0.0, 0.0, 0.0, 0.0)
+        assert not u._get_obs()[-2:].any()
+    assert not u.contacts_unread
+    obs = env.step(np.zeros(14, dtype=np.float32))[0]
+    assert obs[-1] > 50.0 and obs[-2] == 0.0              # (the right scooper; the force fields are left, right)
 
 
 def test_wiping_points():
