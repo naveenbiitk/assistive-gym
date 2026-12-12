@@ -207,6 +207,13 @@ class Robot(Agent):
                              % (self.name, len(self.arm_joints), list(dup), dup.sum(), len(self.servo_joints)))
         return dup
 
+    @property
+    def duplicates_actions(self) -> bool:
+        """Whether an action drives more than one servo (the Stretch's arm drives 4): the tasks that give the robot's servos
+        the task's own gain keep the robot's own gains when it does (upstream's ``take_step`` passes them). The Jaco says no
+        whatever ``action_duplication`` holds, as :attr:`duplication` does (card #118, Codex round 5)."""
+        return self.action_duplication is not None
+
     # ------------------------------------------------------------------ base frame
     def base_frame_offset(self) -> Tuple[np.ndarray, np.ndarray]:
         """Pose of the ``base_frame`` site in the root body (read from the generated asset); identity

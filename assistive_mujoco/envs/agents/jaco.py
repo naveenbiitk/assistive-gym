@@ -98,9 +98,14 @@ class Jaco(Robot):
     def duplication(self) -> np.ndarray:
         """One target per action, whatever ``action_duplication`` says. The old ``Jaco`` kept ``action_duplication =
         None`` as a plain class attribute that nothing read, and its ``duplication`` was ones; :class:`Robot` reads
-        the field (the Stretch's arm drives 4 joints), so this restores the old property. The field is still
-        accepted and can be assigned, and is ignored here as it was (card #118, Codex round 5)."""
+        the field (the Stretch's arm drives 4 joints), so this restores the old property. The field is inherited from
+        :class:`Robot`, so the constructor now takes it (a ``TypeError`` before) and it can be assigned; nothing reads
+        it for the Jaco: not the targets sent, and not :attr:`duplicates_actions` (card #118, Codex round 5)."""
         return np.ones(len(self.arm_joints), dtype=int)
+
+    @property
+    def duplicates_actions(self) -> bool:
+        return False
 
     @property
     def obs_joints(self) -> List[str]:
