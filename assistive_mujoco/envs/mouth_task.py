@@ -64,8 +64,8 @@ class MouthTaskEnv(AssistiveMujocoEnv):
     EE_TARGET: tuple                      # start position of the end effector, +-5 cm
     SETTLE_STEPS: int                     # control steps of the particles' settle in reset
     SETTLE_TIME_STEP: Optional[float] = None   # physics step of that settle alone (s); None: the task's
-    SOLVER: Optional[str] = None          # None: MuJoCo's Newton; 'pgs' (card #70 review 1: why Drinking has it)
-    SOLVER_ITERATIONS: Optional[int] = None    # None: MuJoCo's 100
+    SOLVER: Optional[str] = None          # None: MuJoCo's Newton; 'pgs': an option for turning water, off in both tasks
+    SOLVER_ITERATIONS: Optional[int] = None    # None: MuJoCo's 100 (envs/agents/particles.py says why)
 
     def __init__(self, **kwargs):
         robot = self.make_robot()

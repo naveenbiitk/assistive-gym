@@ -986,9 +986,32 @@ water inside the cup is neither), success at 75 % of the particles, 200 steps, t
    reading (`REPORTED_FORCE_SCALE`), so they stay comparable with upstream's.
    `info['total_force_on_human_newtons']` is the true force.
 3. **A drop of water does not turn** (three translation joints; upstream's spheres are free
-   bodies), for speed: with free bodies the 64 drops dominate the constraint solve. Friction
-   stays upstream's 0.25, so a drop slides where upstream's can also roll. Frictionless water is
-   faster still and was rejected: it leaves a fast-moving cup far more readily (checks below).
+   bodies). Friction stays upstream's 0.25, so a drop slides where upstream's can also roll.
+   Frictionless water is faster still and was rejected: it leaves a fast-moving cup far more
+   readily (checks below). Card #70's first review asked for free bodies, so the cost and the
+   alternatives were measured (review 1, Jaco, hub `experiments/files/2026-12-12-card70-review1/`):
+   - *Why it is slow.* 64 turning drops give 391 degrees of freedom against 199 (contacts 210
+     against 202): the constraint stage of MuJoCo's Newton solver takes 13.0 ms per physics step
+     against 2.4 ms, 3.1 against 13.6 env steps/s. A sparse or dense Jacobian (dense: 0.37 steps/s),
+     islands, a tighter tolerance and damping on the spin change nothing.
+   - *A setting that fixes the speed.* The projected Gauss-Seidel solver
+     (`DrinkingEnv.SOLVER = 'pgs'`, `SOLVER_ITERATIONS = 20`) gives turning drops 11.1 steps/s
+     with the Jaco, 10.6-11.3 with the other arms and 24.8 with the Stretch, against 12.5 for
+     upstream's Jaco in the same session (50 iterations: 6.4-7.8 with the arms, 14.7 with the
+     Stretch; Newton: 3.0 with the Jaco, 6.6 with the Stretch). With 20 iterations the five arms
+     keep all 64 drops in all 25 paired episodes. CG with 20 iterations is not usable: 1 of 64
+     drops left after 60 random actions (Jaco).
+   - *Why they still do not replace the translation-only drops.* The rule set before measuring
+     was: free bodies replace them if Drinking runs at at least half of upstream's steps/s and
+     loses no more water in the paired runs. With the Stretch it does: after 200 random actions
+     from upstream's reset states (mean of 5 seeds, of 64 left) upstream 47.8, translation-only
+     drops 42.2 (Newton) and 36.4 (PGS 20), turning drops 20.8 (Newton) and 17.4, 24.4, 18.8,
+     18.6 (PGS 10, 20, 30, 50). The loss comes with the turning, not with the solver (Newton, which
+     solves the contacts exactly, loses as much). Its cause is not established; the Stretch's base
+     already rocks more than upstream's (item 10). The criterion is therefore open for the owner:
+     `PARTICLES_ROTATE = True` with `SOLVER = 'pgs'`, `SOLVER_ITERATIONS = 20` on a Drinking env
+     class gives free-body water at the speed above (tested, `test_turning_water_option_builds_and_runs`),
+     at the price of that Stretch difference.
 4. **Particle contacts** have priority 1, `solref` (2 time steps, 1), card #81's `solimp` and
    friction 0.25 against everything. Upstream multiplies the two bodies' values, which gives 0.25
    against spoon, cup, person and bowl, but 0.5 against the table and 0.5 times the drawn floor

@@ -126,6 +126,45 @@ def test_physics_settings_after_reset_and_steps(envs, task):
 
 
 @pytest.mark.parametrize('task', TASKS)
+def test_default_solver_is_newton_and_water_does_not_turn(envs, task):
+    """Card #70 review 1 (Codex finding 1): nothing in the registered ids changes the solver, and Drinking's drops
+    keep their three translation joints (turning drops are an option, below)."""
+    env = envs(task)
+    env.reset(seed=0)
+    u = env.unwrapped
+    assert u.SOLVER is None and u.SOLVER_ITERATIONS is None
+    assert u.sim.model.opt.solver == mujoco.mjtSolver.mjSOL_NEWTON and u.sim.model.opt.iterations == 100
+    assert [u.sim.model.body_dofnum[b] for b in u.particles.bodies] == [6 if task == 'Feeding' else 3] * u.particles.count
+
+
+def test_turning_water_option_builds_and_runs():
+    """``PARTICLES_ROTATE = True`` with ``SOLVER = 'pgs'`` and 20 iterations (what envs/agents/particles.py names as the
+    way to get free-body water at a usable step rate) is a class-level choice that works: free joints, the projected
+    Gauss-Seidel solver, and 10 random steps finite with the water still in the cup."""
+    from assistive_mujoco.envs.drinking_envs import DrinkingJacoEnv
+
+    class TurningWater(DrinkingJacoEnv):
+        PARTICLES_ROTATE = True
+        SOLVER = 'pgs'
+        SOLVER_ITERATIONS = 20
+
+    env = TurningWater()
+    try:
+        env.reset(seed=0)
+        u = env.unwrapped
+        assert u.sim.model.opt.solver == mujoco.mjtSolver.mjSOL_PGS and u.sim.model.opt.iterations == 20
+        assert [u.sim.model.body_dofnum[b] for b in u.particles.bodies] == [6] * 64
+        assert u.particles.rotates and u.particles.ndof == 6
+        rng = np.random.RandomState(0)
+        for _ in range(10):
+            *_, info = env.step(rng.uniform(-1, 1, 7).astype(np.float32))
+        assert np.all(np.isfinite(u.sim.data.qpos)) and np.all(np.isfinite(u.sim.data.qvel))
+        assert info['particles_in_play'] == 64
+    finally:
+        env.close()
+
+
+@pytest.mark.parametrize('task', TASKS)
 @pytest.mark.parametrize('robot', ROBOTS)
 def test_every_robot_spaces_steps_no_nan_force_bound(envs, task, robot):
     """Passive and cooperative ids: spaces as upstream's, finite under random actions, forces bounded."""
@@ -504,6 +543,35 @@ def test_cup_against_the_forearm_stays_under_the_force_bound(envs):
     finally:
         u.sim.substep_hooks.remove(hook)
     assert 10.0 < peak[0] < FORCE_LIMIT, peak[0]
+
+
+@pytest.mark.parametrize('task,robot,human,seed,steps,floor', [
+    ('Feeding', 'Stretch', False, 4, 200, 100.0),    # 252 N at control step 190 (card #70 review 1, force.csv)
+    ('Feeding', 'Jaco', True, 0, 200, 5.0),          # the cooperative env: 16 N at step 172
+    ('Drinking', 'Stretch', True, 4, 30, 100.0),     # the cooperative env: 223 N at step 12
+])
+def test_substep_force_peaks_stay_under_the_force_bound(envs, task, robot, human, seed, steps, floor):
+    """Card #70 review 1 (Codex finding 4): the true force of robot and tool on the person after every physics
+    substep, not only at control-step ends, for Feeding and for the cooperative envs. From the port's own reset, random
+    actions of ``RandomState(seed)``: the largest substep value is finite, above ``floor`` (so the test reads a real
+    contact) and under the card #44 bound, and it is at least the largest step-end reading (the last substep is one of
+    those read)."""
+    env = envs(task, robot, human)
+    u = env.unwrapped
+    env.reset(seed=seed)
+    peaks = particle_checks.substep_force_probe(u)
+    rng = np.random.RandomState(seed)
+    step_end = []
+    try:
+        for _ in range(steps):
+            _, _, _, _, info = env.step(rng.uniform(-1, 1, env.action_space.shape[0]).astype(np.float32))
+            step_end.append(info['total_force_on_human_newtons'])
+    finally:
+        u.sim.substep_hooks.pop()
+    assert np.all(np.isfinite(u.sim.data.qpos)) and np.all(np.isfinite(step_end))
+    assert floor < peaks['all'] < FORCE_LIMIT, peaks
+    assert peaks['tool'] <= peaks['all']
+    assert peaks['all'] >= max(step_end) * (1 - 1e-6), (peaks, max(step_end))
 
 
 def test_euler_from_quat_matches_pybullet():
