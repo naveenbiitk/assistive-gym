@@ -36,8 +36,8 @@ FINAL_UPDATES = 10  # the paper ranks its seeds by the average reward over the l
 def segments(run):
     """The folders of one training run in order: <run>.part0, <run>.part1, ... (interrupted parts, kept whole), then
     <run>, the part that finished. A run that was never interrupted is just [run]."""
-    parts = sorted(glob.glob(run + '.part[0-9]*'), key=lambda p: int(p.rsplit('.part', 1)[1]))
-    return [p for p in parts if os.path.isdir(p)] + [run]
+    parts = [p for p in glob.glob(run + '.part[0-9]*') if os.path.isdir(p)]   # not the kept <run>.part<k>.log files
+    return sorted(parts, key=lambda p: int(p.rsplit('.part', 1)[1])) + [run]
 
 
 def start_step(folder):

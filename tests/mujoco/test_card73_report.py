@@ -38,6 +38,7 @@ def runs(tmp_path):
     # part 0 ran to step 300 and was interrupted; the continued part resumed at 100 and ran to 300
     _make_part(str(d / 'upstream-s0.part0'), 0, 30, 1.0, 0, 0.1)
     _make_part(str(d / 'upstream-s0'), 100, 20, 2.0, 1, 0.1)
+    open(d / 'upstream-s0.part0.log', 'w').close()   # the driver keeps the interrupted part's log beside its folder
     with open(d / 'upstream-s0' / 'resume.json', 'w') as f:
         json.dump({'steps': 100}, f)
     with open(tmp_path / 'paper.csv', 'w') as f:
