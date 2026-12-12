@@ -1434,8 +1434,9 @@ and its colour.
 
 - **It is not inextensible.** MuJoCo's constraint stiffness grows with the mass moved, and a vertex
   weighs 0.2 g: a sleeve caught on the person and dragged on stretches. Under random actions an edge
-  reached 5.5 times its rest length (7 of 60 episodes went past 2.5 times); in the scripted
-  comparisons with the registered settings it was at most about 1.4 times.
+  reached 5.5 times its rest length (7 of 60 episodes of seeds 0-9 went past 2.5 times) and, in the
+  independent sweep of seeds 100-119, 8.1 times (9 of 120 episodes past 2.5 times; the tests stop at
+  11 times); in the scripted comparisons with the registered settings it was at most about 1.4 times.
 - **Nothing limits how hard it is dragged.** The anchor follows the end effector whatever the cloth
   does (as upstream's), so a caught sleeve pulls with what its edges and grip points allow. Cloth force
   on the person (the sum of the sleeve's contact forces with it) over 60 random episodes of seeds 0-9:
@@ -1486,9 +1487,23 @@ between the two: the 60 random episodes were run again and give the same control
   read at the control steps; the 10.7 m/s of the first version was the largest single velocity
   component); an edge reached 5.5 times its rest length. The rigid-anchor run is `rollout_rigid.txt` of
   the first folder.
-- **Independent sweep** (`rollout_independent_100-119.txt`; 6 robots x 20 seeds x 200 steps, seeds not
-  used for any choice, run at the commit that fixed the 300 N bound; `threshold.md` has the decision
-  rule written before it): the sweep is being rerun at the merged commit; the result is entered when it ends.
+- **Independent sweep** (`rollout_independent_100-119.txt` of `2026-12-12-card72-review1/`; 6 robots x 20
+  seeds x 200 steps, `RandomState(seed)` actions, seeds not used for any choice; run at fork `f04f07a`,
+  whose `CLOTH_FORCE_LIMIT` is the one fixed at `1b27d86` before any episode of these seeds was run;
+  `threshold.md` has the decision rule, written first): **all 120 episodes finite and under the 300 N bound over the physics substeps**; largest cloth
+  force 144.6 N (Stretch, seed 112; the same at the control steps), median over episodes 2.2 N, 42
+  episodes over 20 N, 1 over 100 N. The substep reading was up to 3.9 times the control-step reading
+  (episodes with 1 N or more; median 1.07): PR2 seed 113 read 3.1 N at the control steps and 12.0 N over
+  the substeps, and Baxter seed 112, the largest gap, 10.1 N and 35.6 N; at the largest force, 144.6 N,
+  the two agree. All forces on the person, the robot's contacts included, reached 307 N in the Stretch's
+  seed 112 (the cloth's largest was 145 N; the rest is the robot's contacts with the person, which the
+  cloth bound does not cover; the tests bound the sum under 1000 N, the card #44 threshold). Fastest cloth vertex 16.2 m/s and edge stretch 8.1 times the
+  rest length: closer to the tests' bounds (30 m/s, 11 times) than the force is to its own. The first
+  run of the same sweep, at `1b27d86` before fork `main`'s cards #70 and #71 were merged in, was cut off by a
+  restart of the jetson after 119 of 120 episodes (`rollout_independent_100-119_interrupted_119_of_120_at_1b27d86.txt`);
+  its 119 episodes equal the second run's in every column (`compare_sweep.txt`). The bound is a
+  detector of blow-up, tested on 120 + 60 random episodes, and says nothing about forces under other
+  actions or a trained policy's.
 - **Resets** (`resets.txt` of the second folder; 6 robots x 50 seeds): none failed, and none began with
   the forearm in the sleeve.
 - **Scripted robot** (`drive_all.txt`, 10 seeds each): dressed Jaco 8, PR2 8, Baxter 8, Sawyer 7,
