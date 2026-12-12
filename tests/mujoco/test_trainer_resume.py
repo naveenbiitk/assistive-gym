@@ -14,7 +14,7 @@ pytest.importorskip('stable_baselines3')
 
 from stable_baselines3 import PPO  # noqa: E402
 
-from assistive_gym import train_sb3  # noqa: E402
+from assistive_mujoco import train_sb3  # noqa: E402
 from conftest import ENV_ID  # noqa: E402
 
 N_STEPS = 32

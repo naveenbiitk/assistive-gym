@@ -8,6 +8,7 @@ object and the unit tests read them back from the model.
 
 A GPU backend (MJX, Warp) can later implement the same small interface.
 """
+from contextlib import contextmanager
 from typing import Callable, Iterable, List, Optional, Sequence, Tuple
 
 import numpy as np
@@ -65,6 +66,22 @@ class Simulator:
     def apply_settings(self):
         self.model.opt.timestep = self.timestep
         self.model.opt.gravity[:] = self.gravity
+
+    @contextmanager
+    def finer_physics(self, timestep: float):
+        """Within the block :meth:`step` covers the same control step with physics steps of
+        ``timestep`` (card #70: the particles' settle in reset)."""
+        coarse, substeps, control_dt = self.timestep, self.n_substeps, self.control_dt
+        fine = int(round(control_dt / timestep))
+        if timestep > coarse or abs(fine * timestep - control_dt) > 1e-9:
+            raise PhysicsSettingsError('a physics step of %r does not fit %d steps of %r' % (timestep, substeps, coarse))
+        self.timestep, self.n_substeps = float(timestep), fine
+        self.apply_settings()
+        try:
+            yield
+        finally:
+            self.timestep, self.n_substeps = coarse, substeps
+            self.apply_settings()
 
     def check_settings(self):
         if self.model.opt.timestep != self.timestep or not np.array_equal(self.model.opt.gravity, self.gravity):
@@ -306,6 +323,46 @@ class Simulator:
                 continue
             mujoco.mj_contactForce(self.model, d, i, self._force)
             yield ga, gb, c.pos.copy(), float(self._force[0])
+
+    def contact_points(self, geoms_a: Iterable[int], geoms_b: Iterable[int]):
+        """As :meth:`contacts` between the two sets, with the point of the contact on geom B's surface
+        (PyBullet's ``positionOnB``) in place of MuJoCo's midpoint: (geom_a, geom_b, point, force,
+        signed distance, negative in penetration)."""
+        set_a, set_b = set(geoms_a), set(geoms_b)
+        d = self.data
+        for i in range(d.ncon):
+            c = d.contact[i]
+            g1, g2 = int(c.geom1), int(c.geom2)
+            # the normal (frame[0:3]) points from geom1 to geom2 and dist is negative in penetration
+            if g1 in set_a and g2 in set_b:
+                ga, gb, side = g1, g2, 0.5
+            elif g2 in set_a and g1 in set_b:
+                ga, gb, side = g2, g1, -0.5
+            else:
+                continue
+            if c.efc_address < 0:
+                continue
+            mujoco.mj_contactForce(self.model, d, i, self._force)
+            yield ga, gb, c.pos + side * c.dist * c.frame[:3], float(self._force[0]), float(c.dist)
+
+    def flex_contacts(self, flex_id: int, geoms: Iterable[int]):
+        """Contacts between flex ``flex_id`` and a geom of ``geoms``: (geom, contact point, force,
+        signed distance). ``force`` is the contact's full force (normal and friction) on the geom, in
+        N, in world coordinates; ``dist`` is negative in penetration."""
+        geoms = set(geoms)
+        d = self.data
+        for i in range(d.ncon):
+            c = d.contact[i]
+            side = 0 if c.flex[0] == flex_id else 1 if c.flex[1] == flex_id else None
+            if side is None:
+                continue
+            geom = int(c.geom[1 - side])
+            if geom not in geoms or c.efc_address < 0:
+                continue
+            mujoco.mj_contactForce(self.model, d, i, self._force)
+            # the force in the contact frame acts on the second object, along +normal
+            force = c.frame.reshape(3, 3).T @ self._force[:3]
+            yield geom, c.pos.copy(), force if side == 0 else -force, float(c.dist)
 
     def min_distance(self, geoms_a: Iterable[int], geoms_b: Iterable[int], distmax: float) -> float:
         """Smallest signed distance between the two geom sets, capped at ``distmax``.

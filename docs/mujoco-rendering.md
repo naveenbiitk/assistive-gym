@@ -3,7 +3,7 @@
 How `assistive_mujoco` renders: offscreen frames (`render_mode='rgb_array'`), MuJoCo's
 interactive viewer (`render_mode='human'`), `python -m assistive_mujoco.env_viewer`, and
 videos of policies (`tools/record_mujoco_video.py`). Code: `assistive_mujoco/core/render.py`,
-the rendering section of `assistive_mujoco/tasks/base.py`, `assistive_mujoco/env_viewer.py`.
+the rendering section of `assistive_mujoco/envs/env.py`, `assistive_mujoco/env_viewer.py`.
 Rendering is not needed for training and is off by default (`render_mode=None`). The
 port's other differences from the PyBullet reference are in `docs/mujoco-migration.md`.
 
@@ -60,7 +60,7 @@ are random.
   raises `RenderingUnavailable` at `gym.make` instead of the viewer aborting the process
   (a C assertion in GLFW). **Not yet seen in a real window:** card #82 ran on the jetson,
   which has no monitor; the human path is tested against a stub of the viewer only.
-* **Tests** (`tests/mujoco/test_render.py`, GUI-free): `rgb_array` frames run in a child
+* **Tests** (`tests/mujoco/core/test_render.py`, GUI-free): `rgb_array` frames run in a child
   process with `MUJOCO_GL=egl`, else `osmesa`, and are skipped when neither renders; `human`
   and `env_viewer` run against a stub of the passive viewer.
 * Not ported: camera observations for learning, the reference's `setup_camera` /

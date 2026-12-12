@@ -1,9 +1,10 @@
 # Moving Assistive Gym from PyBullet to MuJoCo
 
 Card #67 (research hub `naveenbiitk/research-hub`), first migration step; card #85, the
-switch to upstream physics; card #68, the other five robots (section 9). Owner decision of 2026-12-09: the project moves to MuJoCo. The
-PyBullet package `assistive_gym/` stays untouched as the reference until parity is shown;
-the port lives beside it in `assistive_mujoco/`. Task definitions stay Assistive Gym's, so
+switch to upstream physics; card #68, the other five robots (section 9); card #70, Feeding and Drinking
+(section 10); card #71, BedBathing and ArmManipulation (section 11). Owner decision of 2026-12-09: the project moves to MuJoCo. The
+PyBullet package `assistive_gym` is kept, untouched, as the reference, under `legacy/`
+(card #74, section 13); the port is `assistive_mujoco/`. Task definitions stay Assistive Gym's, so
 results stay comparable.
 
 Physics: card #67 ported the fork's ScratchItchJaco (servo force 200, frozen mass-0 human,
@@ -19,64 +20,39 @@ simulator sits behind one small wrapper (`core/sim.py`) so a GPU backend can be 
 
 ## 1. Package layout and module map
 
-```
-assistive_mujoco/
-  __init__.py          registers assistive_mujoco/ScratchItch{Jaco,PR2,Baxter,Sawyer,Stretch,Panda}-v0
-                       and HumanTesting-v0 (card #69)
-  config.ini           task weights (copied; a test fails if they drift from assistive_gym/config.ini)
-  core/sim.py          Simulator: the only code that steps MuJoCo; owns timestep, gravity, substeps,
-                       the joint clamp and per-substep hooks (card #69)
-  core/contact.py      contact settings (solref, solimp, friction) for every colliding geom but the floor
-                       (card #81, docs/mujoco-contact.md)
-  core/scene.py        MjSpec scene building: load generated assets, attach, freeze poses, excludes
-  core/ik.py           damped-least-squares IK for a site, random restarts
-  core/transforms.py   quaternion and Euler helpers (PyBullet conventions where the reference uses them)
-  core/render.py       rgb_array frames and the human-mode viewer (card #82, docs/mujoco-rendering.md)
-  robots/jaco.py       Jaco constants (copied), servo settings, add_to_scene
-  robots/base.py       URDFRobot: one class for the robots generated from URDFs (card #68): frozen
-                       joints, servos, gravcomp, self-collision rule, base frame, free base
-  robots/<pr2|baxter|sawyer|panda|stretch>.py  each robot's upstream constants (copied)
-  human/params.py      body dimensions and joint table of the capsule human (copied numbers)
-  human/builder.py     capsule human as an MjSpec (with joints)
-  human/human.py       attach the human (static bodies welded, live joints with servos), upstream's
-                       self-collision rules, SeatedPoser (upstream's clipped seated pose per reset)
-  human/model.py       card #69: joint tables, body sizes, Human.init's draws, HumanController
-                       (take_step's human branch, impairments, realistic arm limits); docs/mujoco-human.md
-  human/setups.py      card #69: standing, seated and lying scenes, BedSettler (upstream's bed settle)
-  tools/scratcher.py   the scratch tool, welded to the end effector
-  tasks/base.py        AssistiveMujocoEnv: seeding, take_step, human_preferences, close
-  tasks/scratch_itch.py ScratchItchEnv and one env per robot; placements: wheelchair-mount IK,
-                       upstream's TOC base search, the Stretch's random mobile base (card #68)
-  tasks/human_testing.py HumanSceneEnv (a human in a set-up), HumanTestingEnv (card #69)
-  env_viewer.py        python -m assistive_mujoco.env_viewer: random actions in the viewer (card #82)
-  assets/build.py      generates every MJCF and mesh under assets/ from the PyBullet assets
-  assets/<jaco|wheelchair|bed|scratcher|human|pr2|baxter|sawyer|panda|stretch>/  generated,
-                       committed, never edited by hand
-  training/            notes and config lookup; training itself runs through assistive_gym/train_sb3.py
-tests/mujoco/          pytest suite (parity tests marked `parity`, skipped without pybullet)
-tools/card67_mujoco_checks.py  numbers for the card #67 experiment note (fork physics; its servo
-                               check no longer runs against the card #85 robot settings)
-tools/card85_checks.py         numbers for the card #85 experiment note (upstream physics)
-tools/card81_contact_checks.py contact probe and force comparisons for card #81 (docs/mujoco-contact.md)
-tools/card68_checks.py         FK parity in the scene, joint limits, resets and rollouts of all six robots
-tools/card68_upstream_self_contact.py  upstream's Sawyer self-contact at reset (runs in the upstream env)
-tools/card69_human_checks.py   numbers for card #69 (the human against upstream's; docs/mujoco-human.md)
-```
+The folder layout, the upstream file behind each module, and where to add a task, robot, tool or
+furniture are in [mujoco-structure.md](mujoco-structure.md) (card #118). The check and report
+scripts, in `tools/`:
 
-| PyBullet reference (`assistive_gym/envs/`) | MuJoCo port (`assistive_mujoco/`) |
+| Script | What it gives |
 | --- | --- |
-| `env.py` `AssistiveEnv` (connect, reset, `take_step`, `human_preferences`, `init_robot_pose`) | `tasks/base.py` `AssistiveMujocoEnv`; physics in `core/sim.py`; pose search in `tasks/<task>.py` with `core/ik.py` |
-| `agents/agent.py` `Agent` (per-body wrapper around a PyBullet body id) | no per-body wrapper: ids resolved once per model (`ScratchItchEnv._resolve_ids`), queries on `Simulator` |
-| `agents/robot.py` `Robot` (IK, TOC base placement) | `core/ik.py` `SiteIK` (`ik_random_restarts`); `position_robot_toc` and JLWKI in `tasks/scratch_itch.py` (`_toc_search`, card #68) |
-| `agents/jaco.py` and the other robots | `robots/jaco.py`; `robots/base.py` with `robots/<robot>.py` (card #68) |
-| `agents/human.py`, `human_creation.py` | `human/params.py`, `human/builder.py`, `human/human.py`, `human/model.py` (`HumanController`, `draw_human`), `human/setups.py` (card #69, `docs/mujoco-human.md`) |
-| `human_testing.py` `HumanTestingEnv` | `tasks/human_testing.py` |
-| `agents/tool.py` | `tools/<tool>.py` (`tools/scratcher.py` now) |
-| `agents/furniture.py` | `assets/build.py` (`build_wheelchair`, `build_bed`) + `scene.attach_asset`; bed friction in `human/setups.py` |
-| `scratch_itch.py`, `scratch_itch_envs.py` | `tasks/scratch_itch.py` |
-| `util.py` (`point_on_capsule` and others) | inlined where used (`_point_on_capsule`); the rest when a task needs it |
+| `pybullet_parity_checks.py` | numbers for the card #67 experiment note (fork physics; its servo check no longer runs against the card #85 robot settings) |
+| `upstream_physics_checks.py` | numbers for the card #85 experiment note (upstream physics) |
+| `contact_checks.py` | contact probe and force comparisons (card #81, docs/mujoco-contact.md) |
+| `servo_checks.py` | arm response under the two servo rules (card #102) |
+| `robot_checks.py` | FK parity in the scene, joint limits, resets and rollouts of all six robots |
+| `env_sweep.py` | every registered env of the port (or of the reference): load, reset, step; API, space, seed and rollout counts (card #74) |
+| `upstream_sawyer_self_contact.py` | upstream's Sawyer self-contact at reset (runs in the upstream env) |
+| `human_checks.py` | the human against upstream's (card #69, docs/mujoco-human.md) |
+| `check_card71_settle.py`, `check_card71_parity.py`, `check_card71_envs.py` | BedBathing and ArmManipulation (section 11): the bed settle, the port beside upstream's recorded states, random actions on all eleven envs |
+| `ppo_compare_*.py`, `ppo_compare_run_all.sh`, `upstream_gym_env.py` | the PPO comparison of MuJoCo and PyBullet (card #73) |
+
+| PyBullet reference (`legacy/assistive_gym/envs/`) | MuJoCo port (`assistive_mujoco/envs/`) |
+| --- | --- |
+| `env.py` `AssistiveEnv` (connect, reset, `take_step`, `human_preferences`, `init_robot_pose`) | `env.py` `AssistiveMujocoEnv`; physics in `core/sim.py`, IK in `core/ik.py` |
+| `agents/agent.py` `Agent` (per-body wrapper around a PyBullet body id) | `agents/agent.py` `Agent`: ids resolved at every reset (`bind`), queries on `Simulator` |
+| `agents/robot.py` `Robot` (IK, TOC base placement) | `agents/robot.py` `Robot` (`ik_random_restarts`, `position_robot_toc`, JLWKI) |
+| `agents/jaco.py` and the other robots | `agents/jaco.py` and the others |
+| `agents/human.py`, `human_creation.py` | `agents/human.py`, `human_creation.py`, `human_params.py`, `human_setups.py` (docs/mujoco-human.md) |
+| `agents/tool.py` | `agents/tool.py` |
+| `agents/furniture.py` | `agents/furniture.py`; the meshes are built by `assets/build.py` |
+| `scratch_itch.py`, `scratch_itch_envs.py` | the same two files |
+| `feeding.py`, `drinking.py` and their `*_envs.py` | the same four files; what the two tasks share is `mouth_task.py` |
+| `bed_bathing.py`, `arm_manipulation.py` and their `*_envs.py` | the same four files; what the two tasks share is `bed_task.py` |
+| `human_testing.py` `HumanTestingEnv` | `human_testing.py` |
+| `util.py` (`point_on_capsule` and others) | `util.py` (the rest when a task needs it) |
 | `assistive_gym/__init__.py` (registration) | `assistive_mujoco/__init__.py` (namespace `assistive_mujoco/`, version `-v0`) |
-| `assistive_gym/train_sb3.py` | same file, extended: config key `env_module` imports the registering package in the trainer and every worker |
+| `assistive_gym/train_sb3.py` | `assistive_mujoco/train_sb3.py` (moved by card #74): config key `env_module` imports the registering package in the trainer and every worker; `assistive_mujoco/learn.py` is the entry point |
 | `assistive_gym/config.ini` | `assistive_mujoco/config.ini` (copy, checked by a test) |
 
 ## 2. PyBullet calls and their MuJoCo equivalents
@@ -108,7 +84,7 @@ tools/card69_human_checks.py   numbers for card #69 (the human against upstream'
 
 ## 3. Assets: URDF and OBJ to MJCF by script
 
-`python -m assistive_mujoco.assets.build` writes everything under `assistive_mujoco/assets/`;
+`python -m assistive_mujoco.envs.assets.build` writes everything under `assistive_mujoco/envs/assets/`;
 `--check` rebuilds into a temporary folder and diffs (a unit test runs it). No file under
 `assets/` is edited by hand.
 
@@ -120,7 +96,7 @@ tools/card69_human_checks.py   numbers for card #69 (the human against upstream'
   the collision geometry is the same. Zero-size boxes of the end-effector link are dropped.
   Geoms are named `<link>_collision<k>` / `<link>_visual<k>`; a site `end_effector`
   marks link 8. Actuators, armature, gravity compensation and the finger pose are task
-  settings added by `robots/jaco.py`, not part of the asset.
+  settings added by `envs/agents/jaco.py`, not part of the asset.
 * **Wheelchair** (`wheelchair/wheelchair.xml`): `wheelchair_jaco.urdf`. Bullet builds one
   convex hull per object of a VHACD OBJ; MuJoCo builds one hull per mesh, so the build
   splits the VHACD file into one OBJ per convex part (44 parts). Visual OBJ copied without
@@ -129,23 +105,23 @@ tools/card69_human_checks.py   numbers for card #69 (the human against upstream'
 * **Scratcher** (`scratcher/scratcher.xml`): `tool_scratch.urdf` as one body: handle box
   (PyBullet base), shaft cylinder and tip sphere (links 0 and 1), 0.1 kg each as in the
   URDF (0.3 kg; inertia from the three shapes), site `tool_tip` (link 1's frame).
-* **Capsule human** (`human/human_{male,female}.xml`): built from `human/params.py`,
+* **Capsule human** (`human/human_{male,female}.xml`): built from `envs/human_params.py`,
   which holds the numbers of `human_creation.py` (50th-percentile male 78.4 kg and female
   62.5 kg, `radius_scale = height_scale = 1`). PyBullet needs one link per joint (42
   links, 23 of them massless helpers); MuJoCo bodies carry several joints, so the model has
   the 19 links with a shape and all 41 hinge joints (upstream's 42 joints but the fixed joint 24; earlier
   versions of this document said 40), with joint anchors placed so every
-  body frame equals the matching reference link frame (`params.LINK_ALIASES` maps the
+  body frame equals the matching reference link frame (`human_params.LINK_ALIASES` maps the
   reference names, e.g. `right_shoulder` → `right_upperarm`). Head: the VHACD mesh split
   into convex parts (8 male, 9 female), scale 0.89. Masses: `m × fraction` of
   `human_creation.py` per body; inertia from the body's collision shapes as uniform solids,
-  scaled to that mass (`builder.set_inertia_from_geometry`). Joint limits are written to 6
+  scaled to that mass (`human_creation.set_inertia_from_geometry`). Joint limits are written to 6
   significant digits (at most 5e-6 rad from the reference's degrees).
 
 * **Bed** (`bed/bed.xml`, card #69): `bed/bed.urdf` (scale 1.1, rpy (π/2, 0, 0)). The VHACD
   file `bed_single_reduced_vhacd.obj` is split into one OBJ per convex part (58 parts, collision group 3); the
   visual `bed_single_reduced.obj` copied without material lines. Friction is a scene setting
-  (`human/setups.py`: Bullet's bed 5 × human 0.5 = 2.5 on the bed geoms).
+  (`envs/agents/furniture.py` `Bed.set_friction`: Bullet's bed 5 × human 0.5 = 2.5 on the bed geoms).
 * **PR2, Baxter, Sawyer, Panda, Stretch** (`<robot>/<robot>.xml`, card #68,
   `build.build_robot`): the URDFs upstream loads (`build.ROBOT_URDFS`) read with the same
   importer settings as the Jaco. Before the import the build drops `<visual>`,
@@ -161,7 +137,7 @@ tools/card69_human_checks.py   numbers for card #69 (the human against upstream'
   inertial frame, the parent frame of upstream's tool constraint) and `end_effector`. No
   visual geoms: the robots render with their collision hulls.
 
-Provenance: all source assets come from the fork's `assistive_gym/envs/assets/`
+Provenance: all source assets come from the fork's `legacy/assistive_gym/envs/assets/`
 (Assistive Gym, MIT). The Jaco description was generated from Kinova's
 `j2s7s300_standalone.xacro` (named in the URDF header; its licence was not checked on
 this card). Assistax's MJCF assets and MuJoCo Menagerie were not used.
@@ -473,7 +449,7 @@ rest are choices.
 8. **Initial pose.** IK algorithm as card #67 (damped least squares with active-set limits,
    at most 100 restarts; upstream: PyBullet's IK, 1000 restarts × 3 attempts), same success
    test (1 cm and `|q* − q| < 0.01`). Every restart's solution is tested in the scene
-   (`ScratchItchEnv._initial_pose`, card #85 review, finding 1):
+   (`AssistiveMujocoEnv._initial_pose`, card #85 review, finding 1):
    * **never used**: the moving arm (links 3–7, gripper) or the tool within 5 cm of the
      person (the fork's card #44 clearance), or any part touching the wheelchair; with no
      other solution the reset raises `InitialPoseError`;
@@ -540,7 +516,7 @@ under that description's velocity limits on joints 1–4 and further under on jo
 are the limits configured in the ROS model (`Kinovarobotics/kinova-ros` `924781d`,
 `kinova_description/urdf/j2s7s300.xacro` lines 62–123), not a verified hardware
 specification: no Kinova datasheet was found on card #85, and none was opened. They are kept
-in `robots/jaco.py` `KINOVA_ROS_LIMITS`, not simulated:
+in `envs/agents/jaco.py` `KINOVA_ROS_LIMITS`, not simulated:
 
 | Joint | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -556,7 +532,7 @@ both simulators peak at 0.542 rad/s (card #84 `arm_response.csv`,
 
 ## 5. Checks against upstream (card #85)
 
-Produced by `tools/card85_checks.py` and the test suite on the jetson (Orin Nano, CPU),
+Produced by `tools/upstream_physics_checks.py` and the test suite on the jetson (Orin Nano, CPU),
 MuJoCo 3.17.0. The files are in the research hub under
 `projects/hri-assistive-sim/experiments/files/`. In this document `checks/` means
 `2026-12-09-card85-run5-checks/`: every check was rerun on card #85 run 5 at fork `8781322`,
@@ -677,7 +653,7 @@ same rule, and its seated tremor arm swings 0.13 of the target swing against ups
 
 ### Reference files for the parity tests
 
-`tests/mujoco/test_upstream_reference.py` (marker `parity`) reads card #84's output folder
+`tests/mujoco/envs/test_upstream_reference.py` (marker `parity`) reads card #84's output folder
 from `$ASSISTIVE_UPSTREAM_REFERENCE`, else `tests/mujoco/reference/upstream_fb799c3/` (a copy of
 the five files below, with their provenance and SHA-256 in its `README.md`; refreshed on card
 #85 run 3 from card #84 run 2, whose `arm_response.csv` holds the targets upstream actually
@@ -728,7 +704,8 @@ parity bound since card #102 (difference 2): the coupled servos differ from upst
   velocity reversals (`test_servos_do_not_chatter`). Card #85's rule keeps its own test
   (`test_independent_rule_damping_follows_the_configuration`: `kv` follows the configuration).
 * **Force bound**: 100 seeds × 200 random steps, total force on the person under 1000 N in
-  each of three samples, reported apart (`test_force_bound_100_seeds_200_random_steps`). The
+  each of three samples, reported apart (`test_force_bound_100_seeds_200_random_steps`, marked
+  `slow` since card #140; `tests/README.md`). The
   reset state's force: 47.87 N (seed 0). Every physics substep, read through
   `Simulator.on_substep`, which includes the first substep of step 1: 47.66 N (seed 0). Every
   control-step end: 39.27 N (seed 94). Steps 2–200 alone peak at 23.84 N. These are card #102's
@@ -776,27 +753,28 @@ parity bound since card #102 (difference 2): the coupled servos differ from upst
   female), cached per process and deep-copied per env, so a reset only switches models
   and rewrites the frozen bodies' poses.
 * Card #69, full human model (`docs/mujoco-human.md`): any body size built in code
-  (`human/model.py` `human_spec`); `Human.init`'s draws; the controllable human with position
+  (`envs/human_creation.py` `human_spec`); `Human.init`'s draws; the controllable human with position
   control (upstream's `take_step`) or torque control (not upstream), its action space; the
   impairments; the realistic arm-limit model (`arm_limits_model.py`, NumPy) after every
   substep; seated, lying (upstream's settle on the bed) and standing set-ups;
-  `HumanTesting-v0`. Dressing's human stays with #72.
+  `HumanTesting-v0`. Dressing's human (card #72, section 12) is the seated one with the left arm
+  live.
 * SMPL-X mesh humans (`*Mesh` envs) stay out of scope until the SMPL registration
   question is answered by the owner.
 
 ## 7. Not ported, and why
 
-* The robots' second arm (PR2 and Baxter use the left arm, as upstream's ScratchItch does; the
-  other arm is frozen in upstream's pose), the Stretch's gripper and head, and the placements
-  of the other tasks (their offsets are copied but untested): with those tasks.
-* Other tasks (Feeding, Drinking: #70; BedBathing, ArmManipulation: #71; Dressing on
-  MuJoCo flex: #72); food particles and cloth with them.
-* Cooperative `*Human` envs: the controllable human exists (#69), the cooperative envs and
-  their training do not (SB3 is single-agent anyway).
+* The robots' second arm outside ArmManipulation (PR2 and Baxter use one arm in the other tasks,
+  as upstream does; the other arm is frozen in upstream's pose), the Stretch's gripper and head.
+* Dressing's whole gown, and upstream's cooperative `DressingHuman` envs (section 12). All six
+  tasks are ported (sections 4, 9, 10, 11 and 12).
+* ArmManipulation with the Stretch (section 11, difference 6).
+* Cooperative `*Human` envs: Feeding's and Drinking's exist (section 10); ScratchItch's,
+  BedBathing's and ArmManipulation's do not (upstream registers them); none has been trained
+  (SB3 is single-agent).
 * Rendering is ported (card #82, `docs/mujoco-rendering.md`); camera observations and depth
   images (the reference's `setup_camera`, `get_camera_image_depth`) are not.
 * GPU backends (MJX, Warp): later, behind `core/sim.py`.
-* `arm_manipulation` pressure terms of `human_preferences`: with #71.
 
 ## 8. Follow-up cards this implies
 
@@ -832,8 +810,9 @@ New, filed from card #102 into the inbox:
 
 New, filed from card #69 into the inbox (`docs/mujoco-human.md` section 6):
 
-* #123, the bed settle's arm and head joints against upstream's (difference 7; the chest agrees
-  within 17 mm, the arm and head joints differ by up to 2 rad, cause open), before #71.
+* #123, the bed settle's arm and head joints against upstream's (difference 7; the chest agreed
+  within 17 mm, the arm and head joints differed by up to 2 rad). Handled in card #71 (section 11,
+  difference 1).
 * #124, force spikes after a controllable arm's realistic-limit reset (difference 8, over 100 paired
   seeds, port / upstream at step ends: 219 kN / 7.6 kN with card #85's servos; 4.6 / 7.6 kN with
   card #102's, where physics substeps still reach 430 kN), before any cooperative env.
@@ -843,9 +822,9 @@ New, filed from card #69 into the inbox (`docs/mujoco-human.md` section 6):
 `ScratchItch{PR2,Baxter,Sawyer,Stretch,Panda}-v0` beside `ScratchItchJaco-v0`. Every robot
 is upstream `fb799c3`'s `agents/<robot>.py` in ScratchItch: the same URDF, arm, gripper
 opening, tool offsets, base offsets, gains, forces and action multipliers (copied into
-`robots/<robot>.py`, one docstring per robot naming the PyBullet joint and link indices).
-`robots/base.py` `URDFRobot` holds what they share; the Jaco keeps card #67's
-`robots/jaco.py`.
+`envs/agents/<robot>.py`, one docstring per robot naming the PyBullet joint and link indices).
+`envs/agents/robot.py` `Robot` holds what they share; the Jaco keeps card #67's
+scene code in `envs/agents/jaco.py`.
 
 **Same as upstream.**
 
@@ -853,13 +832,13 @@ opening, tool offsets, base offsets, gains, forces and action multipliers (copie
   `Robot.left` choice; the right arm is frozen in upstream's pose), Sawyer `right_j0`–`j6`,
   Panda joints 1–7. The PR2's and the Baxter's right arm is there too (card #68 review,
   finding 1): `PR2(arm='right')` and `Baxter(arm='right')` swap in upstream's right-arm joints,
-  gripper joints, gripper collision links, tool link and end-effector link (`URDFRobot.right_arm`;
-  sites `right_tool_mount` and `right_end_effector` from `assets/build.py` `ROBOT_RIGHT_ARMS`),
+  gripper joints, gripper collision links, tool link and end-effector link (`Robot.right_arm`;
+  sites `right_tool_mount` and `right_end_effector` from `envs/assets/build.py` `ROBOT_RIGHT_ARMS`),
   and the left arm is then welded at upstream's reset pose. A scene with it is a subclass with
   `robot_kwargs = {'arm': 'right'}`. No right-arm env is registered, because upstream's ScratchItch
   attaches its tool to the left arm (`scratch_itch.py:112`, `right=False`); in the port's right-arm
   scene the tool is on the right gripper. Every joint no servo drives is welded at upstream's value
-  (`URDFRobot.frozen_pose`: the robot's reset pose, the task's gripper opening, else 0,
+  (`Robot.frozen_pose`: the robot's reset pose, the task's gripper opening, else 0,
   clipped to the limits), as `freeze_joints` does for the Jaco's fingers. Joint limits come
   from the URDF; continuous joints (PR2 forearm and wrist roll, Stretch wheels) have no
   limit and no control range (upstream: ±1e10).
@@ -884,14 +863,14 @@ opening, tool offsets, base offsets, gains, forces and action multipliers (copie
   get `priority = 1` and these values).
 * **Placement.** Panda: wheelchair-mounted like the Jaco (base at the wheelchair + offset, yaw
   −π/2, initial arm pose by IK). PR2, Baxter, Sawyer: upstream's TOC base search
-  (`Robot.position_robot_toc`, ported as `ScratchItchEnv._toc_search`): 50 base poses at
+  (`Robot.position_robot_toc`, the same name in the port): 50 base poses at
   (−0.85, −0.4, 0) + offset + (U(−0.5, 0), U(−0.5, 0.5), 0), yaw U(−30°, 30°); per pose one IK
   of 100 iterations per goal (end-effector pose, then the person's shoulder, elbow, wrist;
   threshold 0.03); a pose counts if the end-effector goal is reached; the best has most goals,
   then the largest summed JLWKI. Stretch: base at offset ± 0.1 m in x and y, yaw π/2 ± 30°,
   lift 0.75 ± 0.1 m, and no IK, as upstream: its reset reports `ik_success = None` (card #68
   review, finding 2; run 1 reported `True`). Its reach is a separate check,
-  `ScratchItchEnv.mobile_reach`, below. The wheelchair's arm-mount post and bar exist only for mounted robots.
+  `AssistiveMujocoEnv.mobile_reach`, below. The wheelchair's arm-mount post and bar exist only for mounted robots.
 * **Self-collision.** Sawyer and Panda collide with themselves (`URDF_USE_SELF_COLLISION`;
   parent-child pairs skipped in both simulators; Sawyer's upstream filter as excludes); PR2,
   Baxter and Stretch do not (robot geoms `contype 2`, `conaffinity 1`).
@@ -908,7 +887,7 @@ opening, tool offsets, base offsets, gains, forces and action multipliers (copie
   started with its wrist in its pedestal on 10 of 20 seeds (up to 15.9 cm); MuJoCo pushed the
   arm out at up to 5.3 rad/s in five zero-action steps, and seed 2 went unstable
   (`self_penetration.txt`). Upstream starts in self-contact about as often (9 of its 20 seeds
-  after one step, up to 6.5 cm; `tools/card68_upstream_self_contact.py`), but Bullet moves the
+  after one step, up to 6.5 cm; `tools/upstream_sawyer_self_contact.py`), but Bullet moves the
   arm out at most at 0.72 rad/s. With the rule
   every Sawyer reset of seeds 0–19 needs one search (about 1 s); the Panda never started in
   self-contact.
@@ -927,8 +906,8 @@ opening, tool offsets, base offsets, gains, forces and action multipliers (copie
 * **IK solver.** The port's damped least squares (`core/ik.py`) instead of PyBullet's
   `calculateInverseKinematics`, with upstream's thresholds and iteration counts.
 
-**Checks** (hub `experiments/2026-12-10-card68-five-robots.md`, `tools/card68_checks.py`,
-`tests/mujoco/test_robots.py`):
+**Checks** (hub `experiments/2026-12-10-card68-five-robots.md`, `tools/robot_checks.py`,
+`tests/mujoco/agents/test_robots.py`):
 
 * FK in the ScratchItch scene, 20 random settings of the driven joints, every link, the base
   frame and the tool pose vs PyBullet: worst 5.1e-6 m and 2.7e-6 rad (PR2, Stretch).
@@ -949,7 +928,7 @@ opening, tool offsets, base offsets, gains, forces and action multipliers (copie
   the five robots' largest is 6.8 N read at control-step ends (what the reward sees) and 10.9 N
   after any physics substep (both Panda); the Jaco's are 2.8 N and 31.0 N. Single-process speed
   645–853 steps/s on the jetson (run 1; later runs read the force every substep, which slows them).
-* `tests/mujoco/test_robots.py` (50 tests): physics settings,
+* `tests/mujoco/agents/test_robots.py` (50 tests): physics settings,
   gravcomp, spaces, seeding, joint limits, reward terms, two 200-step episodes per robot
   (finite, under 1000 N at step ends and substeps, fixed base unmoved, Stretch upright),
   placement ranges, the Stretch's action mapping, hold and reach, the right arm of the PR2 and
@@ -962,8 +941,406 @@ feedforward applies under the independent rule only, since a coupled servo suppl
 force itself up to its limit, as Bullet's motor does.
 
 Card #102 reran the resets, rollouts and Stretch-contact checks with the coupled servos
-(`tools/card68_checks.py`): no instability or non-finite value on the six robots or the two right
+(`tools/robot_checks.py`): no instability or non-finite value on the six robots or the two right
 arms; peak force on the person (step ends / substeps) Jaco 17.9 / 47.7 N, Panda 10.3 / 17.2 N, 0
 for the others; joints at most 0.0089 rad past a limit (Panda); the Stretch's base within 3.7 mm of
 its height; under zero actions with `condim 1` its base moves at most 0.2 mm and its lift sags
 0.4 mm. The new robots still have no upstream arm-response reference.
+
+## 10. Feeding and Drinking (card #70)
+
+`Feeding<Robot>-v0` and `Drinking<Robot>-v0` for Jaco, PR2, Baxter, Sawyer, Stretch and Panda, and
+the cooperative `...<Robot>Human-v0` of each (24 ids). The specification is upstream `fb799c3`'s
+`envs/feeding.py` and `envs/drinking.py`.
+
+**Same as upstream.** Tools (the spoon and the cup, from upstream's meshes: mass 1 kg, Bullet's
+inertia, convex parts with Bullet's 1 mm margin), table and bowl, 8 food or 64 water spheres of
+radius 5 mm and 1 g under gravity, the person's head (head x, y, z drawn at +-30 degrees, neck 0,
+tremor +-20 degrees, neck and head controllable in the `Human` envs), the start-pose search with the mouth as a
+goal, observation, reward terms and weights, particle counting (within 3 cm of the mouth: rewarded
+and removed; more than 10 cm from the tool: penalised once; touching the person: penalised once;
+water inside the cup is neither), success at 75 % of the particles, 200 steps, the settle at reset
+(0.5 s food, 1 s water).
+
+**Differences, with the reason.**
+
+1. **Feeding's physics step is 0.01 s, upstream's 0.02 s, and 0.0025 s in the settle at reset.**
+   At 0.02 s a piece of food left the spoon during reset on most seeds. At 0.01 s it still did with
+   the PR2 and the Stretch (one piece, 8 of 10 seeds for the PR2 and 8 of 80 pieces for the
+   Stretch), where upstream keeps all 8: MuJoCo's soft contacts let the landing stack spread. So the
+   0.5 s settle alone runs at 0.0025 s with the food's `solref` at 2 such steps
+   (`Simulator.finer_physics`, `Particles.stiffness`); no piece was lost over 10 seeds with any of
+   the six robots. The motors' rate and force and the 0.1 s control step are upstream's.
+2. **Drinking's `numSubSteps=4` is emulated, not only reproduced as a smaller step.** Probes on
+   upstream's engine (hub `experiments/files/2026-12-10-card70-upstream-ref/bullet_probes.json`):
+   with four sub-steps a position motor acts with four times the rate and may use four times its
+   force limit, and `getContactPoints` reports a quarter of the true force. The port's servos get
+   both factors, and observation, reward and `info['total_force_on_human']` use the quarter
+   reading (`REPORTED_FORCE_SCALE`), so they stay comparable with upstream's.
+   `info['total_force_on_human_newtons']` is the true force.
+3. **A drop of water does not turn** (three translation joints; upstream's spheres are free
+   bodies), for speed: with free bodies the 64 drops dominate the constraint solve. Friction
+   stays upstream's 0.25, so a drop slides where upstream's can also roll. Frictionless water is
+   faster still and was rejected: it leaves a fast-moving cup far more readily (checks below).
+4. **Particle contacts** have priority 1, `solref` (2 time steps, 1), card #81's `solimp` and
+   friction 0.25 against everything. Upstream multiplies the two bodies' values, which gives 0.25
+   against spoon, cup, person and bowl, but 0.5 against the table and 0.5 times the drawn floor
+   friction on the floor, where a piece is already spilled.
+5. **An eaten particle** goes 1–2 km away, as upstream's, and also loses collisions and weight:
+   MuJoCo's floor plane is infinite and would catch it.
+6. **PyBullet's default velocity damping** on bodies is not emulated; its effect was not measured.
+7. **Cooperative interface.** `action_space` is one Box (the robot's actions, then the head's
+   four) and `step` also takes upstream's `{'robot', 'human'}` dict; the observation is a `Dict`
+   with the same two keys; the reward, which upstream gives to both, is one float.
+8. **Spills** are tested by centre distance first, then `mj_geomDistance`: the same 10 cm rule.
+9. **Elliptic friction cone** in these two tasks (ScratchItch keeps the pyramidal one). With the
+   pyramidal cone a sliding contact also pushes along its normal: the cup's convex parts squeezed
+   the person's forearm from above and below (true force peak 4903 N with the Stretch, 367 N with
+   the elliptic cone), and more food and water were lost. The price is Feeding's speed (177 to
+   143 steps/s).
+10. **The Stretch loses food and water faster than upstream's** (table below). Under random
+    actions its base tilts up to 2.2 degrees, upstream's 0.39 (Drinking, seed 0); a stiffer floor
+    contact halves the mean tilt but keeps no more water. The cause is not established.
+
+### Checks
+
+Fork `b4fa71b`, MuJoCo 3.17.0, jetson CPU with another training job beside (load about 5). Files in
+the hub, `projects/hri-assistive-sim/experiments/files/`: `2026-12-10-card70-port-checks/` and
+`2026-12-10-card70-probes/`.
+
+- **Reset.** With the port's own reset, the spoon holds all 8 pieces on seeds 0-9 with every robot
+  (`-probes/settle.txt`).
+- **Counts.** Particles placed at the mouth, spilled, on the face, and untouched give the same
+  reward, hits, successes and removals as upstream's own reward code.
+- **Reset states.** At upstream's reset states the mouth target agrees within 9e-8 m. Jaco, PR2,
+  Baxter, Sawyer and Panda: tool within 0.05 mm, observation within 1.3e-4. Stretch: tool within
+  0.6 mm (Feeding) and 2.5 mm (Drinking).
+- **Random actions and speed.** Particles still in play after 200 actions from upstream's reset
+  states (port / upstream, mean of seeds 0-4), and the port's env steps per second:
+
+| Robot | Food, of 8 | Water, of 64 | Feeding steps/s | Drinking steps/s |
+| --- | --- | --- | --- | --- |
+| Jaco | 4.0 / 4.6 | 64 / 64 | 154 | 12.9 |
+| PR2 | 4.6 / 4.0 | 64 / 64 | 112 | 12.2 |
+| Baxter | 3.4 / 3.4 | 64 / 64 | 105 | 11.8 |
+| Sawyer | 3.8 / 3.8 | 64 / 64 | 166 | 13.3 |
+| Stretch | 0.0 / 0.6 | 36.8 / 47.8 | 222 | 14.6 |
+| Panda | 1.8 / 3.2 | 64 / 64 | 126 | 12.9 |
+
+  Upstream's Jaco on the same machine: 85.8 (Feeding) and 13.7 (Drinking) steps/s. No run, in
+  either simulator, scored a success.
+- **Water that turns** (`--water rolling`): Jaco 2.9 and Stretch 6.4 steps/s, and the Stretch keeps
+  20.8 of 64. Frictionless water, measured before the elliptic cone, left it 2.0 of 64.
+- **Force on the person** stayed under 1000 N: the largest step-end reading in these runs was 147 N
+  (Stretch Feeding; upstream 52 N).
+- **Tests** (`tests/mujoco/envs/test_mouth_tasks.py` and the rest): 291 passed in 9 min 2 s in a
+  fresh checkout on the jetson.
+
+## 11. BedBathing and ArmManipulation (card #71)
+
+`BedBathing<Robot>-v0` for Jaco, PR2, Baxter, Sawyer, Stretch and Panda, and
+`ArmManipulation<Robot>-v0` for all of them but the Stretch (11 ids). The specification is upstream
+`fb799c3`'s `envs/bed_bathing.py` and `envs/arm_manipulation.py`. The code is in `envs/bed_task.py`
+(what the two share), `envs/bed_bathing.py` and `envs/arm_manipulation.py`.
+
+**Same as upstream.** Physics step 0.02 s, 5 per control step. The person is let go above the bed
+with every joint at uniform(-0.1, 0.1) rad and settles for 2 s at gravity -1, on a model of its
+own, then is welded at the settled pose (but for the arm the task keeps live). No wheelchair: the
+Jaco and the Panda are placed by the same base search as the other arms and get a nightstand beside
+their base; the Stretch draws a base pose. Observation, reward terms and weights, success rules,
+200 steps.
+
+* **BedBathing:** the wiper (three boxes, 0.3 kg, with upstream's cloth link as the contact surface)
+  in the left arm; wiping points about 3 cm apart on the right upper arm and forearm (male 81 + 48,
+  female 56 + 35); a contact of the cloth with the person, the chest excepted, wipes every remaining
+  point within 2.5 cm, each once; 5 reward per point; success at 30 % of the points.
+* **ArmManipulation:** both arms of the PR2 and the Baxter, one scooper in each, motor force 20 N m;
+  after the first settle the bed's friction drops from 5 to 0.3, the right arm is set to shoulder x
+  60, shoulder y -60, elbow 0 degrees and falls for 2 s at gravity -1 with weak motors (gain 0.05,
+  0.01 N m x strength) that stay on in the episode; the person has the world's -9.81 in the episode;
+  the pressure penalty of `human_preferences` (force over the number of tool-person pairs within
+  1 cm).
+
+Not ported for these two tasks: upstream's cooperative `...Human` envs.
+
+**Differences, with the reason.**
+
+1. **The settle's contacts and the bed's friction (card #123).** Upstream's settle starts with
+   parts of the body inside each other. Bullet moves them apart by position; MuJoCo's contacts push
+   them apart with a velocity that threw the arms off. So in the settle alone the person's own
+   contacts are soft (`SETTLE_SELF_SOLREF`, 0.1 s, critically damped; chosen on seeds 0-9, checked
+   on seeds 100-131). Upstream's `set_friction` sets the bed's sliding, spinning and rolling
+   friction alike. The port always sets the sliding and spinning parts (`condim` 4): with sliding
+   alone the person slid about while settling, and in ArmManipulation the arm slid off in the
+   episode, by up to 23 cm in a second, where upstream's moves 7 mm at most. It adds the rolling
+   part (`condim` 6) in the two settles only: in an episode it held a trembling arm to a tenth of
+   upstream's swing. A settled pose still differs from upstream's (numbers below).
+2. **Wiping takes one contact per pair, the deepest.** PyBullet reports one new contact point per
+   pair of shapes per step. MuJoCo gives two for the cloth lying along a capsule, and counting both
+   wiped more points than upstream does from the same placement (numbers below). PyBullet also
+   keeps earlier points of a pair while it stays in contact, so a wiper that moves along the arm
+   or rests just above it need not wipe the same points in both. The pressure term of
+   ArmManipulation counts tool-person pairs within 1 cm, one per pair, in both (numbers below).
+3. **A robot with one arm keeps upstream's 14 actions and 45 observations** in ArmManipulation.
+   Upstream lists its joints twice: only actions 7-13 move the arm, actions 0-6 only cost reward,
+   the one scooper counts as both, and the reward has the elbow term twice and no wrist term. It is
+   odd, and it is the task's definition.
+4. **The start-pose test.** Upstream takes the first of at most 3 placements in which robot and
+   tool touch neither the person nor the bed, and keeps the third if all do. The port keeps the
+   fork's way, as in the other tasks: up to 20 placements, then `InitialPoseError`. BedBathing
+   also keeps its 5 cm from the person; ArmManipulation asks only for no contact, as upstream
+   does, because its tools start close to the person. Two of upstream's 32 recorded BedBathing
+   start poses touch the bed in the port (PR2 1 of 10, Baxter 1 of 3; why was not looked at), so
+   the port would draw again. A Sawyer start pose with the arm inside itself is refused (section 9), and for the
+   Jaco and the Panda too, which upstream also loads with self-collision: without this a start
+   pose of the Jaco penetrated itself by centimetres and MuJoCo threw the wrist (seen on one
+   seed while the card was worked).
+5. **Overlaps at the start, and the force reading at reset.** The base search's poses can start with
+   the PR2's scooper inside its own shoulder link or a Jaco link inside the nightstand, as in
+   upstream. MuJoCo reports that contact's force at reset (220 N with the PR2 in one of upstream's
+   reset states of seeds 0-2, `parity.txt`); PyBullet's `getContactPoints` there still holds the step before
+   the tool was placed, and upstream reads 0 N until the first step.
+6. **No Stretch in ArmManipulation.** Upstream registers `ArmManipulationStretch-v1`, but its
+   `wheel_both` joints are 8 for 5 actions and the env raises at its first step. The port's class
+   raises a `ValueError` that says so. Making up an action space would change the task.
+7. **Tools are welded to the hand.** Upstream holds them with a constraint of at most 500 N, which
+   lets a tool trail its gripper: in upstream's recorded steps the tool's pose differs from the
+   rigid one by under 1 mm in the median and 12 mm at most (`check_card71_parity.py tools`).
+8. **The nightstand waits at (-5, -5) m while the arm falls**, and goes beside the robot after the
+   base search. Upstream creates it only then.
+9. **The falling arm ends a few centimetres from upstream's** (numbers below).
+10. **A soft contact between the nightstand and the arm** (time constant 0.1 s, critically
+    damped). In ArmManipulation upstream's Jaco starts 12-13 cm inside the nightstand
+    (`parity.txt`, motion). Bullet eases the arm out; with the port's default contact the second
+    joint is 0.24-0.26 rad from upstream's after one control step, with the soft one 0.07 rad at
+    most over ten.
+
+### Checks
+
+Jetson CPU with another training job beside, MuJoCo 3.17.0. The commit of each output is in the
+hub's record, `experiments/2026-12-11-card71-bed-tasks.md`. Files in the hub,
+`projects/hri-assistive-sim/experiments/files/2026-12-11-card71-checks/`.
+
+- **Reset states** (`parity.txt`; upstream's states replayed, seeds 0-2). Tool, wiping points,
+  person's links and nightstand within 5e-6 m, joints within 1.1e-7 rad, for every env; the
+  Stretch's tool within 0.12 mm. The observation's forces agree (0 N) but for the PR2's in
+  ArmManipulation (difference 5: 220 N).
+- **Steps.** The port's reward formula applied to upstream's recorded states gives upstream's
+  rewards (`test_reward_terms_match_upstream_steps`).
+- **Robot motion** (`parity.txt`; upstream's 10 recorded random actions from its reset state,
+  seeds 0-2, Jaco and PR2): the largest joint difference is 0.069 rad in ArmManipulation, where
+  upstream's joints move up to 0.45 rad, and 0.017 rad in BedBathing.
+- **Wiping, placed anew** (upstream's 32 scripted placements): upstream wipes 55 points, the
+  port 55 (every contact instead of the deepest per pair: 67).
+- **Wiping, moving or hovering** (`parity.txt`). Moved along the arm in 1 cm moves the port
+  wipes 15 and 18 points to upstream's 17 and 19 (2 seeds). Placed afresh above wiping points,
+  both wipe the same within 2 of 61 when 1-3 mm into the surface; at 0 mm upstream wipes 49 and
+  the port 27; 1-5 mm above it upstream 3 and the port 7-8; at 20 mm neither wipes any.
+- **The pressure term's count** (`parity.txt`; 448 recorded upstream tool poses, Jaco and PR2):
+  equal in 376, within one in 441; upstream's mean is 5.4, the port's 5.2, and in 10 poses the
+  port finds no pair.
+- **The settle** (`settle_check.txt`; elbows' and wrists' distance from upstream's, median / max;
+  the chest at most):
+
+| Settles | Before card #71 | Now | Chest, mm / deg (before; now) |
+| --- | --- | --- | --- |
+| seeds 0-9 (chosen on) | 110.6 / 716.1 mm | 8.7 / 47.7 mm | 17.4 / 9.9; 8.1 / 12.8 |
+| seeds 100-131 (held out) | 109.9 / 714.9 mm | 9.8 / 55.1 mm | 16.4 / 14.8; 12.9 / 12.1 |
+
+  A self-contact time constant of 0.08 s does slightly better than the 0.10 s used on the elbows
+  and wrists (8.6 / 30.8 mm on seeds 0-9, 7.0 / 39.2 mm held out). 0.10 s is kept: it is further
+  from 0.06 s, where the error doubles. One held-out settle ends with a joint still turning at
+  1.81 rad/s. Card #123's head joints and largest joint error were not measured again.
+- **The falling arm** (`parity.txt`, ArmManipulationJaco, seeds 0-9, both settles in the port with
+  upstream's draws): the elbow ends a median 18 mm and at most 57 mm from upstream's, the wrist
+  38 and 118 mm.
+- **A trembling arm on the bed** (BedBathingJaco, seeds 0-19): it swings over 0.12 of its target
+  range, upstream's over 0.15.
+- **The arm at rest** (ArmManipulation, upstream's 10 recorded steps, which never touch the
+  person): it moves 4-6 mm, upstream's 0-7 mm.
+- **Random actions** (`sweep.txt`, `sweep.csv`; 11 envs x 20 seeds x 200 steps): 220 of 220
+  episodes without a failed start pose, instability or non-finite value; the largest force on the
+  person at a step end was 242 N (ArmManipulation, Sawyer); median step 1.4-2.5 ms, reset at most
+  4.5 s. Random actions wiped no point and never reached ArmManipulation's success distance.
+- **Rewards.** No recorded upstream step has force on the person, a wiped point or a success, so
+  those terms are tested by scripted contacts and the formula, not against upstream's values.
+- **Tests** (`tests/mujoco/envs/test_bed_tasks.py` and the rest, `920e35a`): all of `tests/` 351
+  passed in 9 min 48 s, `tests/mujoco` alone 332 in 8 min 24 s. The 10-minute limit is 11 s away
+  for all of `tests/` with another training job beside.
+
+## 12. Dressing (card #72)
+
+`Dressing<Robot>-v0` for Jaco, PR2, Baxter, Sawyer, Stretch and Panda. The specification is upstream
+`fb799c3`'s `envs/dressing.py`. Upstream's gown is a Bullet soft body, which MuJoCo does not have, so
+this is a rebuild of the task, not a port of its physics. Code: `envs/dressing.py`,
+`envs/dressing_envs.py` and `envs/agents/sleeve.py`.
+
+**Same as upstream.** Observation (24 values for the Jaco), action, reward terms and weights, the
+success rule, which cloth forces count (below the end effector less 5 cm, under 20 each), 200
+steps. The seated person with the left arm live, gravity -1 on the body, the impairments; motor gain
+0.01 under `numSubSteps` 8; the robot at the person's left (wheelchair mount turned +90 degrees, or
+the base search there); the end effector's start near (0.45, -0.3, 1.0); 1 s of settling under half
+gravity; no cloth force in the reset's observation; the cloth's anchor moving with the end effector
+and keeping the world's orientation, so the cloth does not load the robot; the cloth's friction 0.39
+and its colour.
+
+**The sleeve.**
+
+| Choice | Value | Why |
+| --- | --- | --- |
+| Shape | the gown's left sleeve alone: a truncated cone, 12 x 9 vertices, 0.22 m long, radius 0.11 to 0.075 m, 19 g (the gown's mass per area) | the task's observation and reward read only this sleeve; the whole gown is 3966 vertices |
+| Length | the flex's edge equality, impedance 0.98-0.99 | stretches less than with MuJoCo's default 0.9 (largest length change in 8 random episodes 56 % against 122 %); at 0.995 it pressed up to 51 N in the scripted dressing (28 N registered) |
+| Bending | spatial tendons across every second vertex, 0.5 N/m | stand in for the fabric's bending stiffness and hold the openings round |
+| Why not MuJoCo's elasticity | | 3.17.0 refuses it with a mocap attachment ("flex elasticity does not support mocap attachments") |
+| Physics step | 0.01 s, 10 per control step | MuJoCo holds a constraint's time constant to two steps or more, and the cloth's are 0.02 s; whether the task needs it is not established (Checks) |
+| Grip | three armhole vertices, 5 g each, tied to a mocap body by `connect` constraints | see difference 3 |
+| Contacts | person and wheelchair; priority over the other geom | see difference 6 |
+
+**Differences, with the reason.**
+
+1. **A sleeve, not a gown.** Nothing drapes over the chest or shoulder, and the two triangles the
+   reward reads are on the sleeve's middle ring, not upstream's vertex numbers. The sleeve's shape
+   is not the gown's either: the bending tendons hold its openings round, while upstream's sleeve
+   hangs nearly flat (the six points were 4-5 cm apart across at reset in upstream and 14-19 cm in
+   the port, 8 resets each, seen while the card was worked; no file). Getting the hand in is
+   expected to be easier here than upstream.
+2. **The sleeve is held below and beside the end effector:** 7.5 cm towards the hand's end and
+   6.5 cm down. Upstream anchors its gown at the end effector (the four anchored vertices are within
+   2.6 cm of it, `upstream_anchors.txt`), and its left sleeve hangs from there: centre 7.3 cm to the
+   hand's side and 17.6 cm below, highest triangle point 6.2-7.4 cm below (8 resets). The 6.5 cm down is
+   a design choice, not a match of upstream's geometry: upstream's force rule drops contacts above the
+   end effector less 5 cm, and with the top of the port's sleeve held at the end effector's height the
+   counted force in the scripted dressing peaked near 1 N while all contacts reached 11-16 N (a
+   superseded run). Held 6.5 cm down (the depth of upstream's highest sleeve point) the largest counted
+   and contact forces are equal in the test's scripted episodes (`test_seeds.txt`). Over 40 resets (`hang.txt`) the port's sleeve centre is on average 5.1 cm
+   to the hand's side and 22.3 cm below, so it hangs about 5 cm lower than upstream's, and it is still
+   swinging when the settle ends. No reset began with the forearm in it; held at the end effector
+   itself, 10 of 23 male and 2 of 27 female resets did (a superseded run).
+3. **The grip gives.** Upstream's anchor is rigid (`Sleeve.HOLD_MASS = None` gives that here). A
+   contact beside an immovable vertex has no give in MuJoCo. Over 60 random episodes with the rigid
+   anchor the Stretch blew the cloth up (29 kN on the person) and the other five robots reached 238 N;
+   with the 5 g grip points (about 1.3 N per mm a vertex is held back, by MuJoCo's constraint formula)
+   the figures are 140 N and 96 N, and 2 episodes of 60 exceed 100 N against 12. In the scripted
+   dressing the Jaco dressed 18 of 20 with either, with peak cloth force a median 12.5 N (rigid: 52.8 N),
+   at most 40 N (rigid: 526 N). The price shows when the grip point is dragged along the same path: 9 of
+   20 (rigid: 15).
+4. **Forces are in newtons.** Upstream's cloth "forces" are Bullet's soft-body impulses times 10.
+   The 0.01 weight and the 20 cut-off are upstream's numbers applied to newtons, so the force term
+   and the observation's last value are not comparable between the two. The robot's own force on the
+   person is divided by 8, as Bullet reads it under `numSubSteps`.
+5. **The Stretch's servo rate** is not multiplied by 8 (upstream divides its gains by 8 here).
+6. **What the cloth meets: the person and the wheelchair, not the robot** and not itself.
+   Upstream's soft body meets the robot too. Here the grip can lie inside the robot's own arm (one
+   Panda reset in 50: the sleeve then shook at over 5 m/s), and a Baxter without self-collision
+   pushed its wrist into its own torso with the sleeve in between, where it flew apart (edges 20
+   times their length, 46 m/s). Both were seen in earlier versions (hub, `superseded/`). So the
+   sleeve can pass through the robot. Only contacts with the
+   person count as cloth force; upstream sums every contact of the cloth below the gripper.
+7. **Not ported:** `DressingPR2Human` and the other cooperative envs, and the `*Mesh` human.
+8. **Cloth margin and anchors.** Upstream loads the gown with `collisionMargin=0.04`; the port's
+   fabric has a 5 mm radius and no margin. Upstream anchors four vertices; the port holds three. What
+   either does to the forces, or to how easily the sleeve goes on, was not tested.
+9. **The wheelchair's arm mount is drawn on the right.** For a mounted robot upstream loads
+   `wheelchair_jaco_left.urdf` here. The post and bar have no collision in either, so this changes
+   renders only.
+10. **More in `info`:** `forearm_in_sleeve`, `upperarm_in_sleeve`, `cloth_force_on_human_newtons`,
+   `total_force_on_human_newtons`, `reward_terms`.
+
+**What the flex cannot do here.**
+
+- **It is not inextensible.** MuJoCo's constraint stiffness grows with the mass moved, and a vertex
+  weighs 0.2 g: a sleeve caught on the person and dragged on stretches. Under random actions an edge
+  reached 5.5 times its rest length (7 of 60 episodes went past 2.5 times); in the scripted
+  comparisons with the registered settings it was at most about 1.4 times.
+- **Nothing limits how hard it is dragged.** The anchor follows the end effector whatever the cloth
+  does (as upstream's), so a caught sleeve pulls with what its edges and grip points allow: up to
+  140 N on the person over 60 random episodes (`rollout.txt`), and 212 N in the test's action stream,
+  where the Stretch's base had moved the gripper half a metre and the sleeve pulled across the
+  person's thighs (`test_seeds.txt`, `spike.txt`). An agent is
+  held back only by the reward's penalty, which sees the contacts below the end effector less 5 cm and
+  under 20 N each.
+- **A thin object can pass through a triangle.** In 3.17.0 a 1 cm capsule through the middle of a
+  triangle with 20 cm edges, or near the midpoint of an edge, gives no contact; at a vertex it does
+  (`capsule_triangle.py`). The sleeve's edges are at most 6 cm at rest, less than the arm's diameter,
+  but they stretch, so the arm slipping through a stretched sleeve is not ruled out.
+- **No self-collision.** The sleeve passes through itself. What turning it on costs was not measured.
+- **The openings stay round** (difference 1). A flat, loose sleeve was not made to go on.
+
+**Cost, and whether it is usable for RL on the Jetson.** One process runs 34-71 env steps/s
+(random actions; the six robots), with card #73's training beside; upstream's Dressing runs 1.35
+steps/s on the same machine. Contact costs speed: random episodes went down to 21 steps/s
+(`rollout.txt`), and the scripted dressing ran at 28-34 (`test_seeds.txt`). A reset takes under 0.5 s
+for the Jaco, Panda and Stretch and about 2 s for the robots placed by the base search. A one-worker
+PPO smoke run reached 45 steps/s with updates, so 1M steps would take about 6 hours, more if the
+policy keeps the cloth on the person: **usable for RL on the Jetson** as far as speed and stability
+go. Whether PPO learns the task was not tested, and a policy may exploit the differences above (the
+round opening, the stretch).
+
+### Checks
+
+Jetson CPU with another training job running, MuJoCo 3.17.0, fork `4557751` (later commits change
+only comments and docs). Files in the hub,
+`projects/hri-assistive-sim/experiments/files/2026-12-11-card72-dressing/`.
+
+- **Upstream values** (tests): `sleeve_on_arm` equals upstream's on 300 constructed cases; at 8
+  recorded upstream resets of `DressingJaco` with the same person, the arm in the robot's base frame
+  is within 1 mm, and the base pose and observation length agree.
+- **Random actions** (`rollout.txt`, `rollout_rigid.txt`; 6 robots x 10 seeds x 200 steps): all 60
+  finite; cloth force on the person at most 140 N (median over episodes 0.4 N), all forces 181 N;
+  fastest cloth vertex 10.7 m/s.
+- **Resets** (`resets.txt`; 6 robots x 50 seeds): none failed, and none began with the forearm in the
+  sleeve.
+- **Scripted robot** (`drive_all.txt`, 10 seeds each): dressed Jaco 8, PR2 8, Baxter 8, Sawyer 7,
+  Panda 9. The Stretch was not run (the script needs arm IK, which a mobile base does not have), so
+  whether it can dress the arm is not known.
+- **One change at a time** (`variants_drive.txt`, `variants_pull.txt`; Jaco, successes of 8 by the
+  scripted robot / by dragging the grip point). With 8 seeds a difference of one or two is noise.
+
+| Variant | Robot | Dragged |
+| --- | --- | --- |
+| as registered | 6 | 3 |
+| physics step 0.02 s | 4 | 1 |
+| physics step 0.005 s | 7 | 2 |
+| no bending tendons | 6 | 3 |
+| edge impedance 0.9 | 4 | 0 |
+| edge impedance 0.995 | 5 | 1 |
+| five held vertices | 3 | 1 |
+| rigid anchor | 7 | 6 |
+| grip points 1 g | 4 | 1 |
+| grip points 20 g | 7 | 5 |
+| narrower sleeve | 4 | 5 |
+
+- **Physics step** (`choices.txt`): the deepest cloth contact in a scripted episode was a median 7 mm
+  at 0.02 s, 5 mm at 0.01 s and 4 mm at 0.005 s. A 0.02 s step ran 1.3 to 1.5 times as many steps/s in
+  the variant runs and is not ruled out.
+
+## 13. Packaging, CI and the PyBullet package (card #74)
+
+**Install.** `pip install -e ".[mujoco,train]"`. The base dependencies are gymnasium, NumPy, SciPy and
+h5py; PyBullet, screeninfo and numpngw are in the `pybullet` extra (PyBullet has no PyPI wheel for
+aarch64 or Python 3.12). MuJoCo is held to 3.17: the committed assets, the test bounds and the recorded
+numbers were made with 3.17.0, so a newer minor version is a change to check, not a free upgrade.
+
+**The reference.** `assistive_gym/` is now `legacy/assistive_gym/`, moved without edits except that its
+`train_sb3.py` became an alias of `assistive_mujoco/train_sb3.py`, the trainer's new place. It is
+installed under its old import name. The port still reads from it (`assistive_mujoco/reference.py`): at run time
+`envs/arm_limits_model.py` and `realistic_arm_limits_model.h5`; to build assets, its URDFs and meshes.
+A wheel built from this repository installs both packages side by side, but only the editable install
+has been run.
+
+**Checks.** `tools/env_sweep.py` (counts API, observation space, same-seed reset and same-seed rollout
+apart); `tests/mujoco/test_packaging.py`, `test_env_sweep.py`, `test_readme.py`.
+
+**CI.** `.github/workflows/mujoco-tests.yml` runs `pytest tests/mujoco` (the default set, without the
+`slow` sweeps) on Python 3.10 and 3.12, x86-64, after a fresh `pip install` in a new venv. PyBullet is
+installed for 3.10 only (it has no 3.12 wheel), so 3.12 skips the tests that compare with it, and
+3.10 also runs `legacy/tests`.
+
+**One latent fault it found.** The reference's Sawyer URDFs declare XML version "1". The jetson's expat
+accepts that; the newer one in CI's Python rejects it, so the asset check failed there on both versions.
+`envs/assets/build.py` `read_urdf` drops the declaration before parsing; the assets are unchanged.
+
+**Rebuilding on x86.** With the files committed from the jetson, a rebuild on x86 differs in five of them
+(Jaco, bed, spoon, cup, bowl): some geoms have `pos="0 0 0"` or `quat="1 0 0 0"` written on one machine
+and left out on the other. `build.py --check` ignores those two default attributes on geoms, allows
+numbers to differ by 1e-8, and prints what differed; meshes are still compared byte for byte.

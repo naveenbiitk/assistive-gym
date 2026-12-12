@@ -1,7 +1,7 @@
 # Card #73: PPO on ScratchItchJaco, the MuJoCo port (assistive_mujoco, venv ~/venvs/assistive-mj).
 # The two card73 configs differ only in env_id and env_module. Settings: the paper (arXiv 1910.04700 v1, Sec. IV-V)
 # where it states them, otherwise its training code (Zackory/pytorch-a2c-ppo-acktr c56e253, 2019-10-09).
-# Run with tools/card73_run.py. Departures: the card #73 experiment record in research-hub.
+# Run with tools/ppo_compare_run.py. Departures: the card #73 experiment record in research-hub.
 env_id: assistive_mujoco/ScratchItchJaco-v0
 env_module: assistive_mujoco
 algo: ppo

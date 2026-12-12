@@ -5,11 +5,13 @@
         [--seed 100000] [--episodes 1] [--width 640 --height 360]
 
 With ``--model`` the actions are the SB3 policy's deterministic actions, as in
-``assistive_gym/train_sb3.py --evaluate``; without it they are random (``action_space`` seeded
+``assistive_mujoco/train_sb3.py --evaluate``; without it they are random (``action_space`` seeded
 with ``--seed``). Episode k is reset with seed ``--seed + k``. Writes:
 
-* ``<out>`` (.gif): every frame (reset, then one per step) at the env's ``render_fps``, so it
-  plays in real time; written with Pillow, so no ffmpeg is needed;
+* ``<out>`` (.gif): the frames (reset, then one per step) at the env's ``render_fps``, so it
+  plays in real time; written with Pillow, so no ffmpeg is needed. Pillow stores two identical
+  consecutive frames as one that lasts twice as long, so the file can hold fewer frames than
+  were rendered (card #82's GIF: 201 rendered, 200 stored);
 * ``<out stem>.csv``: one row per step: episode, seed, step, reward, total force on the human,
   task success;
 * ``<out stem>.json``: inputs (env, model and its SHA-256, seed, fork commit, MUJOCO_GL) and,
