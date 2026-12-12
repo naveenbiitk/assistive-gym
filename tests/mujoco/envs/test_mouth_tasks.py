@@ -4,10 +4,12 @@ reset parity with upstream, head control, force bound, no NaN.
 Reference values: upstream Assistive Gym ``fb799c3`` (``reference/upstream_fb799c3/card70/``, see its
 README; ``ASSISTIVE_UPSTREAM_REFERENCE_CARD70`` points at another recording)."""
 import configparser
+import gzip
 import hashlib
 import json
 import os
 import re
+import sys
 
 import numpy as np
 import pytest
@@ -20,6 +22,9 @@ from assistive_mujoco.core.sim import PhysicsSettingsError
 from assistive_mujoco.core.transforms import euler_from_quat, multiply_transforms, xyzw_to_wxyz
 
 from conftest import JOINT_LIMIT_TOL, REPO
+
+sys.path.insert(0, os.path.join(REPO, 'tools'))
+import particle_checks  # noqa: E402
 
 ROBOTS = ('Jaco', 'PR2', 'Baxter', 'Sawyer', 'Stretch', 'Panda')
 TASKS = ('Feeding', 'Drinking')
@@ -38,6 +43,15 @@ def env_id(task, robot, human=False):
 
 def _resets(name='resets.jsonl'):
     with open(os.path.join(REFERENCE, name)) as f:
+        return {(r['task'], r['robot'], r['seed']): r for r in (json.loads(line) for line in f)}
+
+
+def _state():
+    """Upstream's end-of-reset motion (``reset_state.jsonl``, bundled gzipped, or in ``REFERENCE``):
+    {(task, robot, seed): record}."""
+    plain = os.path.join(REFERENCE, 'reset_state.jsonl')
+    path, opener = (plain, open) if os.path.exists(plain) else (os.path.join(BUNDLED, 'reset_state.jsonl.gz'), gzip.open)
+    with opener(path, 'rt') as f:
         return {(r['task'], r['robot'], r['seed']): r for r in (json.loads(line) for line in f)}
 
 
@@ -109,6 +123,45 @@ def test_physics_settings_after_reset_and_steps(envs, task):
         assert u.sim.model.geom_priority[g] == 1 and u.sim.model.geom_solref[g, 0] == pytest.approx(2 * dt)
     # food: free bodies; water: three translation joints per drop (it does not turn, for speed)
     assert [u.sim.model.body_dofnum[b] for b in u.particles.bodies] == [6 if task == 'Feeding' else 3] * count
+
+
+@pytest.mark.parametrize('task', TASKS)
+def test_default_solver_is_newton_and_water_does_not_turn(envs, task):
+    """Card #70 review 1 (Codex finding 1): nothing in the registered ids changes the solver, and Drinking's drops
+    keep their three translation joints (turning drops are an option, below)."""
+    env = envs(task)
+    env.reset(seed=0)
+    u = env.unwrapped
+    assert u.SOLVER is None and u.SOLVER_ITERATIONS is None
+    assert u.sim.model.opt.solver == mujoco.mjtSolver.mjSOL_NEWTON and u.sim.model.opt.iterations == 100
+    assert [u.sim.model.body_dofnum[b] for b in u.particles.bodies] == [6 if task == 'Feeding' else 3] * u.particles.count
+
+
+def test_turning_water_option_builds_and_runs():
+    """``PARTICLES_ROTATE = True`` with ``SOLVER = 'pgs'`` and 20 iterations (what envs/agents/particles.py names as the
+    way to get free-body water at a usable step rate) is a class-level choice that works: free joints, the projected
+    Gauss-Seidel solver, and 10 random steps finite with the water still in the cup."""
+    from assistive_mujoco.envs.drinking_envs import DrinkingJacoEnv
+
+    class TurningWater(DrinkingJacoEnv):
+        PARTICLES_ROTATE = True
+        SOLVER = 'pgs'
+        SOLVER_ITERATIONS = 20
+
+    env = TurningWater()
+    try:
+        env.reset(seed=0)
+        u = env.unwrapped
+        assert u.sim.model.opt.solver == mujoco.mjtSolver.mjSOL_PGS and u.sim.model.opt.iterations == 20
+        assert [u.sim.model.body_dofnum[b] for b in u.particles.bodies] == [6] * 64
+        assert u.particles.rotates and u.particles.ndof == 6
+        rng = np.random.RandomState(0)
+        for _ in range(10):
+            *_, info = env.step(rng.uniform(-1, 1, 7).astype(np.float32))
+        assert np.all(np.isfinite(u.sim.data.qpos)) and np.all(np.isfinite(u.sim.data.qvel))
+        assert info['particles_in_play'] == 64
+    finally:
+        env.close()
 
 
 @pytest.mark.parametrize('task', TASKS)
@@ -492,6 +545,35 @@ def test_cup_against_the_forearm_stays_under_the_force_bound(envs):
     assert 10.0 < peak[0] < FORCE_LIMIT, peak[0]
 
 
+@pytest.mark.parametrize('task,robot,human,seed,steps,floor', [
+    ('Feeding', 'Stretch', False, 4, 200, 100.0),    # 252 N at control step 190 (card #70 review 1, force.csv)
+    ('Feeding', 'Jaco', True, 0, 200, 5.0),          # the cooperative env: 16 N at step 172
+    ('Drinking', 'Stretch', True, 4, 30, 100.0),     # the cooperative env: 223 N at step 12
+])
+def test_substep_force_peaks_stay_under_the_force_bound(envs, task, robot, human, seed, steps, floor):
+    """Card #70 review 1 (Codex finding 4): the true force of robot and tool on the person after every physics
+    substep, not only at control-step ends, for Feeding and for the cooperative envs. From the port's own reset, random
+    actions of ``RandomState(seed)``: the largest substep value is finite, above ``floor`` (so the test reads a real
+    contact) and under the card #44 bound, and it is at least the largest step-end reading (the last substep is one of
+    those read)."""
+    env = envs(task, robot, human)
+    u = env.unwrapped
+    env.reset(seed=seed)
+    peaks = particle_checks.substep_force_probe(u)
+    rng = np.random.RandomState(seed)
+    step_end = []
+    try:
+        for _ in range(steps):
+            _, _, _, _, info = env.step(rng.uniform(-1, 1, env.action_space.shape[0]).astype(np.float32))
+            step_end.append(info['total_force_on_human_newtons'])
+    finally:
+        u.sim.substep_hooks.pop()
+    assert np.all(np.isfinite(u.sim.data.qpos)) and np.all(np.isfinite(step_end))
+    assert floor < peaks['all'] < FORCE_LIMIT, peaks
+    assert peaks['tool'] <= peaks['all']
+    assert peaks['all'] >= max(step_end) * (1 - 1e-6), (peaks, max(step_end))
+
+
 def test_euler_from_quat_matches_pybullet():
     p = pytest.importorskip('pybullet')
     rng = np.random.default_rng(0)
@@ -529,23 +611,115 @@ def test_observation_matches_upstream_at_its_reset_state(envs, first_base_pose, 
 
 @pytest.mark.parametrize('task', TASKS)
 def test_cooperative_observations_match_upstream(envs, task):
-    """The env in which the person acts: upstream's robot and person observations (Jaco, 5 seeds)."""
+    """The env in which the person acts: upstream's robot and person observations (Jaco, 5 seeds), from the port's own
+    reset. Nothing is put in by hand after it: the head angles the reset returns are upstream's (card #70 review 1)."""
     env = envs(task, 'Jaco', True)
     for seed in range(5):
         r = _resets('human_resets.jsonl')[task.lower(), 'Jaco', seed]
         u = replay_reset(env, r)
-        u.sim.data.qpos[u.controller.qadr] = r['head_joints']  # as upstream has them after its reset
-        u.sim.forward()
-        u.update_targets()
+        np.testing.assert_allclose(u.controller.joint_angles(), r['head_joints'], atol=1e-9)
         obs = u._get_obs()
-        _assert_observation(obs['robot'], r['obs'], (3, len(r['obs']) - 5), 2e-3)
-        _assert_observation(obs['human'], r['obs_human'], (3, 17), 2e-3)
+        _assert_observation(obs['robot'], r['obs'], (3, len(r['obs']) - 5), 5e-4)
+        _assert_observation(obs['human'], r['obs_human'], (3, 17), 5e-4)
+
+
+@pytest.mark.parametrize('task', TASKS)
+@pytest.mark.parametrize('variant', ['cooperative', 'tremor'])
+def test_person_has_no_servo_until_the_first_control_step(envs, monkeypatch, task, variant):
+    """Upstream's ``setup_joints(reactive_force=None)`` disables every motor of the person; ``take_step`` drives the
+    head from the first control step. So no servo row acts on the head while the particles settle in reset, and the
+    servos are on, with the task's gain and force, when reset returns (card #70 review 1, Codex finding 3)."""
+    env = envs(task, 'Jaco', variant == 'cooperative')
+    u = env.unwrapped
+    options = None
+    if variant == 'tremor':
+        draws = dict(gender='male', impairment='tremor', limit_scale=1.0, strength=1.0, tremors=np.full(4, 0.05))
+        options = {'human_draws': draws}
+    seen = {}
+    settle = u.settle_particles
+
+    def watch():
+        m, d = u.sim.model, u.sim.data
+        dofs = m.jnt_dofadr[m.actuator_trnid[u.human_actuators, 0]]
+        seen['loss'] = m.dof_frictionloss[dofs].copy()
+        seen['rows'] = int(sum(1 for i in range(d.nefc) if d.efc_type[i] == mujoco.mjtConstraint.mjCNSTR_FRICTION_DOF
+                               and d.efc_id[i] in set(dofs)))
+        before = d.qpos[m.jnt_qposadr[m.actuator_trnid[u.human_actuators, 0]]].copy()
+        settle()
+        seen['moved'] = np.abs(d.qpos[m.jnt_qposadr[m.actuator_trnid[u.human_actuators, 0]]] - before).max()
+    monkeypatch.setattr(u, 'settle_particles', watch)
+    env.reset(seed=2, options=options)
+    assert len(u.human_actuators) == 4
+    np.testing.assert_array_equal(seen['loss'], 0.0)
+    assert seen['rows'] == 0
+    assert seen['moved'] < 1e-6, seen['moved']                 # nothing pushes the head during the settle
+    m, d = u.sim.model, u.sim.data
+    dofs = m.jnt_dofadr[m.actuator_trnid[u.human_actuators, 0]]
+    on = m.dof_frictionloss[dofs]
+    assert np.all(on > 0)                                      # on again when reset returns
+    assert sum(1 for i in range(d.nefc) if d.efc_type[i] == mujoco.mjtConstraint.mjCNSTR_FRICTION_DOF
+               and d.efc_id[i] in set(dofs)) == 4              # and part of the state's constraint solve
+    rate, force = u.human_servo_settings(1.0)
+    np.testing.assert_allclose(on, force)
+    np.testing.assert_allclose(u.servo_rate[u.human_actuators], rate)
+
+
+@pytest.mark.parametrize('task', TASKS)
+def test_particles_are_placed_with_their_motion(envs, task):
+    """``Particles.place`` at rest by default; with velocities (and spin, for drops that turn) as given, world frame."""
+    env = envs(task)
+    u = env.unwrapped
+    env.reset(seed=0)
+    n = u.particles.count
+    rng = np.random.default_rng(0)
+    pos, vel, spin = (rng.uniform(-1, 1, size=(n, 3)) for _ in range(3))
+    u.particles.place(pos, velocities=vel, angular_velocities=spin)
+    d = u.sim.data
+    for k in range(n):
+        v = u.particles.dofadr[k]
+        np.testing.assert_allclose(d.qvel[v:v + 3], vel[k])
+        if u.particles.rotates:
+            np.testing.assert_allclose(d.qvel[v + 3:v + 6], spin[k])
+    u.sim.kinematics()
+    np.testing.assert_allclose(u.particles.positions(), pos, atol=1e-12)
+    assert u.particles.speed(3) == pytest.approx(np.linalg.norm(vel[3]))
+    u.particles.place(pos)                                     # the default is rest
+    assert not np.any(d.qvel[u.particles.dofadr[:, None] + np.arange(u.particles.ndof)])
+
+
+@pytest.mark.parametrize('task,robot,seed', [('Feeding', 'Jaco', 0), ('Drinking', 'Stretch', 4), ('Drinking', 'Panda', 1)])
+def test_upstream_reset_motion_is_replayed(envs, task, robot, seed):
+    """The check tool puts into the port what upstream's reset left moving: the floor's friction, the robot's joint
+    (and a free base's) velocities, each particle's velocity and spin (card #70 review 1, Codex finding 2)."""
+    env = envs(task, robot)
+    r, st = _resets()[task.lower(), robot, seed], _state()[task.lower(), robot, seed]
+    u = particle_checks.replay_reset(env, r, st)
+    particle_checks.place_particles(u, r, st)
+    m, d = u.sim.model, u.sim.data
+    assert m.geom_friction[u.floor_geom, 0] == pytest.approx(st['floor_friction'])
+    np.testing.assert_allclose(d.qvel[u.robot_dofadr], st['robot_controllable_vel'])
+    if u.robot.base_free_qadr is not None:
+        dof = m.jnt_dofadr[u.robot.name2id(mujoco.mjtObj.mjOBJ_JOINT, 'base_free')]
+        np.testing.assert_allclose(d.qvel[dof:dof + 3], st['robot_base_vel'])
+        local = np.zeros(3)
+        mujoco.mju_rotVecQuat(local, np.array(st['robot_base_angvel']), np.array(u.robot.base_pose()[1]) * [1, -1, -1, -1])
+        np.testing.assert_allclose(d.qvel[dof + 3:dof + 6], local, atol=1e-12)
+    for k in range(u.particles.count):
+        v = u.particles.dofadr[k]
+        np.testing.assert_allclose(d.qvel[v:v + 3], st['particles_vel'][k])
+        if u.particles.rotates:
+            np.testing.assert_allclose(d.qvel[v + 3:v + 6], st['particles_angvel'][k])
+    assert max(np.linalg.norm(v) for v in st['particles_vel']) > 1e-3     # there is motion to replay
 
 
 def test_bundled_card70_reference_checksums():
     with open(os.path.join(BUNDLED, 'README.md')) as f:
         table = dict(re.findall(r'\| `([^`]+)` \| `([0-9a-f]{64})` \|', f.read()))
-    assert set(table) == {'resets.jsonl', 'human_resets.jsonl', 'counts.json'}
+    assert set(table) == {'resets.jsonl', 'human_resets.jsonl', 'counts.json', 'reset_state.jsonl'}
     for name, digest in table.items():
-        with open(os.path.join(BUNDLED, name), 'rb') as f:
+        path = os.path.join(BUNDLED, name)
+        opener = open
+        if name == 'reset_state.jsonl':                       # bundled gzipped; the checksum is of the plain file
+            path, opener = path + '.gz', gzip.open
+        with opener(path, 'rb') as f:
             assert hashlib.sha256(f.read()).hexdigest() == digest, name

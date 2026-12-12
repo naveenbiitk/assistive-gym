@@ -986,9 +986,32 @@ water inside the cup is neither), success at 75 % of the particles, 200 steps, t
    reading (`REPORTED_FORCE_SCALE`), so they stay comparable with upstream's.
    `info['total_force_on_human_newtons']` is the true force.
 3. **A drop of water does not turn** (three translation joints; upstream's spheres are free
-   bodies), for speed: with free bodies the 64 drops dominate the constraint solve. Friction
-   stays upstream's 0.25, so a drop slides where upstream's can also roll. Frictionless water is
-   faster still and was rejected: it leaves a fast-moving cup far more readily (checks below).
+   bodies). Friction stays upstream's 0.25, so a drop slides where upstream's can also roll.
+   Frictionless water is faster still and was rejected: it leaves a fast-moving cup far more
+   readily (checks below). Card #70's first review asked for free bodies, so the cost and the
+   alternatives were measured (review 1, Jaco, hub `experiments/files/2026-12-12-card70-review1/`):
+   - *Why it is slow.* 64 turning drops give 391 degrees of freedom against 199 (contacts 210
+     against 202): the constraint stage of MuJoCo's Newton solver takes 13.0 ms per physics step
+     against 2.4 ms, 3.1 against 13.6 env steps/s. A sparse or dense Jacobian (dense: 0.37 steps/s),
+     islands, a tighter tolerance and damping on the spin change nothing.
+   - *A setting that fixes the speed.* The projected Gauss-Seidel solver
+     (`DrinkingEnv.SOLVER = 'pgs'`, `SOLVER_ITERATIONS = 20`) gives turning drops 11.1 steps/s
+     with the Jaco, 10.6-11.3 with the other arms and 24.8 with the Stretch, against 12.5 for
+     upstream's Jaco in the same session (50 iterations: 6.4-7.8 with the arms, 14.7 with the
+     Stretch; Newton: 3.0 with the Jaco, 6.6 with the Stretch). With 20 iterations the five arms
+     keep all 64 drops in all 25 paired episodes. CG with 20 iterations is not usable: 1 of 64
+     drops left after 60 random actions (Jaco).
+   - *Why they still do not replace the translation-only drops.* The rule set before measuring
+     was: free bodies replace them if Drinking runs at at least half of upstream's steps/s and
+     loses no more water in the paired runs. With the Stretch it does: after 200 random actions
+     from upstream's reset states (mean of 5 seeds, of 64 left) upstream 47.8, translation-only
+     drops 42.2 (Newton) and 36.4 (PGS 20), turning drops 20.8 (Newton) and 17.4, 24.4, 18.8,
+     18.6 (PGS 10, 20, 30, 50). The loss comes with the turning, not with the solver (Newton, which
+     solves the contacts exactly, loses as much). Its cause is not established; the Stretch's base
+     already rocks more than upstream's (item 10). The criterion is therefore open for the owner:
+     `PARTICLES_ROTATE = True` with `SOLVER = 'pgs'`, `SOLVER_ITERATIONS = 20` on a Drinking env
+     class gives free-body water at the speed above (tested, `test_turning_water_option_builds_and_runs`),
+     at the price of that Stretch difference.
 4. **Particle contacts** have priority 1, `solref` (2 time steps, 1), card #81's `solimp` and
    friction 0.25 against everything. Upstream multiplies the two bodies' values, which gives 0.25
    against spoon, cup, person and bowl, but 0.5 against the table and 0.5 times the drawn floor
@@ -1007,13 +1030,23 @@ water inside the cup is neither), success at 75 % of the particles, 200 steps, t
    143 steps/s).
 10. **The Stretch loses food and water faster than upstream's** (table below). Under random
     actions its base tilts up to 2.2 degrees, upstream's 0.39 (Drinking, seed 0); a stiffer floor
-    contact halves the mean tilt but keeps no more water. The cause is not established.
+    contact halves the mean tilt but keeps no more water. The cause is not established. With
+    turning water it loses more still (item 3).
+11. **The person's servos during the reset (live-head envs).** As upstream (`setup_joints(
+    reactive_force=None)` disables the person's motors, `take_step` drives the head from the first
+    control step): no servo acts on the head while the particles settle, and the task's gain and
+    force are on, with the state's constraints solved again, when `reset` returns
+    (`MouthTaskEnv.release_person` / `engage_person`). The earlier order, servos on during the
+    settle, moved the head by at most 8.4e-11 rad from upstream's angles in the Jaco's 10 resets,
+    and no observation differed (hub `-review1/head/`): a difference of order, not a measured effect.
 
 ### Checks
 
-Fork `b4fa71b`, MuJoCo 3.17.0, jetson CPU with another training job beside (load about 5). Files in
-the hub, `projects/hri-assistive-sim/experiments/files/`: `2026-12-10-card70-port-checks/` and
-`2026-12-10-card70-probes/`.
+Review 1 of card #70 (Codex, 2026-12-11) asked for four things; the numbers below are from its
+rework. Fork `2fbce5c` to `67489d8` (code the same; the later commits change comments, the doc and
+tests), MuJoCo 3.17.0, jetson CPU with another training job beside (load 4.2-5.4 in the same-session
+speed runs, 7 in the paired runs). Hub, `projects/hri-assistive-sim/experiments/files/`:
+`2026-12-10-card70-port-checks/`, `2026-12-10-card70-probes/` and `2026-12-12-card70-review1/`.
 
 - **Reset.** With the port's own reset, the spoon holds all 8 pieces on seeds 0-9 with every robot
   (`-probes/settle.txt`).
@@ -1021,27 +1054,59 @@ the hub, `projects/hri-assistive-sim/experiments/files/`: `2026-12-10-card70-por
   reward, hits, successes and removals as upstream's own reward code.
 - **Reset states.** At upstream's reset states the mouth target agrees within 9e-8 m. Jaco, PR2,
   Baxter, Sawyer and Panda: tool within 0.05 mm, observation within 1.3e-4. Stretch: tool within
-  0.6 mm (Feeding) and 2.5 mm (Drinking).
-- **Random actions and speed.** Particles still in play after 200 actions from upstream's reset
-  states (port / upstream, mean of seeds 0-4), and the port's env steps per second:
+  0.6 mm (Feeding) and 2.5 mm (Drinking). The cooperative Jaco env, from the port's own reset with
+  upstream's draws: head angles within 7e-15 rad of upstream's after its reset, observations
+  within 1.3e-4 (`-review1/head/`).
+- **Random actions from upstream's reset states, matched in poses, particle places and motion.**
+  The reference run now records what upstream's reset leaves moving
+  (`-review1/upstream-state/`, bundled gzipped in `tests/mujoco/reference/upstream_fb799c3/card70/`):
+  the floor's friction (drawn at every reset), each particle's velocity and spin, the robot's joint
+  velocities and a free base's velocity. The port replays all of it (`tools/particle_checks.py
+  --state`). The person's joint velocities are 0 in every upstream reset and the tool moves with
+  the robot, so nothing recorded is left out; what stays unmatched is the engines' internal solver
+  state (warm starts, contact manifolds). Particles still in play after 200 actions (port /
+  upstream, mean of seeds 0-4), the largest step-end force reading, and the port's env steps per
+  second from the first run (`b4fa71b`, load about 5):
 
-| Robot | Food, of 8 | Water, of 64 | Feeding steps/s | Drinking steps/s |
-| --- | --- | --- | --- | --- |
-| Jaco | 4.0 / 4.6 | 64 / 64 | 154 | 12.9 |
-| PR2 | 4.6 / 4.0 | 64 / 64 | 112 | 12.2 |
-| Baxter | 3.4 / 3.4 | 64 / 64 | 105 | 11.8 |
-| Sawyer | 3.8 / 3.8 | 64 / 64 | 166 | 13.3 |
-| Stretch | 0.0 / 0.6 | 36.8 / 47.8 | 222 | 14.6 |
-| Panda | 1.8 / 3.2 | 64 / 64 | 126 | 12.9 |
+| Robot | Food, of 8 | Water, of 64 | Largest step-end force, N: Feeding ; Drinking | Feeding steps/s | Drinking steps/s |
+| --- | --- | --- | --- | --- | --- |
+| Jaco | 4.4 / 4.6 | 64 / 64 | 0 / 0 ; 0 / 0 | 154 | 12.9 |
+| PR2 | 4.4 / 4.0 | 64 / 64 | 0 / 0 ; 0 / 0 | 112 | 12.2 |
+| Baxter | 3.6 / 3.4 | 64 / 64 | 0 / 0 ; 0 / 0 | 105 | 11.8 |
+| Sawyer | 4.0 / 3.8 | 64 / 64 | 5.4 / 3.4 ; 15.1 / 4.6 | 166 | 13.3 |
+| Stretch | 0.0 / 0.6 | 42.2 / 47.8 | 83.9 / 52.3 ; 129 / 14.5 | 222 | 14.6 |
+| Panda | 2.0 / 3.2 | 64 / 64 | 19.1 / 31.2 ; 0 / 0 | 126 | 12.9 |
 
-  Upstream's Jaco on the same machine: 85.8 (Feeding) and 13.7 (Drinking) steps/s. No run, in
-  either simulator, scored a success.
-- **Water that turns** (`--water rolling`): Jaco 2.9 and Stretch 6.4 steps/s, and the Stretch keeps
-  20.8 of 64. Frictionless water, measured before the elliptic cone, left it 2.0 of 64.
-- **Force on the person** stayed under 1000 N: the largest step-end reading in these runs was 147 N
-  (Stretch Feeding; upstream 52 N).
-- **Tests** (`tests/mujoco/envs/test_mouth_tasks.py` and the rest): 291 passed in 9 min 2 s in a
-  fresh checkout on the jetson.
+  Port / upstream; Drinking's reading is a quarter of the true force, as upstream's. Before the
+  state was replayed (poses and particle places only) the Stretch kept 36.8 of 64 water, read
+  147 N in Feeding and 31.3 N in Drinking, and the Sawyer read 17.1 N in Feeding. The replay moved
+  those four numbers (42.2, 84, 129 and 5.4); no food count changed by more than 0.4 and the
+  arms' water stays 64. The Stretch's trajectory is sensitive to its start state, which is why
+  the replay matters. Upstream's Jaco in the same session as the port's speed runs of item 3:
+  12.5 steps/s in Drinking, 80.1 in Feeding. No run, in either simulator, scored a success.
+- **Water that turns** (item 3): speeds with 64 free-body drops in one session (upstream 12.5):
+  Newton 3.0 (Jaco) and 6.6 (Stretch); projected Gauss-Seidel with 20 iterations 10.6-11.3 (arms)
+  and 24.8 (Stretch). Frictionless water, measured before the elliptic cone, left the Stretch 2.0
+  of 64.
+- **Force on the person.** Two readings, over two sets of runs.
+  - *Step-end reading, as upstream reads it* (the observation's and the reward's number; Drinking's
+    is a quarter of the true force): at most 129 N in every run (Feeding 118 N in the port's own
+    resets, 84 N from upstream's states), far under the card #44 bound of 1000 N; upstream's
+    largest in the same runs 52 N (Feeding Stretch) and 14.5 N (Drinking Stretch).
+  - *True force after any physics substep*, robot and tool on the person, unscaled (hook on every
+    substep, `substep_force_probe`): the port's own resets, 6 robots x 2 tasks x passive and
+    cooperative ids x seeds 0-4 x 200 random actions = 120 episodes (`-review1/force/force.csv`):
+    at most 252 N in Feeding and 513 N in Drinking, all of it with the Stretch (the arms: at most
+    23 N), nothing non-finite, 0 of 120 over 1000 N. Upstream's reset states replayed, 60
+    episodes (Feeding 30, Drinking 30 with the port's water; `-review1/variants/`): **one episode,
+    Stretch Drinking seed 4, has a substep of 1329 N** (its step-end reading was 129 N); the
+    next largest are 514 N and 195 N (Stretch Drinking seeds 2 and 0), 121 N (Stretch Feeding)
+    and 57 N (Sawyer Drinking). So the bound holds at step ends everywhere and after every
+    substep in 179 of 180 episodes; it is not met after every substep in that one. Not covered:
+    zero actions, other seeds, human draws other than each seed's own.
+- **Tests** (`tests/mujoco/envs/test_mouth_tasks.py` and the rest): 484 passed, 63 deselected in 495 s (8 min 15 s) in a fresh clone of `9b1dd98` on the jetson with card #73 training
+  beside (card #109's `arm_fall.json` copied in, card #167); `-m slow`: 63 passed in 718 s. Later commits change this
+  paragraph only.
 
 ## 11. BedBathing and ArmManipulation (card #71)
 
@@ -1060,7 +1125,8 @@ their base; the Stretch draws a base pose. Observation, reward terms and weights
 * **BedBathing:** the wiper (three boxes, 0.3 kg, with upstream's cloth link as the contact surface)
   in the left arm; wiping points about 3 cm apart on the right upper arm and forearm (male 81 + 48,
   female 56 + 35); a contact of the cloth with the person, the chest excepted, wipes every remaining
-  point within 2.5 cm, each once; 5 reward per point; success at 30 % of the points.
+  point within 2.5 cm, each once (in a step: a contact of any of its five physics substeps, difference 2);
+  5 reward per point; success at 30 % of the points.
 * **ArmManipulation:** both arms of the PR2 and the Baxter, one scooper in each, motor force 20 N m;
   after the first settle the bed's friction drops from 5 to 0.3, the right arm is set to shoulder x
   60, shoulder y -60, elbow 0 degrees and falls for 2 s at gravity -1 with weak motors (gain 0.05,
@@ -1088,6 +1154,40 @@ Not ported for these two tasks: upstream's cooperative `...Human` envs.
    keeps earlier points of a pair while it stays in contact, so a wiper that moves along the arm
    or rests just above it need not wipe the same points in both. The pressure term of
    ArmManipulation counts tool-person pairs within 1 cm, one per pair, in both (numbers below).
+   **Inside `step()` the wiper's contacts of all five substeps count** (card #71, review round 1).
+   MuJoCo's contact list after a control step (`Simulator.forward`) is the end state's. A wiper that a
+   placement puts 12 mm into the arm (the case traced: Jaco seed 21, 16 placements; the 3 and 6 mm
+   placements were not traced one by one) leaves it within the step, in the port faster than in
+   upstream, where a contact is still listed after the fifth substep: the deepest contact after
+   substeps 1-5 is -12.0, -11.0, -9.9, -8.9, -8.0 mm in upstream (the cloth moves 5.2 mm in the step,
+   a contact listed after every substep) and -12.0, -8.3, -5.6, -3.7, -2.1 mm in the port (the cloth
+   moves 10.3 mm; over the 16 placements 7.6-39 mm, and in 3 of them the contact is gone by the
+   fourth substep; hub `probes/upstream_substeps_Jaco_s21_12mm.txt`, `port_substeps_Jaco_s21_12mm.txt`).
+   Whether PyBullet's contact manifold, which carries points from one substep to the next, also
+   matters was not tested.
+   Read at the step's end, as the first version did, the port found no cloth contact in 516 of the
+   846 steps of the 18 design episodes, so it wiped nothing in them where upstream wiped in 300,
+   wiped 345 of the 786 points upstream wiped in all (0.44) and reached the success count in none
+   (upstream 17; `sequence-design/end_of_step_contacts_before.txt`, `episode_table_before.txt`). Now
+   `BedBathingEnv.collect_substep_wiping`, a substep hook, keeps the deepest contact of the cloth
+   with each part of the person after every substep, and the step wipes the points within 2.5 cm of
+   any of them: 911 against 786 (1.16; 0.96-1.32 per episode), success in all 18 episodes (upstream
+   17); on 18 held-out episodes recorded afterwards (seeds 40-43 and 40-41, other bodies and
+   impairments), with nothing changed, 659 against 590 (1.12; 0.96-1.32), the success flag equal
+   in all 18 (15 reach it, 3 do not in either; `sequence-heldout/episode_table_after.txt`). Why the
+   port wipes 1.12-1.16 of upstream's points and not 1.00 was not traced. A call of `get_total_force`
+   outside `step` (a scripted placement) still reads the present contacts, which the 55-point
+   parity above does. Tried and dropped (hub `probes/`): reading MuJoCo's inactive contacts out
+   to a `margin` of 5 and 20 mm (0.19-0.55 of upstream's), the contacts of the last substep only
+   (0.23-0.64), and a softer cloth-person contact (`solref` 0.1 and 0.2 s with a higher priority;
+   the cloth ends the step just as far out). **Not changed: the forces.** They are read at the step's
+   end as before, where the wiper has left the arm: the port reads a tool force on the person in
+   116 of the 846 steps, upstream in 391, so the preference term of the reward feels a pressing
+   wiper less than upstream's does. Why the port's cloth leaves the arm about twice as far in the step (10.3 mm
+   against 5.2 mm in the first placements; which body moves was not measured) was not traced: the
+   first substep moves the cloth 3.7 mm with the cloth's contact at 0.04 or at 0.2 s;
+   every geom at 0.2 s slows it to -12.0 ... -10.7 mm after five substeps, slower than upstream's -8.0,
+   but that changes every contact in the scene, which card #81 chose (`probes/all_soft_*.txt`).
 3. **A robot with one arm keeps upstream's 14 actions and 45 observations** in ArmManipulation.
    Upstream lists its joints twice: only actions 7-13 move the arm, actions 0-6 only cost reward,
    the one scooper counts as both, and the reward has the elbow term twice and no wrist term. It is
@@ -1104,9 +1204,14 @@ Not ported for these two tasks: upstream's cooperative `...Human` envs.
    seed while the card was worked).
 5. **Overlaps at the start, and the force reading at reset.** The base search's poses can start with
    the PR2's scooper inside its own shoulder link or a Jaco link inside the nightstand, as in
-   upstream. MuJoCo reports that contact's force at reset (220 N with the PR2 in one of upstream's
-   reset states of seeds 0-2, `parity.txt`); PyBullet's `getContactPoints` there still holds the step before
-   the tool was placed, and upstream reads 0 N until the first step.
+   upstream. MuJoCo reports that contact's force (220 N in the PR2's ArmManipulation reset states of
+   seeds 0-2, 376 N in a Baxter's); PyBullet's `getContactPoints` at that moment still holds the
+   step before the tool was placed, so upstream's first observation reads 0 N and no wiped point.
+   The port does the same: `reset()` builds the first observation inside
+   `BedTaskEnv.no_contact_readings()` (forces 0, nothing wiped), and the next observation reads the
+   contact. Card #71's first version returned the 220 N and no test compared forces (Codex review,
+   round 1); `test_reset_matches_upstream` now compares the whole observation, forces included, and
+   `test_first_observation_reads_no_contact_but_the_next_does` pins the second.
 6. **No Stretch in ArmManipulation.** Upstream registers `ArmManipulationStretch-v1`, but its
    `wheel_both` joints are 8 for 5 actions and the env raises at its first step. The port's class
    raises a `ValueError` that says so. Making up an action space would change the task.
@@ -1130,8 +1235,9 @@ hub's record, `experiments/2026-12-11-card71-bed-tasks.md`. Files in the hub,
 
 - **Reset states** (`parity.txt`; upstream's states replayed, seeds 0-2). Tool, wiping points,
   person's links and nightstand within 5e-6 m, joints within 1.1e-7 rad, for every env; the
-  Stretch's tool within 0.12 mm. The observation's forces agree (0 N) but for the PR2's in
-  ArmManipulation (difference 5: 220 N).
+  Stretch's tool within 0.12 mm. The observation's forces agreed (0 N) but for the PR2's in
+  ArmManipulation (220 N) when the card was first done; since review round 1 the first observation
+  reads no contact, as upstream's, and `test_reset_matches_upstream` compares forces too (item 5 above).
 - **Steps.** The port's reward formula applied to upstream's recorded states gives upstream's
   rewards (`test_reward_terms_match_upstream_steps`).
 - **Robot motion** (`parity.txt`; upstream's 10 recorded random actions from its reset state,
@@ -1165,15 +1271,86 @@ hub's record, `experiments/2026-12-11-card71-bed-tasks.md`. Files in the hub,
   range, upstream's over 0.15.
 - **The arm at rest** (ArmManipulation, upstream's 10 recorded steps, which never touch the
   person): it moves 4-6 mm, upstream's 0-7 mm.
-- **Random actions** (`sweep.txt`, `sweep.csv`; 11 envs x 20 seeds x 200 steps): 220 of 220
-  episodes without a failed start pose, instability or non-finite value; the largest force on the
-  person at a step end was 242 N (ArmManipulation, Sawyer); median step 1.4-2.5 ms, reset at most
-  4.5 s. Random actions wiped no point and never reached ArmManipulation's success distance.
-- **Rewards.** No recorded upstream step has force on the person, a wiped point or a success, so
-  those terms are tested by scripted contacts and the formula, not against upstream's values.
-- **Tests** (`tests/mujoco/envs/test_bed_tasks.py` and the rest, `920e35a`): all of `tests/` 351
-  passed in 9 min 48 s, `tests/mujoco` alone 332 in 8 min 24 s. The 10-minute limit is 11 s away
-  for all of `tests/` with another training job beside.
+- **Random actions** (11 envs x 20 seeds x 200 steps; first run on `920e35a`, `sweep.txt`, `sweep.csv`;
+  rerun for review round 1 on `56d426a`, same code but for the wording, hub `experiments/files/2026-12-12-card71-review1/sweep/`):
+  220 of 220 episodes both times without a failed start pose, instability or non-finite value; the
+  largest force on the person at a step end 242 N and 241.6 N (ArmManipulation, Sawyer), the force at
+  reset 0 N in all; median step per env 1.4-2.5 ms and 1.4-2.6 ms, reset at most 4.5 s (both). Random
+  actions wiped no point in the first run; in the rerun they wiped one point in one of the 120
+  BedBathing episodes (Stretch, seed 17), which the substep rule makes possible. They never reached
+  ArmManipulation's success distance (best distance -1.089 in the rerun).
+- **Rewards, with upstream's own `env.step()` (review round 1,
+  `tests/mujoco/envs/test_bed_tasks_contact.py`).** The recordings of `make_contact_steps.py`
+  (upstream `fb799c3`; the source is not edited) are replayed in the port: the same person, robot
+  joints and tool pose, then `env.step()`, and the port's reward, wiped points and `task_success`
+  are read. Files `arm_poses`, `scooper`, `sequence`, SHA-256 in the reference folder's README.
+  Output: hub `experiments/files/2026-12-12-card71-review1/`.
+  * **ArmManipulation, arm poses** (17 poses of the arm, from far to near the target and back, seeds 20-21): Jaco and PR2
+    agree on both seeds, Baxter and Sawyer on seed 21: the distance to the target within 2.6 cm of
+    upstream's, the reward within 0.055 from the fourth pose on (0.222 at most in the first three,
+    not looked into), `task_success` equal to upstream's everywhere but within 2.5 cm of
+    the -0.7 threshold (one pose, PR2 seed 21 at -0.692, differs). The poses cross the threshold, so
+    both outcomes are exercised through `step()`. **Baxter and Sawyer on seed 20 do not agree**
+    (distance up to 0.79 m from upstream's after pose 8, then `SimulationUnstable` at the pose of shoulder
+    90, 30 and -30 degrees). The same seed with the Jaco and the PR2 agrees. What differs is what the arm
+    touches: with the Baxter's and the Sawyer's recorded person the arm meets the bed with 7.9 kN at pose
+    8 and 4.2e5 N at pose 9, before the failure (at most 131 N in poses 0-7), where with the Jaco's person
+    the largest is 145 N (`arm-poses/*_s20_contacts.txt`); the person's joint speed is 14-17 rad/s in
+    poses 0 and 1 there, 4.4 with the Jaco's. Not traced further. Pinned by two strict xfails.
+  * **ArmManipulation, the scooper on the forearm** (7, 5 and 3 cm above it, three steps each): the
+    reward is within 0.25 (Jaco seed 20), 0.55 (PR2, both seeds) and 0.65 (Sawyer seed 20) of
+    upstream's. **Jaco seed 21 and Sawyer seed 21 differ**: up to 1.2 and 2.4 in reward; the total
+    force on the person is 33-146 N in the port against 0-28 N in upstream (Jaco), and 0-555 N against
+    57-137 N (Sawyer); pinned by two strict xfails. On Jaco seed 20, where the rewards agree, the port
+    also reads up to 38 N where upstream reads none.
+  * **BedBathing, a sequential wipe, one placement per `step()`** (the port keeps its own mask; Jaco
+    21, 22, 23, 26 and PR2 21, 22 at 3, 6 and 12 mm, 18 episodes, 846 placements, then the same on
+    seeds 40-43 and 40-41, 18 episodes, 585 placements, recorded after the rule below was fixed): the
+    bookkeeping holds in all (a point once, 5 per new point, the success flag is the count passing 30 %),
+    and the reward without the wiping term is close to upstream's (median difference 0.028 over the 323
+    steps of the design set with no force from anything but the tool; 94 % are within 0.25 and the rest
+    go up to 18.8, where the tool-force readings differ, `sequence-design/stats_after.txt`; the largest
+    episode median is 0.101 on the design set and 0.086 held out). The other 523 steps are not compared:
+    they read a force the two do not read alike. **The counts, summed over the episodes** (upstream / port; design
+    set before the rule / now; held out now):
+
+| | design set, before | design set, now | held out, now |
+| --- | --- | --- | --- |
+| wiped points, all 18 episodes | 786 / 345 (0.44) | 786 / 911 (1.16) | 590 / 659 (1.12) |
+| per episode, port / upstream | 0.07-0.60 | 0.96-1.32 | 0.96-1.32 |
+| episodes reaching the success count | 17 / 0 | 17 / 18 | 15 / 15 |
+| steps with a tool force on the person | 391 / 116 | 391 / 116 | 310 / 87 |
+
+    Files: `sequence-design/episode_table_{before,after}.txt`, `sequence-heldout/episode_table_{before,after}.txt`
+    in the hub's `experiments/files/2026-12-12-card71-review1/`. The success count is reached 1-17
+    placements earlier in the port (design set) and from 1 later to 14 earlier (held out). With the tool
+    within 5 mm of upstream's after the step the two wipe about alike (302 and 299 points over 257
+    placements; before the rule 302 and 194); further out the port wipes more (within 10 mm 499 against
+    487, within 20 mm 607 against 573, within 50 mm 748 against 669, `sequence-design/stats_after.txt`). What the rule does not change: the forces
+    (difference 2). Pinned by `test_stepped_wipe_counts_like_upstream` (0.9-1.5 of upstream's),
+    `..._reaches_success_like_upstream`, `test_a_wiper_that_leaves_the_arm_within_the_step_still_wipes`.
+  * **Force.** Five of the 36 episodes read 1000 N or more on the person at a step end, each at a
+    placement whose deep contacts (more than 2 mm) are the wiper 3.8-43 mm into the arm, chest or
+    pecs, the gripper's fingers up to 35 mm into them, or the robot's links 4.3-80 mm into the bed: Jaco 21
+    at 3 mm, placement 47, 23.3 kN; Jaco 43 (placement 28 at 3 and 12 mm, 31 at 6 mm) 42.8, 71.2 and
+    89.6 kN at 3, 6 and 12 mm (at 6 mm also placement 56, 1058 N, a link in the bed); Jaco 40 at 12 mm,
+    1005 N. Upstream reads 349, 384, 275 and 330 N at the four placements with the wiper deep in the
+    person, and 42 N (0 N at placement 56) where the robot's links are in the bed
+    (`probes/force_spike_*.txt`). Strict xfails. The other 31 episodes stay at 851 N at most (Jaco 40
+    at 6 mm; upstream's largest in any episode is 568 N). None of the 220 random-action episodes of the sweep above reached 1000 N. These
+    placements are teleported states, not ones a random policy reached.
+  * **The success threshold through `step()`**: 38 points already wiped at the far end of the upper
+    arm, the sequence stepped, `task_success` turns 1 on the step that takes the count to 39 or more.
+- **Tests.** First version (`920e35a`): all of `tests/` 351 passed in 9 min 48 s. After review
+  round 1, in a fresh clone of `b0a8f1c` on the jetson with card #73 training beside (card #109's
+  `arm_fall.json` copied in, card #167): the default run 668 passed, 4 skipped, 63 deselected,
+  9 xfailed in 493 s (8 min 13 s); `-m slow` 63 passed in 723 s (12 min 2 s)
+  (hub `experiments/files/2026-12-12-card71-review1/suite/`). The 4 skips are the episodes where
+  upstream itself does not reach the success count (PR2 seed 22 at 3 mm; PR2 seed 40 at 3, 6 and 12 mm); the 9 xfails are the two Baxter and Sawyer
+  seed-20 arm poses, the two scooper cases and the five force episodes above, each with its
+  measured numbers as the reason. The commits after `b0a8f1c` change wording, comments and the doc, and add
+  one test of two cases (`test_reset_returns_an_observation_read_without_contacts`); the two bed-task modules
+  after them: 244 passed, 4 skipped, 9 xfailed in 52 s; the whole suite was not run again.
 
 ## 12. Dressing (card #72)
 
