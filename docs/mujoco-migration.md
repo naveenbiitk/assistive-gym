@@ -385,8 +385,8 @@ rest are choices.
    of its poses with the clamp switched on by hand, none without it). From the port's own 50
    start poses, with card #102's coupled servos, the port's rise is at most 6.6 mm and never
    above upstream's at the same pose; from upstream's 50 poses it reaches 36 mm and is above
-   upstream's on 19 poses, by up to 22 mm, where the robot's contact force is about twice
-   upstream's. A tremor human, the only one the env clamps, rises on neither side. The clamp is
+   upstream's on 19 poses, by up to 22 mm, where the robot's contact force is 2.4 times
+   upstream's at the same pose (median; 1.3 times elsewhere; the cause was not isolated). A tremor human, the only one the env clamps, rises on neither side. The clamp is
    unchanged; `tests/mujoco/envs/test_clamp_under_contact.py` pins the result with contacts on
    (`docs/mujoco-contact.md` section 7). In the env the clamp acts only on a tremor human, and
    no tremor seed of 0–999 reached a limit under random actions (below).

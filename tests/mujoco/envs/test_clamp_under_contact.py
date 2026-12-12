@@ -11,15 +11,18 @@ bug hunt. Recorded in the research hub, ``projects/hri-assistive-sim/experiments
   its own robot start poses, 19-29 mm on 50 of 50 of the port's poses;
 * the same, the port, from the port's own start poses: at most 6.6 mm (5 of 50 poses above 1 mm), never above
   upstream's number at the same pose. From upstream's poses the port reaches 36 mm, above upstream's number at
-  19 of 50 poses (by up to 22 mm): the port's contact force there is about twice upstream's (card #81's contact
-  settings). That case is not tested: a test against upstream's number at those poses would fail;
+  19 of 50 poses (by up to 22 mm); the robot's contact force on the arm there is 2.4 times upstream's at the same
+  pose (1.3 times at the other poses; this goes with card #81's contact settings, the cause was not isolated). That
+  case is not tested: a test against upstream's number at those poses would fail;
 * neither simulator's arm rises when the clamp acts as upstream really runs it (a tremor human, zero offsets);
   nor with no clamp.
 
 The tests put the port's arm in upstream's setup from the port's own start poses (the reference file keeps them, so
 a later change of the reset's IK does not change the pose) and compare the hand's highest point with upstream's at
 the same pose. The bound is upstream's number plus 1 mm. It is loose where the port rises less (5 of 50 poses rise
-at all), so it catches a clamp that adds clearly more energy than upstream's does, not small differences.
+at all), so it catches a clamp that adds clearly more energy than upstream's does, not small differences. It would not
+catch the rise that opened card #109: the port with card #85's per-joint servos (``servo_rule='independent'``)
+peaks at +14.1 mm from these poses, below upstream's 19-29 mm there.
 
 Reference: ``reference/upstream_fb799c3/card109/arm_fall.json`` (README there). Default run: seeds 1 and 8 (the
 card's seed and the port's largest rise); ``-m slow``: all 50.

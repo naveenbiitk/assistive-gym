@@ -369,8 +369,10 @@ zero robot action, 50 steps; the hand's highest point over the 250 substeps). Re
   to 22 mm. At those 19 poses the largest robot contact force on the arm is 53–61 N in the port
   (median 57.5) and 21–38 N in upstream (median 24.2), lasting 3–4 substeps against 6–24, and the
   clamp's single largest energy change is 1.28 J against 0.29 J (upstream's largest over its 50
-  poses); card #81's contact differences, out of scope here. The port does not match
-  upstream's number pose by pose, and its upper tail is higher.
+  poses; the force ratio to upstream at the same pose is a median 2.39 at those 19 poses and 1.31 at the
+  other 31). This goes with card #81's contact settings, out of scope here; nothing in card #109
+  varied the contact, so the cause is not shown. The port does not match upstream's number pose
+  by pose, and its upper tail is higher.
 * **The clamp as upstream runs it (a tremor human, zero offsets): neither rises.** Upstream
   −2.8 mm, port −3.6 mm, on all 50 poses each. This is the only human the env clamps.
 * **Decision:** the clamp is unchanged. Upstream's has the same effect, and in the env it acts
@@ -382,4 +384,6 @@ zero robot action, 50 steps; the hand's highest point over the 250 substeps). Re
   without the clamp and for a tremor human. Seeds 1 and 8 in the default run, all 50 under
   `-m slow`. With the limit margin at 0 the same setup rises 536 mm and the test fails. The bound
   is loose where the port rises less, so it catches a clamp that adds clearly more than
-  upstream's, not small differences.
+  upstream's, not small differences. It would not have caught the rise that opened the card: with
+  card #85's per-joint servos (`servo_rule='independent'`) the port peaks at +14.1 mm from its own
+  poses, below upstream's 19–29 mm there.
