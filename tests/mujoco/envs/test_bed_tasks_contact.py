@@ -18,7 +18,10 @@ Three recordings:
   ``step`` each, the mask kept from step to step.
 
 What agrees and what does not is in ``docs/mujoco-migration.md`` section 11; the xfail marks here pin
-the differences so that fixing one turns its test red (strict) until the mark is removed."""
+the differences so that fixing one turns its test red (strict) until the mark is removed. The sequential
+wipe was first compared with the contacts read at the end of the step: the port wiped 0.11-0.58 of upstream's
+points and never reached the success count. It reads the wiper's contacts after every physics substep now
+(``BedBathingEnv.collect_substep_wiping``), as PyBullet's manifold keeps them."""
 import numpy as np
 import pytest
 
@@ -129,10 +132,6 @@ def test_scooper_in_contact_step_reward_matches_upstream(envs, scooper, robot, s
 SEQUENCES = [('Jaco', 21), ('Jaco', 22), ('Jaco', 23), ('Jaco', 26), ('PR2', 21), ('PR2', 22)]
 DEPTHS = (0.003, 0.006, 0.012)
 EPISODES = [pytest.param(r, s, d, id='%s-s%d-%gmm' % (r, s, d * 1000)) for r, s in SEQUENCES for d in DEPTHS]
-GAP = ('card #71 round 1: stepped one control step at a time, the port wipes about half of the points upstream wipes '
-       'from the same placements (a tenth at 3 mm on the Jaco) and never reaches the success count; see section 11 '
-       'of docs/mujoco-migration.md')
-
 
 @pytest.fixture(scope='module')
 def sequences():
@@ -156,7 +155,9 @@ def replay(envs, sequences):
             set_robot(u, row['placed'])
             before = u.target_remaining.copy()
             _, reward, _, _, info = env.step(ZEROS['BedBathing'])
+            ended_on_arm = sum(1 for c in u.sim.contact_points(u.tool_geoms, u.human_geoms) if c[0] in u.cloth_geoms)
             steps.append(dict(reward=reward, wiping=info['reward_terms']['wiping'], success=info['task_success'],
+                              ended_on_arm=ended_on_arm,
                               new=int(u.new_contact_points), count=int(u.task_success), force=u.total_force_on_human,
                               tool_force=u.tool_force_on_human, before=before, after=u.target_remaining.copy(),
                               up=row))
@@ -196,32 +197,43 @@ def test_stepped_wipe_reward_off_the_wipe_matches_upstream(replay, robot, seed, 
 
 
 @pytest.mark.parametrize('robot, seed, depth', EPISODES)
-def test_stepped_wipe_never_wipes_more_than_upstream_and_keeps_a_floor(replay, robot, seed, depth):
-    """The gap pinned from below: through ``step()`` the port wipes a fraction of what upstream wipes from
-    the same placements (measured per episode, Jaco 3 mm 0.07-0.15; Jaco 6 and 12 mm 0.38-0.60; PR2
-    0.51-0.59, of 129 points); never more than upstream, and not less than half the lowest measured."""
+def test_stepped_wipe_counts_like_upstream(replay, robot, seed, depth):
+    """What the card asks of the port: from the same placements, one ``step()`` each, the port wipes about what
+    upstream does: between 0.9 and 1.5 times its count (measured per episode 0.96-1.32; 911 points in the port
+    against 786 in upstream over the 18 episodes). It wipes more because it keeps one contact per pair after each
+    of the five substeps and PyBullet's manifold has four at most."""
     _, _, steps = replay(robot, seed, depth)
     port, upstream = steps[-1]['count'], steps[-1]['up']['task_success_count']
-    floor = {0.003: 0.04, 0.006: 0.2, 0.012: 0.2}[depth] if robot == 'Jaco' else 0.25
-    assert floor * upstream <= port <= upstream, (port, upstream)
+    assert 0.9 * upstream <= port <= 1.5 * upstream, (port, upstream)
 
 
-@pytest.mark.xfail(strict=True, reason=GAP)
-@pytest.mark.parametrize('robot, seed, depth', EPISODES)
-def test_stepped_wipe_counts_like_upstream(replay, robot, seed, depth):
-    """What the card asks of the port: from the same placements the port wipes (nearly) what upstream does."""
-    _, _, steps = replay(robot, seed, depth)
-    assert steps[-1]['count'] >= 0.9 * steps[-1]['up']['task_success_count']
-
-
-@pytest.mark.xfail(strict=True, reason=GAP)
 @pytest.mark.parametrize('robot, seed, depth', EPISODES)
 def test_stepped_wipe_reaches_success_like_upstream(replay, robot, seed, depth):
-    """Upstream's success (30 % of the points) is reached in 17 of the 18 episodes; the port's in none."""
+    """Upstream's success (30 % of the points) is reached in 17 of the 18 episodes, the port's in all 18: where
+    upstream reaches it the port does so 1 to 17 placements earlier (it wipes 16 % more points), never later."""
     _, _, steps = replay(robot, seed, depth)
     if not steps[-1]['up']['success']:
         pytest.skip('upstream itself does not reach the success count here (PR2 seed 22, 3 mm)')
-    assert steps[-1]['success'] == steps[-1]['up']['success']
+    assert steps[-1]['success'] == 1
+    first_up = next(i for i, s in enumerate(steps) if s['up']['success'])
+    first_port = next(i for i, s in enumerate(steps) if s['success'])
+    assert first_up - 20 <= first_port <= first_up, (first_port, first_up)
+
+
+def test_a_wiper_that_leaves_the_arm_within_the_step_still_wipes(replay):
+    """The rule behind the two tests above, pinned on its own: a placement 3-12 mm into the arm is pushed out
+    within the step (MuJoCo's contact resolves in about 0.05 s, PyBullet's moves the wiper 5 mm in the five
+    substeps), so the contact list at the step's end is empty, and the points are wiped from the contacts of the
+    substeps. Read at the end only, the port wiped nothing in those steps."""
+    wiped, left = 0, 0
+    for robot, seed in SEQUENCES:
+        for depth in DEPTHS:
+            _, _, steps = replay(robot, seed, depth)
+            for s in steps:
+                if s['ended_on_arm'] == 0:
+                    left += 1
+                    wiped += s['new'] >= 1
+    assert left >= 400 and wiped >= 0.6 * left, (wiped, left)       # measured: 361 of 516
 
 
 OVER = ('replaying upstream\'s joints puts the port\'s wiper 31-43 mm into the arm at placement 47 (the tool is '

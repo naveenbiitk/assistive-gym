@@ -58,6 +58,7 @@ class BedBathingEnv(BedTaskEnv):
         self.total_target_count = 0
         self.target_site_ids = np.zeros(0, dtype=int)
         self.target_remaining = np.zeros(0, dtype=bool)
+        self.substep_wiping = None      # inside a step: the cloth's contact points on the person, one per physics substep and pair
 
     @classmethod
     def observation_length(cls, robot) -> int:
@@ -87,6 +88,11 @@ class BedBathingEnv(BedTaskEnv):
         self.cloth_geoms = self.tool_target_geoms
 
     # ------------------------------------------------------------------ reset
+    def reset(self, *, seed=None, options=None):
+        result = super().reset(seed=seed, options=options)
+        self.sim.substep_hooks.append(self.collect_substep_wiping)    # the simulator drops its hooks at every reset
+        return result
+
     def start_goals(self):
         target_pos = np.array(EE_START) + self.np_random.uniform(-0.05, 0.05, size=3)
         target_quat = quat_from_euler(self.robot.toc_ee_orient_rpy[self.task])
@@ -105,36 +111,64 @@ class BedBathingEnv(BedTaskEnv):
 
     # ------------------------------------------------------------------ forces and wiping
     def get_total_force(self):
-        """Upstream ``get_total_force``: the forces, and the wiping of the points the cloth touches
-        now. Returns (force on the tool, tool's force on the person, total force on the person,
-        newly wiped points); zeros and no wiping while the first observation is read."""
+        """Upstream ``get_total_force``: the forces, and the wiping of the points the cloth touches.
+        Returns (force on the tool, tool's force on the person, total force on the person, newly wiped
+        points); zeros and no wiping while the first observation is read.
+
+        Forces are those of the state the call is made in. Inside :meth:`step` the points wiped are those
+        within 2.5 cm of a contact the cloth had with the person in any of the step's physics substeps
+        (:meth:`collect_substep_wiping`); a call outside a step reads the contacts of the present state."""
         if self.contacts_unread:
             return 0.0, 0.0, 0.0, 0
         total = self.robot_force_on_person()
         tool_force = float(sum(f for _, _, _, f in self.sim.contacts(self.tool_geoms)))
-        on_person, new_points = 0.0, 0
+        on_person = 0.0
         wiping = {}                    # (cloth, part of the person) -> (distance, point) of the deepest contact
         for tool_geom, human_geom, point, force, distance in self.sim.contact_points(self.tool_geoms, self.human_geoms):
             total += force
             if tool_geom not in self.cloth_geoms:
                 continue
             on_person += force
-            if human_geom in self.chest_geoms:     # upstream: the person's base link (linkB < 0) cleans nothing
-                continue
-            pair = (tool_geom, human_geom)
-            if pair not in wiping or distance < wiping[pair][0]:
-                wiping[pair] = (distance, point)
-        # One point per pair, as PyBullet gives (its narrowphase finds the deepest one). MuJoCo gives two
-        # for the cloth lying along a capsule; counting both wiped 67 points where upstream wiped 55
-        # over card #71's 32 scripted placements (tools/check_card71_parity.py wiping; one per pair: 55).
-        for _, point in wiping.values():
+            self.keep_deepest(wiping, tool_geom, human_geom, point, distance)
+        points = [point for _, point in wiping.values()] if self.substep_wiping is None else self.substep_wiping
+        return tool_force, on_person, total, self.wipe(points)
+
+    def keep_deepest(self, deepest: dict, tool_geom: int, human_geom: int, point, distance: float):
+        """Upstream: the person's base link (``linkB < 0``) cleans nothing. One point per pair, as PyBullet gives
+        (its narrowphase finds the deepest one). MuJoCo gives two for the cloth lying along a capsule; counting
+        both wiped 67 points where upstream wiped 55 over card #71's 32 scripted placements
+        (tools/check_card71_parity.py wiping; one per pair: 55)."""
+        if human_geom in self.chest_geoms:
+            return
+        pair = (tool_geom, human_geom)
+        if pair not in deepest or distance < deepest[pair][0]:
+            deepest[pair] = (distance, point)
+
+    def collect_substep_wiping(self):
+        """Substep hook: the contact points of the cloth with the person that the physics substep just run
+        found (its collision detection, before its integration: what PyBullet lists after ``stepSimulation``),
+        one per pair of geoms. PyBullet keeps the contact points of the earlier substeps in its manifold
+        while the shapes stay close, so a wiper that was on the arm for part of the step is listed at its end;
+        MuJoCo's contact list at the end of the step holds the end state only, and a wiper that a placement
+        overlapped with the arm leaves it within the step (card #71 review round 1)."""
+        if self.substep_wiping is None:
+            return
+        deepest = {}
+        for tool_geom, human_geom, point, _, distance in self.sim.contact_points(self.cloth_geoms, self.human_geoms):
+            self.keep_deepest(deepest, tool_geom, human_geom, point, distance)
+        self.substep_wiping += [point for _, point in deepest.values()]
+
+    def wipe(self, points) -> int:
+        """Wipe the remaining points within 2.5 cm of any of ``points`` (each counts once); returns how many."""
+        new_points = 0
+        for point in points:
             near = self.target_remaining & (np.linalg.norm(self.target_positions() - point, axis=1) < WIPE_RADIUS)
             if near.any():
                 new_points += int(near.sum())
                 self.task_success += int(near.sum())
                 self.target_remaining[near] = False
                 self.sim.model.site_rgba[self.target_site_ids[near], 3] = 0.0
-        return tool_force, on_person, total, new_points
+        return new_points
 
     # ------------------------------------------------------------------ observation and step
     def _get_obs(self):
@@ -161,8 +195,12 @@ class BedBathingEnv(BedTaskEnv):
 
     def step(self, action):
         action = np.asarray(action)
-        self.take_step(action)
-        obs = self._get_obs()
+        self.substep_wiping = []
+        try:
+            self.take_step(action)
+            obs = self._get_obs()
+        finally:
+            self.substep_wiping = None
         terms = self.reward_terms(action)
         reward = float(sum(terms.values()))
         success = self.task_success >= self.total_target_count * self.config('task_success_threshold')
