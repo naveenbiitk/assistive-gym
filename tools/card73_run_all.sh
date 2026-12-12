@@ -13,7 +13,8 @@
 # Order: original code first, then the MuJoCo port (planner's note on card #73). After each simulator's first
 # policy update its start states are checked (seedcheck_first_<sim>.txt; after a continuation seedcheck_resumed_<sim>_<time>.txt,
 # over the new parts and the kept ones).
-# For a short trial only: CARD73_TIMESTEPS=14400 CARD73_EPISODES=2 (noted in status.txt).
+# For a short trial only: CARD73_TIMESTEPS=14400 CARD73_EPISODES=2 (noted in status.txt); CARD73_SIMS="upstream" runs
+# one simulator only.
 set -u -o pipefail
 [ $# -eq 3 ] || { echo "usage: $0 OUT_DIR COMMIT PAPER_CSV"; exit 2; }
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -35,12 +36,13 @@ check_code() {
 }
 python_of() { if [ "$1" = mujoco ]; then echo "$HOME/venvs/assistive-mj/bin/python"; else echo "$HOME/venvs/agym-upstream-sb3/bin/python"; fi; }
 SEEDS="0 1 2"
+SIMS=${CARD73_SIMS:-upstream mujoco}
 failed=0
 
 check_code
 say "start: commit $(git -C "$ROOT" rev-parse HEAD), upstream $(git -C "$HOME/src/assistive-gym-upstream" rev-parse HEAD), host $(hostname)"
-[ -z "${CARD73_TIMESTEPS:-}${CARD73_EPISODES:-}" ] || say "TRIAL RUN: CARD73_TIMESTEPS=${CARD73_TIMESTEPS:-} CARD73_EPISODES=${CARD73_EPISODES:-}"
-for sim in upstream mujoco; do
+[ -z "${CARD73_TIMESTEPS:-}${CARD73_EPISODES:-}${CARD73_SIMS:-}" ] || say "TRIAL RUN: CARD73_TIMESTEPS=${CARD73_TIMESTEPS:-} CARD73_EPISODES=${CARD73_EPISODES:-} CARD73_SIMS=${CARD73_SIMS:-}"
+for sim in $SIMS; do
     PY=$(python_of $sim); CFG="$ROOT/configs/card73_ppo_scratchitch_jaco_$sim.yaml"
     "$PY" -m pip freeze > "pip_freeze_$sim.txt" 2>/dev/null
     [ -f "physics_$sim.json" ] || "$PY" "$ROOT/tools/card73_run.py" physics --config "$CFG" --out "physics_$sim.json" > "physics_$sim.log" 2>&1 ||
@@ -112,7 +114,7 @@ first_rollout_check() {
     "$(python_of mujoco)" "$ROOT/tools/card73_seedcheck.py" "${dirs[@]}" --out "$out" > "$out.log" 2>&1
 }
 
-for sim in upstream mujoco; do
+for sim in $SIMS; do
     PY=$(python_of $sim); CFG="$ROOT/configs/card73_ppo_scratchitch_jaco_$sim.yaml"
     check_code
     pids=(); ACTIVE=(); chk=seedcheck_first_$sim.txt
@@ -130,7 +132,7 @@ done
 
 # start states: from the runs' own records
 runs=(); evals=()
-for sim in upstream mujoco; do
+for sim in $SIMS; do
     [ $sim = mujoco ] && env_id=assistive_mujoco/ScratchItchJaco-v0 || env_id=Upstream/ScratchItchJaco-v1
     for seed in $SEEDS; do
         [ -f "$sim-s$seed/model.zip" ] || continue
