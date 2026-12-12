@@ -209,7 +209,7 @@ records a fork commit still runs at that commit.
 | `tasks.human_testing` | `envs.human_testing` |
 | `robots.base.URDFRobot` | `envs.agents.robot.Robot` |
 | `robots.<robot>` | `envs.agents.<robot>` |
-| `Jaco.finger_joints` | `Jaco.gripper_joints`, as on every robot (the old keyword and the old positional order of `Jaco(...)` still work) |
+| `Jaco.finger_joints` | `Jaco.gripper_joints`, as on every robot. The old name still reads and writes the same list (a property), the old keyword and the old positional order of `Jaco(...)` still work, and so does `case Jaco('jaco', 'jaco/jaco.xml', ...)` (`Jaco.__match_args__` is the old order) |
 | `Jaco.wheel_joints` (a field, empty) | unchanged: the Jaco has no wheels and observes every arm joint whatever it says (`Jaco.obs_joints`; `Robot.obs_joints`, which drops the wheels, is for the Stretch) |
 | `human.params` | `envs.human_params` |
 | `human.builder`, `human.human` | `envs.human_creation` |
@@ -228,6 +228,21 @@ Attributes of a ScratchItch env that moved to its agents:
 | `env.ee_dofs`, `env.jlw_lower`, `env.jlw_upper` | the same names on `env.robot` |
 | `env.REACH_STARTS` | `env.robot.REACH_STARTS` (the Stretch) |
 | `env.furniture` (the string `'wheelchair'`) | the `Wheelchair` object |
+
+`env.tremors`, `env.human_target_angles` and `env.human_actuators` keep their names and their meaning: they are
+properties that read and write the current person's `env.human.tremors`, `env.human.target_angles` and
+`env.human.actuators`, the arrays `Human.drive_tremor` uses to set the servo targets of a person with a
+tremor, so an assignment (`env.tremors = np.zeros_like(env.tremors)`) reaches the next step as it did before the
+move, and an edit in place does too. `env.impairment` stays a plain attribute of the env and decides whether those targets
+are written (`env.update_human_targets` tests it, as `25cab20` did, not the person's own `Human.impairment`), so
+assigning `'none'` to it after a reset stops the offsets and assigning `'tremor'` restores them.
+
+These names exist where `env.human` is a `Human` that the env drives: every robot task, with two exceptions. The person of
+`HumanSceneEnv` is a `HumanController`, which has none of them (it had none at `25cab20`). In the Feeding and Drinking tasks
+with a controllable person (`human_controllable`, which `25cab20` did not have) the person is driven through
+`HumanController.apply_action` from its own copy of the draws and its own target array, so assigning these names there reaches
+nothing. As at `25cab20`, `env.human_actuators` does not exist before the first `reset`, and the servo ids the env keeps
+(`env.servo_ids`) are resolved at reset: assigning `human_actuators` moves the person's writes, not those.
 
 Private methods of the start-pose search moved to `Robot` too; overriding
 `env._robot_self_penetration` no longer changes the TOC search (override `Robot.self_penetration`).

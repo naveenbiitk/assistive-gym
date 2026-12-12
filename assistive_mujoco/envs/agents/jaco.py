@@ -79,6 +79,16 @@ class Jaco(Robot):
     base_frame_site: str = None        # the root body's frame is PyBullet's base frame (no offset)
 
     @property
+    def finger_joints(self) -> List[str]:
+        """The old name of :attr:`gripper_joints`: the Jaco had a field ``finger_joints`` before card #118 and
+        code (and pattern matching) reads it by that name. The constructor accepts the old keyword too."""
+        return self.gripper_joints
+
+    @finger_joints.setter
+    def finger_joints(self, value: List[str]):
+        self.gripper_joints = value
+
+    @property
     def servo_rate(self) -> float:
         return self.pybullet_position_gain / self.pybullet_timestep
 
@@ -139,6 +149,10 @@ def _init(self, *args, **kwargs):
 
 _init.__doc__ = _dataclass_init.__doc__
 Jaco.__init__ = _init
+# ``case Jaco('jaco', 'jaco/jaco.xml')`` reads the positional fields in ``__match_args__`` order, which the
+# dataclass took from the new field order: set the old one, with its old names (the eighth is ``finger_joints``,
+# which the property above makes read ``gripper_joints``). Codex round 3, card #118.
+Jaco.__match_args__ = tuple('finger_joints' if name == 'gripper_joints' else name for name in _LEGACY_POSITIONAL)
 
 
 # Joint limits of the real arm as Kinova publishes them in its ROS description

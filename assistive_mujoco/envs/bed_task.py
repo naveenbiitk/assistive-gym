@@ -146,8 +146,6 @@ class BedTaskEnv(AssistiveMujocoEnv):
         self.gender = None
         self.impairment = None
         self.poser = None
-        self.human_target_angles = np.zeros(0)
-        self.tremors = np.zeros(0)
 
     def model_variant(self, draws: dict) -> Optional[str]:
         variant = LIVE_ARM if self.ARM_ALWAYS_LIVE or draws['impairment'] == 'tremor' else None

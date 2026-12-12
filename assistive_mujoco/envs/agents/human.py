@@ -517,8 +517,13 @@ class Human(Agent):
         """Upstream take_step for a tremor human: the seated pose plus the tremor offsets, with
         the sign alternating every step (+ on even steps; ``iteration`` is already advanced)."""
         if self.impairment == 'tremor':
-            sign = 1.0 if iteration % 2 == 0 else -1.0
-            self.sim.data.ctrl[self.actuators] = self.target_angles + self.tremors * sign
+            self.drive_tremor(iteration)
+
+    def drive_tremor(self, iteration: int):
+        """The write of :meth:`update_targets` without its test: the env decides whether the person is a
+        tremor person from *its* ``impairment``, as ``ScratchItchEnv.update_human_targets`` did at ``25cab20``."""
+        sign = 1.0 if iteration % 2 == 0 else -1.0
+        self.sim.data.ctrl[self.actuators] = self.target_angles + self.tremors * sign
 
     def close(self):
         for poser in self._posers.values():

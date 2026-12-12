@@ -422,6 +422,51 @@ def test_jaco_keeps_its_pre_reorganisation_positional_constructor():
         Jaco(*range(27))
 
 
+def test_jaco_positional_patterns_use_the_pre_reorganisation_order():
+    """Card #118 review round 3: ``case Jaco('jaco', 'jaco/jaco.xml')`` matched at ``25cab20``; the moved
+    dataclass took ``__match_args__`` from its new field order, whose second slot is ``arm``."""
+    from assistive_mujoco.envs.agents.jaco import Jaco
+    assert Jaco.__match_args__[:3] == ('name', 'asset', 'prefix') and len(Jaco.__match_args__) == 26
+    assert Jaco.__match_args__[7] == 'finger_joints'           # as at 25cab20; the property reads ``gripper_joints``
+    match Jaco():
+        case Jaco('jaco', 'jaco/jaco.xml', 'robot/', 'root', 'j2s7s300_end_effector', 'end_effector'):
+            matched = True
+        case _:
+            matched = False
+    assert matched
+    fingers = ['f1', 'f2']
+    match Jaco('a', 'b', 'c/', 'd', 'e', 'f', ['j'], fingers, ['g']):
+        case Jaco('a', 'b', 'c/', 'd', 'e', 'f', ['j'], ['f1', 'f2'], ['g']):
+            matched = True
+        case _:
+            matched = False
+    assert matched
+    match Jaco(name='other'):
+        case Jaco('jaco', 'jaco/jaco.xml'):
+            matched = True
+        case _:
+            matched = False
+    assert not matched
+    match Jaco():
+        case Jaco(finger_joints=['j2s7s300_joint_finger_1', 'j2s7s300_joint_finger_2', 'j2s7s300_joint_finger_3']):
+            matched = True
+        case _:
+            matched = False
+    assert matched
+
+
+def test_jaco_still_reads_and_writes_its_old_finger_joints_name():
+    """Card #118 review round 3: the audit of every public name of ``Jaco()`` (``jaco_attr_check.py``) found
+    ``finger_joints`` missing: ``25cab20`` had it as a field, the moved class calls it ``gripper_joints``."""
+    from assistive_mujoco.envs.agents.jaco import Jaco
+    j = Jaco()
+    assert j.finger_joints == j.gripper_joints == ['j2s7s300_joint_finger_%d' % i for i in range(1, 4)]
+    j.finger_joints = ['x']
+    assert j.gripper_joints == ['x'] and j.finger_joints == ['x']
+    assert Jaco(finger_joints=['y']).finger_joints == ['y']                # the old keyword
+    assert Jaco('a', 'b', 'c/', 'd', 'e', 'f', ['j'], ['z']).finger_joints == ['z']   # the old eighth slot
+
+
 def test_jaco_observes_every_arm_joint_whatever_wheel_joints_says():
     """Card #118 review round 2: the moved Jaco inherited Robot.obs_joints, which drops ``wheel_joints``, so a
     ScratchItchJaco with ``robot_kwargs = {'wheel_joints': ['j2s7s300_joint_1']}`` observed 29 values where

@@ -133,8 +133,6 @@ class MouthTaskEnv(AssistiveMujocoEnv):
         self.gender = None
         self.impairment = None
         self.poser = None
-        self.human_target_angles = np.zeros(0)
-        self.tremors = np.zeros(0)
 
     def model_variant(self, draws: dict) -> Optional[str]:
         variant = HEAD_LIVE if self.human_controllable or draws['impairment'] == 'tremor' else None
