@@ -638,22 +638,24 @@ def test_a_class_level_reach_starts_on_an_env_subclass_decides_mobile_reach():
             e.close()
             raise
 
+    env, one, _ = reach_of('ScratchItchStretchOneStartEnv', 1)
+    env.close()
+    assert abs(one - reach) > 1e-7           # 25cab20: 4.0e-6 against 3.1e-8 (on 20b70bb and b929a90: equal)
+
     env, error, goal = reach_of('ScratchItchStretchNoStartsEnv', 0)
     try:
         assert env.REACH_STARTS == 0 and error == np.inf                 # 25cab20: inf; the robot's own 5 gave 3.1e-8
         assert env.robot.REACH_STARTS == 5                               # the override is the env's, as before
-        assert env.robot.mobile_reach(goal, seed=0) == reach             # the robot called directly keeps its default
+        assert abs(env.robot.mobile_reach(goal, seed=0) - reach) < 1e-9  # the robot called directly keeps its default
         assert env.robot.mobile_reach(goal, seed=0, starts=0) == np.inf  # and takes the number as a keyword
-        assert env.mobile_reach(goal, seed=0, starts=3) < 1e-6           # an explicit number wins over the env's name
-        env.REACH_STARTS = 2                                             # an instance assignment on top of the class's
-        assert env.mobile_reach(goal, seed=0) < 1e-6
+        assert abs(env.mobile_reach(goal, seed=0, starts=5) - reach) < 1e-9   # an explicit number wins over the env's name
+        env.REACH_STARTS = 1                                             # an instance assignment on top of the class's
+        assert abs(env.mobile_reach(goal, seed=0) - one) < 1e-12         # the 1-start error, not the 5-start one
     finally:
         env.close()
-    env, error, goal = reach_of('ScratchItchStretchOneStartEnv', 1)
-    try:
-        assert abs(error - reach) > 1e-7                                 # 25cab20: 4.0e-6 against 3.1e-8
-    finally:
-        env.close()
+    # read on the class, as at 25cab20 (a class attribute of 5): the robot class's default, or the subclass's own value
+    assert sie.ScratchItchStretchEnv.REACH_STARTS == 5
+    assert type(env).REACH_STARTS == 0
 
 
 def test_jaco_observes_every_arm_joint_whatever_wheel_joints_says():
@@ -730,3 +732,31 @@ def test_jaco_sends_one_target_per_action_whatever_action_duplication_says():
             np.testing.assert_array_equal(got[0], ctrl)
             np.testing.assert_array_equal(got[1], obs)
             assert got[2] == reward
+
+
+def test_a_jaco_whose_action_duplication_is_assigned_keeps_the_gain_rules_of_the_task():
+    """Reviewer pass over card #118 round 5: Feeding, Drinking and Dressing (cards #70, #72, not in ``25cab20``) choose a
+    gain rule by whether the robot duplicates its actions, as the Stretch does and upstream's ``take_step`` handles by
+    passing the robot's own gains. The Jaco does not, whatever ``action_duplication`` holds: reading the raw field
+    there would have treated a Jaco with the field assigned as a Stretch."""
+    from assistive_mujoco.envs import dressing_envs, drinking_envs, feeding_envs
+    for cls in (feeding_envs.FeedingJacoEnv, drinking_envs.DrinkingJacoEnv, dressing_envs.DressingJacoEnv):
+        env = cls()
+        try:
+            rate, force = env.robot_servo_settings()
+            assert not env.robot.duplicates_actions
+            env.robot.action_duplication = [1] * 7
+            assert not env.robot.duplicates_actions
+            np.testing.assert_array_equal(env.robot_servo_settings()[0], rate)
+            np.testing.assert_array_equal(env.robot_servo_settings()[1], force)
+        finally:
+            env.close()
+    # the Drinking task's gain 0.005 / 0.02 s, times its 20 sub-steps, is the rule the Jaco takes; the Stretch keeps its own gains
+    jaco, stretch = drinking_envs.DrinkingJacoEnv(), drinking_envs.DrinkingStretchEnv()
+    try:
+        np.testing.assert_allclose(jaco.robot_servo_settings()[0], jaco.MOTOR_GAIN / 0.02 * jaco.BULLET_SUBSTEPS)
+        assert stretch.robot.duplicates_actions
+        np.testing.assert_array_equal(stretch.robot_servo_settings()[0], stretch.robot.servo_rate * stretch.BULLET_SUBSTEPS)
+    finally:
+        jaco.close()
+        stretch.close()
