@@ -209,7 +209,7 @@ records a fork commit still runs at that commit.
 | `tasks.human_testing` | `envs.human_testing` |
 | `robots.base.URDFRobot` | `envs.agents.robot.Robot` |
 | `robots.<robot>` | `envs.agents.<robot>` |
-| `Jaco.finger_joints` | `Jaco.gripper_joints`, as on every robot (the old keyword and the old positional order of `Jaco(...)` still work) |
+| `Jaco.finger_joints` | `Jaco.gripper_joints`, as on every robot. The old name still reads and writes the same list (a property), the old keyword and the old positional order of `Jaco(...)` still work, and so does `case Jaco('jaco', 'jaco/jaco.xml', ...)` (`Jaco.__match_args__` is the old order) |
 | `Jaco.wheel_joints` (a field, empty) | unchanged: the Jaco has no wheels and observes every arm joint whatever it says (`Jaco.obs_joints`; `Robot.obs_joints`, which drops the wheels, is for the Stretch) |
 | `human.params` | `envs.human_params` |
 | `human.builder`, `human.human` | `envs.human_creation` |
@@ -228,6 +228,13 @@ Attributes of a ScratchItch env that moved to its agents:
 | `env.ee_dofs`, `env.jlw_lower`, `env.jlw_upper` | the same names on `env.robot` |
 | `env.REACH_STARTS` | `env.robot.REACH_STARTS` (the Stretch) |
 | `env.furniture` (the string `'wheelchair'`) | the `Wheelchair` object |
+
+`env.tremors`, `env.human_target_angles` and `env.human_actuators` keep their names and their meaning: they are
+properties that read and write the current person's `env.human.tremors`, `env.human.target_angles` and
+`env.human.actuators`, the arrays `Human.update_targets` uses to set the servo targets of a person with a
+tremor, so an assignment (`env.tremors = np.zeros_like(env.tremors)`) reaches the next step as it did before the
+move, and an edit in place does too. They exist where `env.human` is a `Human`, which is every robot task (the person of
+`HumanSceneEnv` is a `HumanController`, which has neither; it had neither at `25cab20`).
 
 Private methods of the start-pose search moved to `Robot` too; overriding
 `env._robot_self_penetration` no longer changes the TOC search (override `Robot.self_penetration`).
