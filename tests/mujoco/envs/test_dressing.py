@@ -30,12 +30,17 @@ import dressing_checks  # noqa: E402  (the scripted paths)
 
 ROBOTS = ('Jaco', 'PR2', 'Baxter', 'Sawyer', 'Stretch', 'Panda')
 FORCE_LIMIT = 1000.0         # N, the card #44 threshold, on every contact force in newtons
-# N of cloth on the person: a bound that catches the cloth blowing up, not a safe force. Random actions can
-# drag the sleeve across the person's lap: the largest of these episodes' 60 is 212 N (Stretch, seed 5)
-CLOTH_FORCE_LIMIT = 300.0
+# N of cloth on the person, over the physics substeps of a random episode: a bound that catches the cloth
+# blowing up, not a safe force (nothing in the design limits the force). Its value is dressing_checks'
+# CLOTH_FORCE_LIMIT, fixed before the independent sweep of seeds 100-119 (card #72, review round 1).
+# The largest force seen before that was 212 N at a control step (Stretch, seed 5; see
+# test_stretch_seed_5_keeps_dragging_the_sleeve_across_the_thighs)
+CLOTH_FORCE_LIMIT = dressing_checks.CLOTH_FORCE_LIMIT
 # rollouts of the default run: each robot's episodes with large cloth forces. With a rigid anchor
 # (Sleeve.HOLD_MASS None) the Stretch's seed 5 blows up
 ROLLOUTS = (('Jaco', 2), ('PR2', 8), ('Baxter', 2), ('Baxter', 8), ('Sawyer', 3), ('Stretch', 5), ('Panda', 2))
+# seeds that no choice of this file's constants, bounds or rollouts looked at
+INDEPENDENT_SEEDS = dressing_checks.INDEPENDENT_SEEDS
 REFERENCE = os.environ.get('ASSISTIVE_UPSTREAM_REFERENCE_CARD72',
                            os.path.join(REPO, 'tests', 'mujoco', 'reference', 'upstream_fb799c3', 'card72'))
 
@@ -300,7 +305,7 @@ def test_the_sleeve_settles_where_the_grip_is_inside_the_robots_arm(envs, first_
     env = envs('Panda')
     u = env.unwrapped
     env.reset(seed=35)
-    assert np.abs(u.sim.data.qvel[u.sleeve.dofadr]).max() < 1.0 and dressing_checks.edge_stretch(u) < 0.2
+    assert dressing_checks.vertex_speed(u) < 1.0 and dressing_checks.edge_stretch(u) < 0.2
 
 
 @pytest.mark.parametrize('seed', range(8))
@@ -334,25 +339,56 @@ def test_pulling_the_sleeve_away_from_the_arm_loses_reward(envs, first_base):
     assert progress[-1] < progress[4] < 0 and progress[-1] < progress[0] - 0.1
 
 
+def _cloth_contacts(u):
+    """The sleeve's contacts with the person right now, read from MuJoCo's contact list (not through
+    ``Sim.flex_contacts``, which the env itself uses), split into those with the dressed arm (the left
+    upper arm, forearm and hand) and with the rest of the person: two lists of (geom, point, force, distance)."""
+    m, d = u.sim.model, u.sim.data
+    arm_bodies = {mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, 'human/left_' + part)
+                  for part in ('upperarm', 'forearm', 'hand')}
+    person = set(u.human_geoms)
+    wrench = np.zeros(6)
+    arm, rest = [], []
+    for i in range(d.ncon):
+        c = d.contact[i]
+        side = 0 if c.flex[0] == u.sleeve.flex_id else 1 if c.flex[1] == u.sleeve.flex_id else None
+        if side is None or c.efc_address < 0 or int(c.geom[1 - side]) not in person:
+            continue
+        geom = int(c.geom[1 - side])
+        mujoco.mj_contactForce(m, d, i, wrench)
+        force = c.frame.reshape(3, 3).T @ wrench[:3]
+        (arm if m.geom_bodyid[geom] in arm_bodies else rest).append(
+            (geom, c.pos.copy(), force if side == 0 else -force, float(c.dist)))
+    return arm, rest
+
+
 def test_the_robot_can_pull_the_sleeve_onto_the_arm(envs):
     """The scripted controller (IK along the arm, actions to the next waypoint) dresses the arm: the
     task can be done with the robot's reach and servos. Cloth is sensitive to small differences, so
-    two of three seeds are asked for."""
+    two of three seeds are asked for. In every step, the cloth's contacts with the dressed arm that
+    upstream's rule counts (below the end effector less 5 cm, each under 20 N) are read from MuJoCo and
+    compared with the observation and the reward that same ``step()`` returned: they, with the counted
+    contacts of the rest of the person, are the observation's force and the penalty's."""
     env = envs('Jaco').unwrapped
     dressed = 0
     for seed in (1, 2, 3):
-        felt = []                      # (cloth force the reward counts, the observation's last value)
+        felt = []          # per step: counted force on the arm, on the rest of the person, the observation's
 
         def feel(e, row):
-            counted = np.linalg.norm(e.cloth_forces, axis=-1).sum()
+            height = e.sim.data.site_xpos[e.ee_site][2]
+            arm, rest = (np.linalg.norm(counted_cloth_forces(c, height), axis=-1).sum() for c in _cloth_contacts(e))
             speed = np.linalg.norm(e.sim.site_linear_velocity(e.ee_site))
-            assert row['reward_terms']['preferences'] == pytest.approx(-0.25 * speed - 0.01 * counted)
-            felt.append((counted, e._get_obs()[-1]))
+            felt.append((arm, rest, row['obs'][-1]))
+            # this step's observation and reward carry that force, the arm's part and the rest's
+            assert row['obs'][-1] == pytest.approx(arm + rest, rel=1e-4, abs=1e-6)
+            assert row['reward_terms']['preferences'] == pytest.approx(-0.25 * speed - 0.01 * (arm + rest), abs=1e-6)
         rows = dressing_checks.drive(env, seed, record=feel)
-        # the sleeve on the arm is felt: the force reaches the observation and the penalty
-        counted, observed = np.array(felt).T
-        assert counted.max() > 5.0
-        np.testing.assert_allclose(observed, counted, rtol=1e-5)
+        arm, rest, observed = np.array(felt).T
+        # the sleeve on the arm is felt: steps where the arm's counted contacts are all there is, and
+        # the observation and the penalty are exactly theirs
+        only_arm = (arm > 1.0) & (rest == 0.0)
+        assert only_arm.sum() >= 10 and arm.max() > 5.0, (only_arm.sum(), arm.max())
+        np.testing.assert_allclose(observed[only_arm], arm[only_arm], rtol=1e-4)
         progress = [r['progress'] for r in rows]
         assert progress[0] < 0.1 and max(r['cloth_force_on_human_newtons'] for r in rows) < CLOTH_FORCE_LIMIT
         if rows[-1]['task_success']:
@@ -364,25 +400,60 @@ def test_the_robot_can_pull_the_sleeve_onto_the_arm(envs):
     assert dressed >= 2
 
 
+def test_a_contact_with_the_arm_changes_the_reward_by_its_force(envs, first_base):
+    """Two states of the same step differ in one counted contact on the dressed arm: the observation's
+    force and the preference term differ by that contact's force, 0.01 times it for the reward."""
+    env = envs('Jaco')
+    u = env.unwrapped
+    env.reset(seed=0)
+    forearm = [g for g in u.human_geoms if u.sim.model.body(u.sim.model.geom_bodyid[g]).name == 'human/left_forearm']
+    height = u.sim.data.site_xpos[u.ee_site][2]
+    contact = lambda force, z: (forearm[0], np.array([0.0, 0.0, z]), np.array([force, 0.0, 0.0]), -0.001)
+    reward = {}
+    for name, contacts in (('none', []), ('one', [contact(6.0, height - 0.10)])):
+        u.sleeve.contacts = lambda geoms, contacts=contacts: contacts
+        u._sense()
+        reward[name] = (u._get_obs()[-1], u.reward_terms(np.zeros(7))['preferences'], u.total_force_on_human)
+    del u.sleeve.contacts
+    assert reward['none'][0] == 0.0 and reward['one'][0] == pytest.approx(6.0)
+    assert reward['one'][1] - reward['none'][1] == pytest.approx(-0.01 * 6.0)
+    assert reward['one'][2] - reward['none'][2] == pytest.approx(6.0)
+    # above the end effector less 5 cm the same contact does not count
+    u.sleeve.contacts = lambda geoms: [contact(6.0, height - 0.04)]
+    u._sense()
+    del u.sleeve.contacts
+    assert u._get_obs()[-1] == 0.0 and u.cloth_force_newtons == pytest.approx(6.0)
+
+
 # --------------------------------------------------------------------------- stability and force bound
 def _rollout(env, seed, steps=200):
+    """200 random actions (``action_space.sample`` after ``action_space.seed(seed)``). Returns the
+    largest cloth force on the person at the control steps (what ``step`` reports) and over the physics
+    substeps (``Simulator.on_substep``), both in N."""
     u = env.unwrapped
     env.reset(seed=seed)
     env.action_space.seed(seed)
+    watch = dressing_checks.SubstepPeak(u)
+    u.sim.on_substep = watch
     warnings_before = [w.number for w in u.sim.data.warning]
+    at_control_steps = 0.0
     for step in range(steps):
         obs, reward, terminated, truncated, info = env.step(env.action_space.sample())
         assert np.isfinite(obs).all() and np.isfinite(reward) and not terminated
         assert truncated == (step == 199)
         assert info['total_force_on_human_newtons'] < FORCE_LIMIT
-        assert info['cloth_force_on_human_newtons'] < CLOTH_FORCE_LIMIT, (step, info['cloth_force_on_human_newtons'])
+        at_control_steps = max(at_control_steps, info['cloth_force_on_human_newtons'])
+        assert at_control_steps < CLOTH_FORCE_LIMIT and watch.peak < CLOTH_FORCE_LIMIT, (
+            step, at_control_steps, watch.peak)
         q = u.sim.data.qpos[u.robot.qadr]
         assert np.all(q > u.robot.lower - JOINT_LIMIT_TOL) and np.all(q < u.robot.upper + JOINT_LIMIT_TOL)
-        assert np.isfinite(u.sim.data.qpos).all() and np.abs(u.sim.data.qvel[u.sleeve.dofadr]).max() < 30.0
+        assert np.isfinite(u.sim.data.qpos).all() and dressing_checks.vertex_speed(u) < 30.0
         # the edges are soft: a sleeve caught on the person and dragged off stretches (up to 4.2 in
         # these actions' 60 episodes); cloth flying apart read 15 and more
         assert dressing_checks.edge_stretch(u) < 10.0
+    u.sim.on_substep = None
     assert [w.number for w in u.sim.data.warning] == warnings_before
+    return at_control_steps, watch.peak
 
 
 @pytest.mark.parametrize('robot, seed', ROLLOUTS)
@@ -390,10 +461,24 @@ def test_random_rollout_200_steps(envs, first_base, robot, seed):
     _rollout(envs(robot), seed)
 
 
+def test_stretch_seed_5_keeps_dragging_the_sleeve_across_the_thighs(envs, first_base):
+    """The episode with the largest cloth force of the 60 first measured: at the control steps 212.18 N
+    (Stretch, seed 5, this action stream; the base moves the gripper half a metre and the sleeve is pulled
+    across the person's thighs, hub ``spike.txt``). It stays a regression of the bound: the forces must
+    stay large enough that the bound is tested, and under it."""
+    at_control_steps, over_substeps = _rollout(envs('Stretch'), 5)
+    assert 100.0 < at_control_steps < CLOTH_FORCE_LIMIT and 100.0 < over_substeps < CLOTH_FORCE_LIMIT, (
+        at_control_steps, over_substeps)
+
+
 @pytest.mark.slow
 @pytest.mark.parametrize('robot', ROBOTS)
-def test_random_rollouts_many_seeds(envs, robot):
-    for seed in range(10):
+def test_random_rollouts_independent_seeds(envs, robot):
+    """Seeds 100-119 were not looked at when the bound was chosen (it was fixed before they were run;
+    ``tools/dressing_checks.py rollout --first-seed 100 --seeds 20`` ran all 20, hub
+    ``files/2026-12-12-card72-review1/``). The first ten per robot here, the force bound over the
+    substeps and at the control steps."""
+    for seed in INDEPENDENT_SEEDS[:10]:
         _rollout(envs(robot), seed)
 
 
