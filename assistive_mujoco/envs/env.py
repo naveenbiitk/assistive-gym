@@ -39,6 +39,9 @@ CONFIG_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__fil
 _MODEL_CACHE: Dict[tuple, mujoco.MjModel] = {}
 
 
+_NOT_SET = object()   # "no instance attribute" in AssistiveMujocoEnv.mobile_reach (None and 0 are values there)
+
+
 class _RobotField:
     """An env name that is a field of the env's robot: ``env.robot_base_id`` reads and writes ``env.robot.base_id``.
 
@@ -655,11 +658,28 @@ class AssistiveMujocoEnv(gym.Env):
         """The Stretch's reach check (:meth:`agents.stretch.Stretch.mobile_reach`). The number of starts is whatever
         ``self.REACH_STARTS`` reads, as at ``25cab20`` where it was a class attribute of the env: the robot's value
         (through :class:`_RobotField`, which an instance assignment also writes), or the value of a class-level override in
-        an env subclass, which replaces the view on that subclass and is the env's own (card #118, Codex round 5)."""
-        if not self.robot.mobile:
+        an env subclass, which replaces the view on that subclass and is the env's own (card #118, Codex round 5).
+
+        A class-level value that differs from the robot's is lent to the robot for this one call (the robot's own
+        ``mobile_reach`` reads ``self.REACH_STARTS``) and the robot is put back as it was, also when the call raises. The
+        call itself stays ``robot.mobile_reach(goal_pos, *args, **kwargs)``: a robot subclass that overrides
+        ``mobile_reach`` with the signature it had before round 5 (no ``starts``) keeps working, with or without a
+        class-level override (Codex round 6). ``starts=`` stays a keyword for a caller that wants it explicitly."""
+        robot = self.robot
+        if not robot.mobile:
             raise ValueError('mobile_reach is for a mobile robot')
-        kwargs.setdefault('starts', self.REACH_STARTS)
-        return self.robot.mobile_reach(goal_pos, *args, **kwargs)
+        starts = self.REACH_STARTS
+        if starts == robot.REACH_STARTS:
+            return robot.mobile_reach(goal_pos, *args, **kwargs)
+        own = vars(robot).get('REACH_STARTS', _NOT_SET)
+        robot.REACH_STARTS = starts
+        try:
+            return robot.mobile_reach(goal_pos, *args, **kwargs)
+        finally:
+            if own is _NOT_SET:
+                del robot.REACH_STARTS
+            else:
+                robot.REACH_STARTS = own
 
     # ------------------------------------------------------------------ rendering (card #82)
     def _init_rendering(self, render_mode: Optional[str], width: int, height: int):

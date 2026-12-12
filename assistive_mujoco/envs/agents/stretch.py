@@ -124,8 +124,10 @@ class Stretch(Robot):
         base's planar pose (x, y and yaw about the vertical, which the differential drive reaches given
         time and room; nothing here checks the path). Joint limits are kept; the base's height, roll and
         pitch stay. ``starts`` (default :attr:`REACH_STARTS`) starts: the current pose, then random joint values
-        in their limits (base at the current pose). The env passes its own ``REACH_STARTS`` here, which a subclass
-        of the env may override at class level (card #118, Codex round 5). Returns the smallest position error (m)."""
+        in their limits (base at the current pose). A subclass of the env may override ``REACH_STARTS`` at class level:
+        ``env.mobile_reach`` then lends that value to this robot for the call, so it is read here as ``self.REACH_STARTS``
+        and an override of this method needs no ``starts`` parameter (card #118, Codex rounds 5 and 6). Returns the smallest
+        position error (m)."""
         m = self.sim.model
         J = mujoco.mjtObj.mjOBJ_JOINT
         groups, start = [], 0
