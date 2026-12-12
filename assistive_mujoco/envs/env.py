@@ -47,7 +47,8 @@ class _RobotField:
     reset (``env.robot_base_id = 0``) reach the env's reads and not the robot's, or the other way round. The
     names that are views, not copies, are those that a public method of the env reads through the robot:
     ``robot_base_frame`` (the base body, the base-frame site) and ``mobile_reach`` (the end effector's site, the
-    base's free joint). Card #118, Codex round 4 (``env_method_probe.py`` in the hub record finds these four).
+    base's free joint, the number of starts). Card #118, Codex round 4 (``env_method_probe.py`` in the hub record
+    finds the first four; a reviewer pass found ``REACH_STARTS``, a class attribute of the old env).
     """
 
     def __init__(self, field):
@@ -58,6 +59,9 @@ class _RobotField:
 
     def __set__(self, env, value):
         setattr(env.robot, self.field, value)
+
+    def __delete__(self, env):
+        delattr(env.robot, self.field)
 
 
 class AssistiveMujocoEnv(gym.Env):
@@ -106,6 +110,7 @@ class AssistiveMujocoEnv(gym.Env):
     base_free_qadr = _RobotField('base_free_qadr')
     ee_site = _RobotField('ee_site')
     base_frame_site = _RobotField('base_site')
+    REACH_STARTS = _RobotField('REACH_STARTS')   # the Stretch's: the number of starts of mobile_reach
     human_clearance = 0.05             # reference human_init_clearance (card #44)
     # what Human.init draws the impairment from ('random'; ArmManipulation: 'no_tremor')
     HUMAN_IMPAIRMENTS = ('none', 'limits', 'weakness', 'tremor')

@@ -501,6 +501,9 @@ def test_a_jaco_that_names_its_own_finger_joints_freezes_those_fingers():
     def env_class(name, **attrs):
         return type(name, (sie.ScratchItchJacoEnv,), attrs)
 
+    # these two fail without the change (the subclass's own field is read); the rest pass on 20b70bb too and pin the
+    # cases that already worked: the default Jaco, and a field with ``default_factory``, which leaves the property of
+    # the base class in place, so that the subclass writes ``gripper_joints`` through it
     assert live_fingers(env_class('ScratchItchJacoDefaultFingersEnv')) == []            # all three frozen, as always
     assert live_fingers(env_class('ScratchItchJacoNoFingersEnv', robot_class=JacoNoFingers)) == [1, 2, 3]
     assert live_fingers(env_class('ScratchItchJacoFactoryFingersEnv', robot_class=JacoFactoryFingers)) == [1, 2, 3]
@@ -544,10 +547,12 @@ def test_assigning_env_robot_base_id_reaches_the_robots_base_frame():
 
 
 def test_assigning_env_base_frame_site_reaches_the_robots_base_frame():
-    env = sie.ScratchItchPandaEnv()          # a robot with a base-frame site
+    env = sie.ScratchItchSawyerEnv()         # the base-frame site is 0.1 m behind and 0.07 m above the base body's origin
     try:
         env.reset(seed=0)
         assert env.base_frame_site is not None and env.base_frame_site == env.robot.base_site
+        body_pos, _ = env.sim.body_pose(env.robot_base_id)
+        assert np.linalg.norm(env.robot_base_frame()[0] - body_pos) > 0.05    # the site's frame, not the body's
         env.base_frame_site = None           # the frame is the base body's then, as at 25cab20
         assert env.robot.base_site is None
         for got, want in zip(env.robot_base_frame(), env.sim.body_pose(env.robot_base_id)):
@@ -558,10 +563,14 @@ def test_assigning_env_base_frame_site_reaches_the_robots_base_frame():
 
 def _stretch_reach_setup():
     env = sie.ScratchItchStretchEnv()
-    env.reset(seed=0)                        # mobile_reach reads the end effector's site and the base's free joint
-    goal = env.sim.data.site_xpos[env.ee_site] + np.array([0.0, 0.0, 0.04])
-    reach = env.mobile_reach(goal, seed=0)
-    assert reach < 1e-6                      # 25cab20: 3.1e-8
+    try:
+        env.reset(seed=0)                    # mobile_reach reads the end effector's site and the base's free joint
+        goal = env.sim.data.site_xpos[env.ee_site] + np.array([0.0, 0.0, 0.04])
+        reach = env.mobile_reach(goal, seed=0)
+        assert reach < 1e-6                  # 25cab20: 3.1e-8
+    except BaseException:
+        env.close()
+        raise
     return env, goal, reach
 
 
@@ -589,6 +598,19 @@ def test_assigning_env_base_free_qadr_reaches_the_robots_mobile_reach():
         assert abs(env.mobile_reach(goal, seed=0) - reach) > 1e-7
         env.robot.base_free_qadr = qadr
         assert env.mobile_reach(goal, seed=0) == reach
+    finally:
+        env.close()
+
+
+def test_assigning_env_reach_starts_reaches_the_robots_mobile_reach():
+    env, goal, reach = _stretch_reach_setup()
+    try:
+        assert env.REACH_STARTS == env.robot.REACH_STARTS == 5
+        env.REACH_STARTS = 0                 # no start at all: the best error stays infinite (25cab20: inf)
+        assert env.robot.REACH_STARTS == 0
+        assert env.mobile_reach(goal, seed=0) == np.inf
+        del env.REACH_STARTS                 # back to the class's 5 (the name is deletable, as an instance attribute was)
+        assert env.REACH_STARTS == 5 and env.mobile_reach(goal, seed=0) == reach
     finally:
         env.close()
 
