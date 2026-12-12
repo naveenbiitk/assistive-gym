@@ -82,6 +82,13 @@ class Jaco(Robot):
     def servo_rate(self) -> float:
         return self.pybullet_position_gain / self.pybullet_timestep
 
+    @property
+    def obs_joints(self) -> List[str]:
+        """Every arm joint, as before card #118 (upstream observes all of the Jaco's controlled joints).
+        ``wheel_joints`` is a field only so that the old positional constructor still works; the Jaco has no
+        wheels, so unlike :class:`Robot` this does not drop the joints it names (card #118, Codex round 2)."""
+        return list(self.arm_joints)
+
     def add_to_scene(self, spec: mujoco.MjSpec, task: str, base_pos, base_quat):
         """Attach the arm at the base pose, freeze the fingers at the task's gripper opening,
         add the servos (gains set per reset by the task) and gravity compensation."""
