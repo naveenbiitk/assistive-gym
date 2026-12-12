@@ -11,14 +11,22 @@ the particle's ``solref``, ``solimp``, friction and ``condim`` (:meth:`Particles
 
 Food is a free body with upstream's friction (0.25 against the spoon, the person and the other
 pieces). **A drop of water keeps that friction but does not turn** (``rotates=False``): three
-translation joints instead of a free joint, because 64 turning drops make Drinking 2 to 4
-times slower. A turning sphere can roll where one that cannot has to overcome friction, so this is
-a departure (card #70). ``frictionless=True`` (``condim`` 1) is faster still, but water then
-leaves the cup far more readily when it is moved fast; no task uses it.
-``tools/particle_checks.py --only speed,paired --water rolling|frictionless`` measures both.
+translation joints instead of a free joint. A turning sphere can roll where one that cannot has to
+overcome friction, so this is a departure (card #70). ``frictionless=True`` (``condim`` 1) is faster
+still, but water then leaves the cup far more readily when it is moved fast; no task uses it.
+``tools/particle_checks.py --only speed,paired --water rolling|slide|frictionless`` measures all three.
+
+Why turning drops are slow, measured (card #70 review 1, hub ``experiments/files/2026-12-12-card70-review1/cost/``,
+Jaco Drinking): 64 turning drops make 391 degrees of freedom against 199, with 210 contacts against 202, and
+MuJoCo's Newton solver takes 13.0 ms per physics step in its constraint stage against 2.4 ms (3.1 against 13.6 env
+steps/s). Sparse or dense Jacobian, islands, tolerance and damping on the spin change nothing (dense is far worse);
+the projected Gauss-Seidel solver with 20 iterations (``MouthTaskEnv.SOLVER = 'pgs'``) brings it to 11 env
+steps/s. It does not make the drops behave like the translation-only ones: with the Stretch, turning drops leave the
+cup far more often than sliding ones with every solver tried (Newton or PGS), so water stays as it is. To use turning
+drops: ``PARTICLES_ROTATE = True`` with ``SOLVER = 'pgs'``, ``SOLVER_ITERATIONS = 20`` on the env class.
 """
 from contextlib import contextmanager
-from typing import Sequence
+from typing import Optional, Sequence
 
 import numpy as np
 import mujoco
@@ -106,17 +114,24 @@ class Particles(Agent):
         m.geom_conaffinity[self.geoms] = 1
         m.body_gravcomp[self.bodies] = 0.0
 
-    def place(self, positions: Sequence, indices=None):
-        """Put the particles (all, or ``indices``) at ``positions``, at rest. The caller runs
-        ``mj_kinematics`` or a forward pass afterwards."""
+    def place(self, positions: Sequence, indices=None, velocities: Optional[Sequence] = None,
+              angular_velocities: Optional[Sequence] = None):
+        """Put the particles (all, or ``indices``) at ``positions``, at rest or, with ``velocities``
+        (world frame, m/s) and ``angular_velocities`` (world frame, rad/s; ignored by drops that do not
+        turn), moving. Orientation is the identity. The caller runs ``mj_kinematics`` or a forward pass
+        afterwards."""
         d = self.sim.data
         idx = np.arange(self.count) if indices is None else np.asarray(indices, dtype=int)
-        for k, pos in zip(idx, np.asarray(positions, dtype=np.float64)):
+        for n, (k, pos) in enumerate(zip(idx, np.asarray(positions, dtype=np.float64))):
             q, v = self.qadr[k], self.dofadr[k]
             d.qpos[q:q + 3] = pos - self.origin[k]
-            if self.rotates:
-                d.qpos[q + 3:q + 7] = (1.0, 0.0, 0.0, 0.0)
             d.qvel[v:v + self.ndof] = 0.0
+            if velocities is not None:
+                d.qvel[v:v + 3] = velocities[n]
+            if self.rotates:
+                d.qpos[q + 3:q + 7] = (1.0, 0.0, 0.0, 0.0)       # world frame = body frame: spin as given
+                if angular_velocities is not None:
+                    d.qvel[v + 3:v + 6] = angular_velocities[n]
 
     def park(self, k: int, pos):
         """Take particle ``k`` out of the scene, as upstream does with a particle that reached the
