@@ -119,3 +119,14 @@ def test_sweep_passes_an_env(env_id):
 def test_sweep_passes_every_env(env_id):
     r = env_sweep.check_one(env_id, 10, 0)
     assert env_sweep.counts([r])['all'] == 1, r
+
+
+@pytest.mark.parametrize('steps', ['0', '-3', 'x'])
+def test_sweep_rejects_fewer_than_one_step(steps, monkeypatch, tmp_path, capsys):
+    """Card #74 review: --steps 0 stepped nothing and still reported a pass."""
+    monkeypatch.setattr(sys, 'argv', ['env_sweep.py', '--out', str(tmp_path), '--steps', steps])
+    with pytest.raises(SystemExit) as e:
+        env_sweep.main()
+    assert e.value.code == 2
+    assert '--steps' in capsys.readouterr().err
+    assert not (tmp_path / 'env_sweep.csv').exists()
