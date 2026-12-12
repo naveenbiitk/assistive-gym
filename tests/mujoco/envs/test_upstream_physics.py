@@ -197,16 +197,22 @@ def test_assigning_the_envs_tremors_and_targets_reaches_the_servos(module, name)
     ``self.human_target_angles`` to set the person's servo targets, so assigning either after a reset
     changed the next step, and so did ``self.human_actuators``, the servo ids those targets are written to. After
     the move the env kept copies of the arrays ``Human`` holds: editing them in place still worked, an assignment
-    reached nothing. They now read and write the current person's."""
+    reached nothing. They now read and write the current person's. ``env.impairment`` decides whether the
+    offsets are written at all (review round 3, found by a reviewer reading the code: the audit perturbed numbers
+    only); the last blocks assign it."""
     import importlib
     env = getattr(importlib.import_module('assistive_mujoco.envs.' + module), name)()
     try:
         n, _ = env.human_tremor_spec()
-        env.reset(seed=1)
+        env.reset(seed=1, options={'human_draws': {'impairment': 'none', 'tremors': np.zeros(n)}})
+        first_person = env.human
         assert env.tremors is env.human.tremors and env.human_target_angles is env.human.target_angles
         env.reset(seed=1, options={'human_draws': {'impairment': 'tremor', 'tremors': np.full(n, 0.1)}})
-        # the person is another object after this reset in the mouth and bed tasks: nothing stale
+        # the person is another object after this reset in the mouth and bed tasks (a tremor person has live joints
+        # the others do not), the same one in the Scratch Itch task: nothing stale either way
         assert env.tremors is env.human.tremors and env.human_target_angles is env.human.target_angles
+        if module != 'scratch_itch_envs':
+            assert env.human is not first_person
         assert len(env.tremors) == n == len(env.human_target_angles)
         seated = env.human_target_angles.copy()
         action = np.zeros(env.action_space.shape[0], dtype=np.float32)
@@ -228,13 +234,23 @@ def test_assigning_the_envs_tremors_and_targets_reaches_the_servos(module, name)
         env.tremors[:] = 0.1                            # an edit in place, as before
         ctrl, sign = step()
         np.testing.assert_allclose(ctrl, seated + 0.05 + sign * 0.1, atol=1e-12, rtol=0)
+        # ``ctrl``, ``sign``: the targets of the last step. The sign alternates, so a step that wrote the offsets
+        # would give ``seated + 0.05 - sign * 0.1``; the env's impairment decides whether it does
+        env.impairment = 'none'
+        env.step(action)
+        np.testing.assert_array_equal(env.sim.data.ctrl[env.human.actuators], ctrl)      # nothing was written
+        assert not np.allclose(ctrl, seated + 0.05 - sign * 0.1, atol=1e-12, rtol=0)
+        env.impairment = 'tremor'                       # and back: the offsets are driven again
+        ctrl, sign = step()
+        np.testing.assert_allclose(ctrl, seated + 0.05 + sign * 0.1, atol=1e-12, rtol=0)
         if n > 1:                                       # the servo ids: an assignment moves the writes
             order = env.human.actuators[::-1].copy()
             env.human_actuators = order
             env.step(action)
             sign = 1.0 if env.iteration % 2 == 0 else -1.0
-            np.testing.assert_allclose(env.sim.data.ctrl[order], (seated + 0.05 + sign * 0.1), atol=1e-12, rtol=0)
-            assert not np.allclose(env.sim.data.ctrl[env.human.actuators[::-1]], seated + 0.05 + sign * 0.1)
+            expected = seated + 0.05 + sign * 0.1
+            assert not np.allclose(expected, expected[::-1])     # precondition: the reversed order is distinguishable
+            np.testing.assert_allclose(env.sim.data.ctrl[order], expected, atol=1e-12, rtol=0)
     finally:
         env.close()
 

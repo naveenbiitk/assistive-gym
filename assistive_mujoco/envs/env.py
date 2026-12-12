@@ -206,9 +206,11 @@ class AssistiveMujocoEnv(gym.Env):
         return np.repeat(q, self.robot.duplication)
 
     def update_human_targets(self):
-        """Called before each control step: a tremor person's targets (upstream take_step)."""
-        if isinstance(self.human, Human):
-            self.human.update_targets(self.iteration)
+        """Called before each control step: a tremor person's targets (upstream take_step). The test is the
+        env's own ``impairment``, as at ``25cab20`` (card #118, review round 3): assigning it after a reset switches
+        the offsets on or off, as it did; ``Human.impairment`` is the copy ``setup_joints`` keeps."""
+        if isinstance(self.human, Human) and self.impairment == 'tremor':
+            self.human.drive_tremor(self.iteration)
 
     def set_servo_gains(self, actuator_ids, rate: float, force_limit):
         """Make position servos that behave like upstream's PyBullet POSITION_CONTROL motor:
