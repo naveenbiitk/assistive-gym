@@ -18,7 +18,7 @@ leaves the cup far more readily when it is moved fast; no task uses it.
 ``tools/particle_checks.py --only speed,paired --water rolling|frictionless`` measures both.
 """
 from contextlib import contextmanager
-from typing import Sequence
+from typing import Optional, Sequence
 
 import numpy as np
 import mujoco
@@ -106,17 +106,24 @@ class Particles(Agent):
         m.geom_conaffinity[self.geoms] = 1
         m.body_gravcomp[self.bodies] = 0.0
 
-    def place(self, positions: Sequence, indices=None):
-        """Put the particles (all, or ``indices``) at ``positions``, at rest. The caller runs
-        ``mj_kinematics`` or a forward pass afterwards."""
+    def place(self, positions: Sequence, indices=None, velocities: Optional[Sequence] = None,
+              angular_velocities: Optional[Sequence] = None):
+        """Put the particles (all, or ``indices``) at ``positions``, at rest or, with ``velocities``
+        (world frame, m/s) and ``angular_velocities`` (world frame, rad/s; ignored by drops that do not
+        turn), moving. Orientation is the identity. The caller runs ``mj_kinematics`` or a forward pass
+        afterwards."""
         d = self.sim.data
         idx = np.arange(self.count) if indices is None else np.asarray(indices, dtype=int)
-        for k, pos in zip(idx, np.asarray(positions, dtype=np.float64)):
+        for n, (k, pos) in enumerate(zip(idx, np.asarray(positions, dtype=np.float64))):
             q, v = self.qadr[k], self.dofadr[k]
             d.qpos[q:q + 3] = pos - self.origin[k]
-            if self.rotates:
-                d.qpos[q + 3:q + 7] = (1.0, 0.0, 0.0, 0.0)
             d.qvel[v:v + self.ndof] = 0.0
+            if velocities is not None:
+                d.qvel[v:v + 3] = velocities[n]
+            if self.rotates:
+                d.qpos[q + 3:q + 7] = (1.0, 0.0, 0.0, 0.0)       # world frame = body frame: spin as given
+                if angular_velocities is not None:
+                    d.qvel[v + 3:v + 6] = angular_velocities[n]
 
     def park(self, k: int, pos):
         """Take particle ``k`` out of the scene, as upstream does with a particle that reached the

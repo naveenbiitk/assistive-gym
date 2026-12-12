@@ -64,6 +64,8 @@ class MouthTaskEnv(AssistiveMujocoEnv):
     EE_TARGET: tuple                      # start position of the end effector, +-5 cm
     SETTLE_STEPS: int                     # control steps of the particles' settle in reset
     SETTLE_TIME_STEP: Optional[float] = None   # physics step of that settle alone (s); None: the task's
+    SOLVER: Optional[str] = None          # None: MuJoCo's Newton; 'pgs' (card #70 review 1: why Drinking has it)
+    SOLVER_ITERATIONS: Optional[int] = None    # None: MuJoCo's 100
 
     def __init__(self, **kwargs):
         robot = self.make_robot()
@@ -122,6 +124,10 @@ class MouthTaskEnv(AssistiveMujocoEnv):
         # forearm they squeezed it from above and below with 1100 N each (the Stretch, 4900 N against
         # about 30 N upstream), and food and water were lost more readily than upstream's.
         model.opt.cone = mujoco.mjtCone.mjCONE_ELLIPTIC
+        if cls.SOLVER is not None:
+            model.opt.solver = {'pgs': mujoco.mjtSolver.mjSOL_PGS}[cls.SOLVER]
+        if cls.SOLVER_ITERATIONS is not None:
+            model.opt.iterations = cls.SOLVER_ITERATIONS
 
     def create_agents(self):
         self.tool = self.tool_class()
@@ -211,7 +217,9 @@ class MouthTaskEnv(AssistiveMujocoEnv):
         tool_pos = self.sim.site_pose(self.tool_tip_site)[0]
         self.particles.place(self.particle_positions(tool_pos))
         self.sim.forward()
+        self.release_person()
         self.settle_particles()
+        self.engage_person(draws['strength'])
         self.particles_in_play = list(range(self.particles.count))
         self.particles_active = list(range(self.particles.count))
         self.update_targets()
@@ -220,6 +228,23 @@ class MouthTaskEnv(AssistiveMujocoEnv):
         info = self.reset_info(draws)
         info['particles'] = self.particles.count
         return obs, info
+
+    def release_person(self):
+        """No servo on the person while the particles settle. Upstream's ``setup_joints(reactive_force=None)``
+        disables every motor of the person (a head that is live, with a tremor or an action space, has none
+        until ``take_step`` drives it at the first control step), and the person has no weight, so the head
+        stays where reset put it unless something pushes it (card #70 review 1, Codex finding 3)."""
+        if len(self.human_actuators):
+            rate, _ = self.human_servo_settings(1.0)
+            self.set_servo_gains(self.human_actuators, rate, 0.0)
+            self.sim.forward()
+
+    def engage_person(self, strength: float):
+        """The person's servos as the task drives them, from the first control step on; the state's forces are
+        computed again, as the servo rows are part of the constraint solve."""
+        if len(self.human_actuators):
+            self.set_servo_gains(self.human_actuators, *self.human_servo_settings(strength))
+            self.sim.forward()
 
     def settle_particles(self):
         """Upstream's settle at reset: ``SETTLE_STEPS`` control steps with the motors holding. With
