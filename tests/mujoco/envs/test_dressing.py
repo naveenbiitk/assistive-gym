@@ -362,6 +362,17 @@ def _cloth_contacts(u):
     return arm, rest
 
 
+def _cloth_force_split(u):
+    """The sleeve's force on the dressed arm and on the rest of the person right now, from
+    ``_cloth_contacts``, in N: (all of the arm's, all of the rest's, the arm's counted, the rest's
+    counted). Counted is what upstream's rule keeps: contacts below the end effector less 5 cm, each under 20 N."""
+    height = u.sim.data.site_xpos[u.ee_site][2]
+    arm, rest = _cloth_contacts(u)
+    raw = lambda contacts: float(sum(np.linalg.norm(c[2]) for c in contacts))
+    counted = lambda contacts: float(np.linalg.norm(counted_cloth_forces(contacts, height), axis=-1).sum())
+    return raw(arm), raw(rest), counted(arm), counted(rest)
+
+
 def test_the_robot_can_pull_the_sleeve_onto_the_arm(envs):
     """The scripted controller (IK along the arm, actions to the next waypoint) dresses the arm: the
     task can be done with the robot's reach and servos. Cloth is sensitive to small differences, so
@@ -375,8 +386,7 @@ def test_the_robot_can_pull_the_sleeve_onto_the_arm(envs):
         felt = []          # per step: counted force on the arm, on the rest of the person, the observation's
 
         def feel(e, row):
-            height = e.sim.data.site_xpos[e.ee_site][2]
-            arm, rest = (np.linalg.norm(counted_cloth_forces(c, height), axis=-1).sum() for c in _cloth_contacts(e))
+            _, _, arm, rest = _cloth_force_split(e)
             speed = np.linalg.norm(e.sim.site_linear_velocity(e.ee_site))
             felt.append((arm, rest, row['obs'][-1]))
             # this step's observation and reward carry that force, the arm's part and the rest's
@@ -426,10 +436,11 @@ def test_a_contact_with_the_arm_changes_the_reward_by_its_force(envs, first_base
 
 
 # --------------------------------------------------------------------------- stability and force bound
-def _rollout(env, seed, steps=200):
+def _rollout(env, seed, steps=200, each_step=None):
     """200 random actions (``action_space.sample`` after ``action_space.seed(seed)``). Returns the
     largest cloth force on the person at the control steps (what ``step`` reports) and over the physics
-    substeps (``Simulator.on_substep``), both in N."""
+    substeps (``Simulator.on_substep``), both in N. ``each_step(unwrapped env, obs, info)`` is called
+    after every step."""
     u = env.unwrapped
     env.reset(seed=seed)
     env.action_space.seed(seed)
@@ -441,6 +452,8 @@ def _rollout(env, seed, steps=200):
         obs, reward, terminated, truncated, info = env.step(env.action_space.sample())
         assert np.isfinite(obs).all() and np.isfinite(reward) and not terminated
         assert truncated == (step == 199)
+        if each_step is not None:
+            each_step(u, obs, info)
         assert info['total_force_on_human_newtons'] < FORCE_LIMIT
         at_control_steps = max(at_control_steps, info['cloth_force_on_human_newtons'])
         assert at_control_steps < CLOTH_FORCE_LIMIT and watch.peak < CLOTH_FORCE_LIMIT, (
@@ -466,10 +479,27 @@ def test_stretch_seed_5_keeps_dragging_the_sleeve_across_the_thighs(envs, first_
     stream (the base moves the gripper half a metre and the sleeve is pulled across the person's thighs,
     hub ``spike.txt``). On the jetson it reads 212.18 N at the control steps and 219.63 N over the physics
     substeps (hub ``files/2026-12-12-card72-review1/regression_stretch5.txt``). It stays a regression of
-    the bound: the forces must stay large enough that the bound is tested (above 100 N), and under it."""
-    at_control_steps, over_substeps = _rollout(envs('Stretch'), 5)
+    the bound: the forces must stay large enough that the bound is tested (above 100 N), and under it.
+
+    It is also the negative case of the scripted test's arm check: in the 32 steps of this episode with
+    more than 100 N of cloth force the dressed arm has no contact with the sleeve, the force is the
+    thighs' (read from MuJoCo as in ``_cloth_contacts``), it reaches the observation and the penalty
+    (upstream's rule counts every part of the person), and the "only the arm's contacts" steps of
+    ``test_the_robot_can_pull_the_sleeve_onto_the_arm`` are none of them."""
+    seen = []
+    at_control_steps, over_substeps = _rollout(
+        envs('Stretch'), 5, each_step=lambda u, obs, info: seen.append(
+            (info['cloth_force_on_human_newtons'], obs[-1]) + _cloth_force_split(u)))
     assert 100.0 < at_control_steps < CLOTH_FORCE_LIMIT and 100.0 < over_substeps < CLOTH_FORCE_LIMIT, (
         at_control_steps, over_substeps)
+    cloth, observed, arm, rest, arm_counted, rest_counted = np.array(seen).T
+    large = cloth > 100.0
+    assert large.sum() >= 10, large.sum()
+    np.testing.assert_allclose(arm[large], 0.0, atol=1e-6)
+    np.testing.assert_allclose(rest[large], cloth[large], rtol=1e-4)
+    np.testing.assert_allclose(observed, arm_counted + rest_counted, rtol=1e-4, atol=1e-6)
+    only_arm = (arm_counted > 1.0) & (rest_counted == 0.0)
+    assert not only_arm[large].any() and rest_counted[large].max() > 10.0, rest_counted[large].max()
 
 
 @pytest.mark.slow
