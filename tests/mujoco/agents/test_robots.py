@@ -519,8 +519,9 @@ def test_a_jaco_that_names_its_own_finger_joints_freezes_those_fingers():
 # a copy of the id that ``Robot.base_pose`` reads. Four names are read by a public method of the env that exists on
 # both sides (found by ``env_method_probe.py``): ``robot_base_id`` and ``base_frame_site`` by ``robot_base_frame``,
 # ``ee_site`` and ``base_free_qadr`` by ``mobile_reach``. Each reads and writes the robot's field, so assigning
-# through either name reaches both. The numbers in the comments are those of ``25cab20`` (``probe-*-25cab20.txt``
-# in the hub record). One test per name, so that each fails on its own without the change.
+# through either name reaches both. The numbers in the comments are those of ``25cab20``: the hub record's
+# ``round4-repro-25cab20.txt`` (base id) and ``round4-stretch-reach-25cab20.txt`` (the three ``mobile_reach`` tests).
+# One test per name, so that each fails on its own without the change.
 
 def test_assigning_env_robot_base_id_reaches_the_robots_base_frame():
     env = sie.ScratchItchJacoEnv()
@@ -579,7 +580,7 @@ def test_assigning_env_ee_site_reaches_the_robots_mobile_reach():
     try:
         site = env.ee_site
         assert site == env.robot.ee_site
-        env.ee_site = 0                      # a site that is not the end effector's; 25cab20: error 0.040
+        env.ee_site = 0                      # a site that is not the end effector's; 25cab20: error 0.787
         assert env.robot.ee_site == 0
         assert env.mobile_reach(goal, seed=0) > 0.01
         env.robot.ee_site = site             # and back, through the robot
