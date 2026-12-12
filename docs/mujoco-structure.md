@@ -209,7 +209,7 @@ records a fork commit still runs at that commit.
 | `tasks.human_testing` | `envs.human_testing` |
 | `robots.base.URDFRobot` | `envs.agents.robot.Robot` |
 | `robots.<robot>` | `envs.agents.<robot>` |
-| `Jaco.finger_joints` | `Jaco.gripper_joints`, as on every robot |
+| `Jaco.finger_joints` | `Jaco.gripper_joints`, as on every robot (the old keyword and the old positional order of `Jaco(...)` still work) |
 | `human.params` | `envs.human_params` |
 | `human.builder`, `human.human` | `envs.human_creation` |
 | `human.model` | `envs.agents.human`; `BodySize`, `params_for`, `human_spec`, `head_mesh_files`, `HEAD_MESHDIR`, `DEFAULT_MASS`, `DEFAULT_SIZE` are in `envs.human_creation` |
