@@ -105,6 +105,35 @@ class Jaco(Robot):
             act.forcelimited = mujoco.mjtLimited.mjLIMITED_TRUE
 
 
+# Before card #118 the Jaco was a stand-alone dataclass; its positional constructor order was this
+# (``finger_joints`` is now ``gripper_joints``). The dataclass is now built on Robot, whose fields
+# come first, so positional calls would bind to the wrong fields: keep the old order working.
+_LEGACY_POSITIONAL = (
+    'name', 'asset', 'prefix', 'base_body', 'end_effector_body', 'end_effector_site', 'arm_joints',
+    'gripper_joints', 'gripper_bodies', 'mount_bodies', 'wheelchair_mounted', 'action_multiplier',
+    'gripper_pos', 'tool_pos_offset', 'tool_orient_offset', 'toc_base_pos_offset', 'toc_ee_orient_rpy',
+    'pybullet_position_gain', 'pybullet_timestep', 'motor_force_limit', 'joint_armature', 'placement',
+    'mobile', 'gravcomp', 'wheel_joints', 'tool_body')
+_dataclass_init = Jaco.__init__
+
+
+def _init(self, *args, **kwargs):
+    if len(args) > len(_LEGACY_POSITIONAL):
+        raise TypeError('Jaco() takes at most %d positional arguments (%d given)'
+                        % (len(_LEGACY_POSITIONAL), len(args)))
+    if 'finger_joints' in kwargs:   # the old keyword
+        kwargs['gripper_joints'] = kwargs.pop('finger_joints')
+    for name, value in zip(_LEGACY_POSITIONAL, args):
+        if name in kwargs:
+            raise TypeError("Jaco() got multiple values for argument '%s'" % name)
+        kwargs[name] = value
+    _dataclass_init(self, **kwargs)
+
+
+_init.__doc__ = _dataclass_init.__doc__
+Jaco.__init__ = _init
+
+
 # Joint limits of the real arm as Kinova publishes them in its ROS description
 # (github.com/Kinovarobotics/kinova-ros, kinova_description/urdf/j2s7s300.xacro lines 62-123,
 # commit 924781d3dfe241b2b94b3c72a804b80d3658cf02, BSD-3-Clause; kinova_common.xacro maps them to
