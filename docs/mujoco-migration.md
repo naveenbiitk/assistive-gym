@@ -1260,12 +1260,19 @@ and its colour.
   reached 5.5 times its rest length (7 of 60 episodes went past 2.5 times); in the scripted
   comparisons with the registered settings it was at most about 1.4 times.
 - **Nothing limits how hard it is dragged.** The anchor follows the end effector whatever the cloth
-  does (as upstream's), so a caught sleeve pulls with what its edges and grip points allow: up to
-  140 N on the person over 60 random episodes (`rollout.txt`), and 212 N in the test's action stream,
-  where the Stretch's base had moved the gripper half a metre and the sleeve pulled across the
-  person's thighs (`test_seeds.txt`, `spike.txt`). An agent is
-  held back only by the reward's penalty, which sees the contacts below the end effector less 5 cm and
-  under 20 N each.
+  does (as upstream's), so a caught sleeve pulls with what its edges and grip points allow. Cloth force
+  on the person (the sum of the sleeve's contact forces with it) over 60 random episodes of seeds 0-9:
+  at most 139.9 N read at the control steps, 143.5 N read over every physics substep
+  (`rollout.txt`, review round 1). In the test's action stream the Stretch's base had moved the
+  gripper half a metre and the sleeve pulled across the person's thighs: 212.2 N at the control steps,
+  219.6 N over the substeps (`regression_stretch5.txt`, kept as a test). `env.step`'s
+  `cloth_force_on_human_newtons` is a control-step reading: the force of the state the step ends in,
+  which can miss one that acted within its ten substeps (the substep reading was up to 1.8 times it
+  where the force was 1 N or more). The tests bound the substep reading under 300 N,
+  `CLOTH_FORCE_LIMIT` in `tools/dressing_checks.py`: a detector of the cloth blowing up, **not** a safe
+  force. Its value was chosen after seeds 0-9 and fixed before 120 episodes of fresh seeds were run
+  (see Checks). An agent is held back only by the reward's penalty, which sees the contacts below the
+  end effector less 5 cm and under 20 N each.
 - **A thin object can pass through a triangle.** In 3.17.0 a 1 cm capsule through the middle of a
   triangle with 20 cm edges, or near the midpoint of an edge, gives no contact; at a vertex it does
   (`capsule_triangle.py`). The sleeve's edges are at most 6 cm at rest, less than the arm's diameter,
@@ -1276,7 +1283,7 @@ and its colour.
 **Cost, and whether it is usable for RL on the Jetson.** One process runs 34-71 env steps/s
 (random actions; the six robots), with card #73's training beside; upstream's Dressing runs 1.35
 steps/s on the same machine. Contact costs speed: random episodes went down to 21 steps/s
-(`rollout.txt`), and the scripted dressing ran at 28-34 (`test_seeds.txt`). A reset takes under 0.5 s
+(`rollout.txt` of the first folder), and the scripted dressing ran at 28-34 (`test_seeds.txt`). A reset takes under 0.5 s
 for the Jaco, Panda and Stretch and about 2 s for the robots placed by the base search. A one-worker
 PPO smoke run reached 45 steps/s with updates, so 1M steps would take about 6 hours, more if the
 policy keeps the cloth on the person: **usable for RL on the Jetson** as far as speed and stability
@@ -1285,18 +1292,28 @@ round opening, the stretch).
 
 ### Checks
 
-Jetson CPU with another training job running, MuJoCo 3.17.0, fork `4557751` (later commits change
-only comments and docs). Files in the hub,
-`projects/hri-assistive-sim/experiments/files/2026-12-11-card72-dressing/`.
+Jetson CPU with another training job running, MuJoCo 3.17.0. Files in the hub under
+`projects/hri-assistive-sim/experiments/files/`: `2026-12-11-card72-dressing/` (fork `4557751`: speed,
+the scripted drives and pulls, variants, choices) and `2026-12-12-card72-review1/` (review round 1: random
+rollouts and resets at `1e027a0`, the independent sweep at `1b27d86`). Card #118's changes to the fork came
+between the two: the 60 random episodes were run again and give the same control-step cloth forces to 0.01 N
+(`compare_rollout.txt`); the drives, pulls and variants were not repeated.
 
 - **Upstream values** (tests): `sleeve_on_arm` equals upstream's on 300 constructed cases; at 8
   recorded upstream resets of `DressingJaco` with the same person, the arm in the robot's base frame
   is within 1 mm, and the base pose and observation length agree.
-- **Random actions** (`rollout.txt`, `rollout_rigid.txt`; 6 robots x 10 seeds x 200 steps): all 60
-  finite; cloth force on the person at most 140 N (median over episodes 0.4 N), all forces 181 N;
-  fastest cloth vertex 10.7 m/s.
-- **Resets** (`resets.txt`; 6 robots x 50 seeds): none failed, and none began with the forearm in the
-  sleeve.
+- **Random actions** (`rollout.txt` of `2026-12-12-card72-review1/`; 6 robots x 10 seeds x 200 steps):
+  all 60 finite; cloth force on the person at most 139.9 N read at the control steps and 143.5 N over
+  the physics substeps (median over episodes 0.4 N; 19 episodes over 20 N, 2 over 100 N), all forces
+  on the person 181 N; fastest cloth vertex 12.2 m/s (largest Euclidean norm of a vertex's velocity,
+  read at the control steps; the 10.7 m/s of the first version was the largest single velocity
+  component); an edge reached 5.5 times its rest length. The rigid-anchor run is `rollout_rigid.txt` of
+  the first folder.
+- **Independent sweep** (`rollout_independent_100-119.txt`; 6 robots x 20 seeds x 200 steps, seeds not
+  used for any choice, run at the commit that fixed the 300 N bound; `threshold.md` has the decision
+  rule written before it): the sweep is being rerun at the merged commit; the result is entered when it ends.
+- **Resets** (`resets.txt` of the second folder; 6 robots x 50 seeds): none failed, and none began with
+  the forearm in the sleeve.
 - **Scripted robot** (`drive_all.txt`, 10 seeds each): dressed Jaco 8, PR2 8, Baxter 8, Sawyer 7,
   Panda 9. The Stretch was not run (the script needs arm IK, which a mobile base does not have), so
   whether it can dress the arm is not known.
