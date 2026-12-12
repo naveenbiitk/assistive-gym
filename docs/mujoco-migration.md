@@ -1104,7 +1104,9 @@ speed runs, 7 in the paired runs). Hub, `projects/hri-assistive-sim/experiments/
     and 57 N (Sawyer Drinking). So the bound holds at step ends everywhere and after every
     substep in 179 of 180 episodes; it is not met after every substep in that one. Not covered:
     zero actions, other seeds, human draws other than each seed's own.
-- **Tests** (`tests/mujoco/envs/test_mouth_tasks.py` and the rest): @@SUITE@@
+- **Tests** (`tests/mujoco/envs/test_mouth_tasks.py` and the rest): 484 passed, 63 deselected in 495 s (8 min 15 s) in a fresh clone of `9b1dd98` on the jetson with card #73 training
+  beside (card #109's `arm_fall.json` copied in, card #167); `-m slow`: 63 passed in 718 s. Later commits change this
+  paragraph only.
 
 ## 11. BedBathing and ArmManipulation (card #71)
 
