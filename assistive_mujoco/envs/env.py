@@ -664,7 +664,8 @@ class AssistiveMujocoEnv(gym.Env):
         ``mobile_reach`` reads ``self.REACH_STARTS``) and the robot is put back as it was, also when the call raises. The
         call itself stays ``robot.mobile_reach(goal_pos, *args, **kwargs)``: a robot subclass that overrides
         ``mobile_reach`` with the signature it had before round 5 (no ``starts``) keeps working, with or without a
-        class-level override (Codex round 6). ``starts=`` stays a keyword for a caller that wants it explicitly."""
+        class-level override (Codex round 6). ``starts=`` stays a keyword for a caller that wants it explicitly. ``REACH_STARTS`` is
+        written as a plain attribute of the robot: a robot subclass that makes it a read-only property or a slot is not supported."""
         robot = self.robot
         if not robot.mobile:
             raise ValueError('mobile_reach is for a mobile robot')

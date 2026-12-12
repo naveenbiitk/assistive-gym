@@ -693,9 +693,10 @@ def test_a_robot_override_of_mobile_reach_without_starts_keeps_working():
     def env_class(name, robot_class, **attrs):
         return type(name, (sie.ScratchItchStretchEnv,), dict(attrs, robot_class=robot_class))
 
-    plain = {starts: _reach_error(type('ScratchItchStretchPlain%d' % starts, (sie.ScratchItchStretchEnv,), {'REACH_STARTS': starts}))
-             for starts in (0, 1, 5)}
-    assert plain[0] == np.inf and 1e-7 < plain[1] < 1e-5 and plain[5] < 1e-6
+    plain = {0: np.inf,                                      # no start at all: the best error stays infinite (25cab20: inf)
+             1: _reach_error(type('ScratchItchStretchPlain1Env', (sie.ScratchItchStretchEnv,), {'REACH_STARTS': 1})),
+             5: _reach_error(sie.ScratchItchStretchEnv)}
+    assert 1e-7 < plain[1] < 1e-5 and plain[5] < 1e-6
 
     for starts in (5, 1, 0):                          # the robot's own 5 (no class-level override), then two class-level overrides
         attrs = {} if starts == 5 else {'REACH_STARTS': starts}
@@ -714,6 +715,19 @@ def test_a_robot_override_of_mobile_reach_without_starts_keeps_working():
                 assert env.robot.REACH_STARTS == 1 and vars(env.robot)['REACH_STARTS'] == 1
             else:                                                        # a class-level name replaced the view: the env's own, lent
                 assert env.robot.REACH_STARTS == 5 and 'REACH_STARTS' not in vars(env.robot)
+        finally:
+            env.close()
+
+    # a robot that has a value of its own (an instance attribute, 0 included: it is a value, not "unset") gets it back after the lend
+    for own in (0, 3):
+        del seen[:]
+        env = env_class('ScratchItchOwnValue%dEnv' % own, OldSignatureStretch, REACH_STARTS=1)()
+        try:
+            env.reset(seed=0)
+            env.robot.REACH_STARTS = own                 # set on the robot, not through the env's name (a class-level 1 replaced the view)
+            goal = env.sim.data.site_xpos[env.ee_site] + np.array([0.0, 0.0, 0.04])
+            assert env.mobile_reach(goal, seed=0) == plain[1] and seen == [1]    # the env's class-level 1 decided the call
+            assert vars(env.robot)['REACH_STARTS'] == own and env.robot.REACH_STARTS == own
         finally:
             env.close()
 
@@ -834,11 +848,13 @@ def test_a_jaco_whose_action_duplication_is_assigned_keeps_the_gain_rules_of_the
         stretch.close()
 
 
-def test_a_jaco_subclass_with_its_own_post_init_must_call_the_base_one():
-    """Card #118 review round 6 (Codex, finding 2), documented in ``docs/mujoco-structure.md``: the old ``Jaco`` had no base
-    ``__post_init__``, so a ``@dataclass`` subclass could set ``action_multiplier`` in its own and reset at ``25cab20``. ``Robot.__post_init__``
-    builds ``hands``, which ``bind()`` reads (card #71): a subclass that does not call it fails at the reset, and the form that calls it first
-    works (the same observation and reward as ``25cab20`` for this subclass, ``round6-repro-*.txt``). Not restored: see ``DECISIONS.md``."""
+def test_a_jaco_subclass_with_its_own_post_init_calls_the_base_one_or_fails_at_reset():
+    """Card #118 review round 6 (Codex, finding 2), documented in ``docs/mujoco-structure.md``. This pins a known, documented difference
+    from ``25cab20``: the old ``Jaco`` had no base ``__post_init__``, so a ``@dataclass`` subclass could set ``action_multiplier`` in its own
+    and reset. ``Robot.__post_init__`` builds ``hands``, which ``bind()`` reads (card #71): a subclass that does not call it fails at the
+    reset (not restored, see ``DECISIONS.md``; if ``hands`` is ever built lazily this half of the test has to change with the doc). The form
+    that calls it first works, and gives the same first observation, next observation and reward as the constructor keyword
+    ``robot_kwargs={'action_multiplier': 2.0}``, which in turn equals ``25cab20``'s (``round6-repro-*.txt``)."""
     from dataclasses import dataclass
     from assistive_mujoco.envs.agents.jaco import Jaco
 
@@ -853,14 +869,21 @@ def test_a_jaco_subclass_with_its_own_post_init_must_call_the_base_one():
             super().__post_init__()
             self.action_multiplier = 2.0
 
-    env = type('ScratchItchJacoWithSuperEnv', (sie.ScratchItchJacoEnv,), {'robot_class': WithSuper})()
-    try:
-        env.reset(seed=0)
-        assert env.robot.action_multiplier == 2.0 and len(env.robot.hands) == 1
-        obs, reward, *_ = env.step(np.full(env.action_space.shape, 0.5))
-        assert np.isfinite(obs).all() and np.isfinite(reward)
-    finally:
-        env.close()
+    def run(env_class):
+        env = env_class()
+        try:
+            first, _ = env.reset(seed=0)
+            second, reward, *_ = env.step(np.full(env.action_space.shape, 0.5))
+            assert env.robot.action_multiplier == 2.0 and len(env.robot.hands) == 1
+            return first, second, reward
+        finally:
+            env.close()
+
+    with_super = run(type('ScratchItchJacoWithSuperEnv', (sie.ScratchItchJacoEnv,), {'robot_class': WithSuper}))
+    keyword = run(type('ScratchItchJacoMultiplierKeywordEnv', (sie.ScratchItchJacoEnv,), {'robot_kwargs': {'action_multiplier': 2.0}}))
+    assert np.isfinite(with_super[1]).all() and np.isfinite(with_super[2])
+    for got, expected in zip(with_super, keyword):
+        np.testing.assert_array_equal(got, expected)
 
     env = type('ScratchItchJacoWithoutSuperEnv', (sie.ScratchItchJacoEnv,), {'robot_class': WithoutSuper})()
     try:

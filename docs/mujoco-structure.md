@@ -109,12 +109,12 @@ which the tasks, tests and tools read. The same values are on the agents (`env.r
 
 ## Files over 500 lines
 
-Lines at fork `77847d5` (`wc -l`), with the count at the move (`ff154d3`) in brackets. Every other file in `envs/` is under 400 lines.
+Lines when card #118's round 6 was written (`wc -l`), with the count at the move (`88e2d21`) in brackets. Every other `.py` file in `envs/` is under 400 lines.
 
 | File | Why it is one file |
 | --- | --- |
-| `envs/env.py` (753; 589) | One class, as upstream's `AssistiveEnv` (509 lines in `legacy/assistive_gym/envs/env.py`). It grew with the hooks of the later tasks (cards #70 to #72) and with the review rounds of card #118 (the robot's and the person's names as views). If it grows further, the servo code (`set_servo_gains`, `refresh_servo_damping`) is the first candidate to move to `core/`. |
-| `envs/agents/robot.py` (614; 556) | The base robot with all three placements (wheelchair IK, TOC base search, mobile base) that upstream's `Robot` also serves. |
+| `envs/env.py` (753; 585) | One class, as upstream's `AssistiveEnv` (509 lines in `legacy/assistive_gym/envs/env.py`). It grew with the hooks of the later tasks (cards #70 to #72) and with the review rounds of card #118 (the robot's and the person's names as views). If it grows further, the servo code (`set_servo_gains`, `refresh_servo_damping`) is the first candidate to move to `core/`. |
+| `envs/agents/robot.py` (614; 550) | The base robot with all three placements (wheelchair IK, TOC base search, mobile base) that upstream's `Robot` also serves. |
 | `envs/agents/human.py` (533; 488) | The person: draws, joint tables, impairments, the realistic arm limit, `Human` (a person in a robot task) and `HumanController` (a person who takes actions, about 260 lines). Upstream spreads this over `agents/human.py` (159 lines) and the human's branch of `AssistiveEnv.take_step`. If it grows, `HumanController` is the first candidate to move to `envs/agents/human_controller.py`. It crossed 500 lines after the move, with card #69's second review (`5012c21`: 493 to 528 lines; card #70 added 5 and round 3 of this card 5). |
 | `envs/assets/build.py` (733; 536) | The one generator of every asset; the envs do not import it to run. |
 
@@ -243,7 +243,8 @@ what `mobile_reach` measures. The first four exist after the first `reset`, as b
 `REACH_STARTS` at class level (`REACH_STARTS = 0` leaves `mobile_reach` no start and an infinite error) decides the number of starts of its own `mobile_reach`, as before: the class's value
 replaces the view on that subclass, and `env.mobile_reach` lends the value it reads to the robot for that one call (the robot's `mobile_reach` reads
 `self.REACH_STARTS`) and gives the robot back as it was. The call is still `robot.mobile_reach(goal, ...)`, so a `Stretch` subclass whose override has
-no `starts` parameter works with and without a class-level value; `starts=` remains a keyword of `Stretch.mobile_reach` for a caller that wants it. The other
+no `starts` parameter works with and without a class-level value; `starts=` remains a keyword of `Stretch.mobile_reach` for a caller that wants it. The lend writes
+`REACH_STARTS` as a plain attribute of the robot (a robot subclass that makes it a read-only property or a slot is not supported; none exists). The other
 ids the env keeps from its robot (`robot_joint_ids`, `robot_actuators`, `robot_qadr`, `robot_dofadr`, `robot_lower`, `robot_upper`,
 `robot_obs_qadr`, `lift_qadr`, `wheel_geoms`, `robot_geoms`, `robot_mount_geoms`, `robot_moving_geoms`) are still copies made at the reset:
 no public method of the env reads them through the robot, and the next `reset` sets them again.
@@ -263,8 +264,8 @@ with a controllable person (`human_controllable`, which `25cab20` did not have) 
 nothing. As at `25cab20`, `env.human_actuators` does not exist before the first `reset`, and the servo ids the env keeps
 (`env.servo_ids`) are resolved at reset: assigning `human_actuators` moves the person's writes, not those.
 
-Differences from `25cab20` that the round-5 probes found (a subclass or an assignment on the robot or the env class; `robot_reassign_wide.py`,
-`env_class_override_probe.py` in the hub record) and Codex's round 6 (the last row), and that are **not** restored, each with its reason:
+Differences from `25cab20` that are **not** restored, each with its reason. The first seven rows were found by the round-5 probes (a subclass or an
+assignment on the robot or the env class; `robot_reassign_wide.py`, `env_class_override_probe.py` in the hub record); the last was reported by Codex in round 6:
 
 | What | `25cab20` | Now | Why |
 | --- | --- | --- | --- |
