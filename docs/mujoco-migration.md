@@ -1509,6 +1509,12 @@ between the two: the 60 random episodes were run again and give the same control
 - **Scripted robot** (`drive_all.txt`, 10 seeds each): dressed Jaco 8, PR2 8, Baxter 8, Sawyer 7,
   Panda 9. The Stretch was not run (the script needs arm IK, which a mobile base does not have), so
   whether it can dress the arm is not known.
+- **Tests** (review round 1; `pytest_whole_suite.txt` and `pytest_default_run.txt` of `2026-12-12-card72-review1/`;
+  fresh detached worktree of `dd2de6c`, which differs from `f04f07a` in docs only; card #73 training
+  beside; card #167's untracked `arm_fall.json` copied in): the whole suite, `-m ""`, 735 passed, 4
+  skipped, 9 xfailed in 20 min 8 s, **over ten minutes**; the default run, 672 passed, 63 deselected, 4
+  skipped, 9 xfailed, in 8 min 24 s. The skips and xfails are the bed tasks' (card #71). The six slow
+  independent-seed cases of Dressing take 34-57 s each.
 - **One change at a time** (`variants_drive.txt`, `variants_pull.txt`; Jaco, successes of 8 by the
   scripted robot / by dragging the grip point). With 8 seeds a difference of one or two is noise.
 
