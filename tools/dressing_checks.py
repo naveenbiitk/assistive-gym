@@ -3,15 +3,23 @@
     python tools/dressing_checks.py pull    [--seeds N] [--robot Jaco] [--out FILE]
     python tools/dressing_checks.py drive   [--seeds N] [--robot Jaco] [--out FILE]
     python tools/dressing_checks.py variants [--seeds N] [--out FILE]
-    python tools/dressing_checks.py rollout [--seeds N] [--steps 200] [--robot all] [--out FILE]
+    python tools/dressing_checks.py rollout [--seeds N] [--first-seed S] [--steps 200] [--robot all] [--out FILE]
     python tools/dressing_checks.py speed   [--robot Jaco] [--out FILE]
-    python tools/dressing_checks.py resets  [--seeds N] [--robot all] [--out FILE]
+    python tools/dressing_checks.py resets  [--seeds N] [--first-seed S] [--robot all] [--out FILE]
 
 ``pull`` moves the cloth's anchor along a scripted path (the hand end, the forearm, the elbow, up
 the upper arm) while the robot holds still, so it tests the cloth and the reward terms, not the
 robot's reach. ``drive`` has the robot follow the same path with actions, from IK. ``variants``
 repeats ``pull`` (``--driven``: ``drive``) with one design choice of the sleeve changed at a time.
 ``--hold-mass`` changes the grip (``Sleeve.HOLD_MASS``; ``pin``: upstream's rigid anchor) for any command.
+
+Cloth force on the person, everywhere in this file: the sum over the sleeve's contacts with the person of
+the contacts' force norms, in N. ``rollout`` reports it two ways: ``at control steps`` is the value
+``env.step`` reports (read from the state each control step ends in, which can miss a force that acted
+during its ten physics substeps) and ``over substeps`` is the largest value of any physics substep
+(``Simulator.on_substep``; the reading adds a little to the time per step, so ``rollout`` is not a speed
+measurement: ``speed`` is). Cloth speed is the largest Euclidean norm of a vertex's velocity, read at
+control steps like the edge stretch.
 """
 import argparse
 import itertools
@@ -31,6 +39,11 @@ from assistive_mujoco.envs.agents.sleeve import Sleeve  # noqa: E402
 from assistive_mujoco.envs.human_params import human_params  # noqa: E402
 
 ROBOTS = ('Jaco', 'PR2', 'Baxter', 'Sawyer', 'Stretch', 'Panda')
+# N, the cloth force on the person (over physics substeps) that a random 200-step episode must stay under.
+# A blow-up detector, not a safe force: nothing in the design limits the force. Fixed in the commit that
+# adds this constant, before the independent sweep of INDEPENDENT_SEEDS was run (card #72, review round 1).
+CLOTH_FORCE_LIMIT = 300.0
+INDEPENDENT_SEEDS = range(100, 120)
 
 
 def make(robot='Jaco', **kwargs):
@@ -99,8 +112,8 @@ def pull(env, seed=0, height=0.09, step=0.005, options=None, record=None, **path
                 env.sleeve.move_anchor(before + (pos - before) * min(1.0, sub['k'] / env.n_substeps))
             env.sim.substep_hooks[-1] = moving
             target['pos'] = pos
-            _, reward, _, _, info = env.step(zero)
-            row = dict(info, reward=reward, progress=info['reward_terms']['dressing'] / env.config('dressing_reward_weight'))
+            obs, reward, _, _, info = env.step(zero)
+            row = dict(info, obs=obs, reward=reward, progress=info['reward_terms']['dressing'] / env.config('dressing_reward_weight'))
             rows.append(row)
             if record is not None:
                 record(env, row)
@@ -132,9 +145,9 @@ def drive(env, seed=0, height=0.09, step=0.005, options=None, record=None, keep_
         q_goal, _, _ = env.ik.solve(pos, quat if keep_orientation else None, q, max_iters=30)
         d.qpos[:] = qpos
         env.sim.forward()
-        _, reward, _, _, info = env.step(np.clip((q_goal - q) / gain, -1, 1))
+        obs, reward, _, _, info = env.step(np.clip((q_goal - q) / gain, -1, 1))
         ee = env.sim.data.site_xpos[env.ee_site]
-        row = dict(info, reward=reward, progress=info['reward_terms']['dressing'] / env.config('dressing_reward_weight'),
+        row = dict(info, obs=obs, reward=reward, progress=info['reward_terms']['dressing'] / env.config('dressing_reward_weight'),
                    lag=float(np.linalg.norm(ee - pos)))
         rows.append(row)
         if record is not None:
@@ -234,29 +247,64 @@ def cmd_variants(args, out):
         env.close()
 
 
+class SubstepPeak:
+    """The largest cloth force on the person over the physics substeps (N): install as
+    ``env.sim.on_substep`` after a reset (a reset makes a new simulator), which sees the contact forces
+    that acted during each substep."""
+
+    def __init__(self, env):
+        self.env, self.peak = env, 0.0
+
+    def __call__(self):
+        force = sum(float(np.linalg.norm(f)) for _, _, f, _ in self.env.sleeve.contacts(self.env.human_geoms))
+        self.peak = max(self.peak, force)
+
+
+def vertex_speed(env):
+    """The fastest cloth vertex's speed: the largest Euclidean norm of a vertex's velocity (m/s)."""
+    return float(np.linalg.norm(env.sim.data.qvel[env.sleeve.dofadr], axis=-1).max())
+
+
+def run_random_episode(env, seed, steps=200):
+    """Reset with ``seed`` and take ``steps`` random actions (``RandomState(seed)``). Returns the episode's
+    largest values: total force on the person, cloth force at control steps, cloth force over substeps,
+    cloth speed (Euclidean per vertex), edge stretch, plus the seconds the reset and the steps took."""
+    t = time.time()
+    env.reset(seed=seed)
+    reset_seconds = time.time() - t
+    watch = SubstepPeak(env)
+    env.sim.on_substep = watch
+    rng = np.random.RandomState(seed)
+    force = cloth = speed = stretch = 0.0
+    t = time.time()
+    try:
+        for _ in range(steps):
+            obs, reward, _, _, info = env.step(rng.uniform(-1, 1, env.action_space.shape))
+            assert np.isfinite(obs).all() and np.isfinite(reward)
+            force = max(force, info['total_force_on_human_newtons'])
+            cloth = max(cloth, info['cloth_force_on_human_newtons'])
+            speed = max(speed, vertex_speed(env))
+            stretch = max(stretch, edge_stretch(env))
+    finally:
+        env.sim.on_substep = None
+    return dict(force=force, cloth=cloth, substep=watch.peak, speed=speed, stretch=stretch, seconds=time.time() - t,
+                reset_seconds=reset_seconds)
+
+
 def cmd_rollout(args, out):
     robots = ROBOTS if args.robot == 'all' else (args.robot,)
+    over = 0
     for robot in robots:
         env = make(robot)
-        for seed in range(args.seeds):
-            t = time.time()
-            env.reset(seed=seed)
-            reset_s = time.time() - t
-            rng = np.random.RandomState(seed)
-            force = cloth = vmax = stretch = 0.0
-            t = time.time()
-            for _ in range(args.steps):
-                obs, reward, _, _, info = env.step(rng.uniform(-1, 1, env.action_space.shape))
-                assert np.isfinite(obs).all() and np.isfinite(reward)
-                force = max(force, info['total_force_on_human_newtons'])
-                cloth = max(cloth, info['cloth_force_on_human_newtons'])
-                vmax = max(vmax, float(np.abs(env.sim.data.qvel[env.sleeve.dofadr]).max()))
-                stretch = max(stretch, edge_stretch(env))
-            out('%s seed %d %s %s: reset %.2f s, %d steps %.1f steps/s, max force %.2f N (cloth %.2f N), '
-                'max cloth speed %.2f m/s, max edge stretch %.3f' % (
-                    robot, seed, env.gender, env.impairment, reset_s, args.steps, args.steps / (time.time() - t),
-                    force, cloth, vmax, stretch))
+        for seed in range(args.first_seed, args.first_seed + args.seeds):
+            r = run_random_episode(env, seed, args.steps)
+            over += r['substep'] >= CLOTH_FORCE_LIMIT
+            out('%s seed %d %s %s: reset %.2f s, %d steps %.1f steps/s with the substep reading, max force %.2f N (cloth at control steps %.2f N, '
+                'cloth over substeps %.2f N), max cloth vertex speed at control steps %.2f m/s, max edge stretch %.3f' % (
+                    robot, seed, env.gender, env.impairment, r['reset_seconds'], args.steps, args.steps / r['seconds'],
+                    r['force'], r['cloth'], r['substep'], r['speed'], r['stretch']))
         env.close()
+    out('episodes with a cloth force over substeps of %.0f N or more (CLOTH_FORCE_LIMIT): %d' % (CLOTH_FORCE_LIMIT, over))
 
 
 def edge_stretch(env):
@@ -292,7 +340,7 @@ def cmd_resets(args, out):
     for robot in ROBOTS if args.robot == 'all' else (args.robot,):
         env = make(robot)
         failed, times, clearance, goals, speed, force, on_arm, genders = [], [], [], [], [], [], [], []
-        for seed in range(args.seeds):
+        for seed in range(args.first_seed, args.first_seed + args.seeds):
             t = time.time()
             try:
                 _, info = env.reset(seed=seed)
@@ -303,7 +351,7 @@ def cmd_resets(args, out):
             clearance.append(info['human_clearance'])
             if info['toc_goals_reached'] is not None:
                 goals.append(info['toc_goals_reached'])
-            speed.append(float(np.abs(env.sim.data.qvel[env.sleeve.dofadr]).max()))
+            speed.append(vertex_speed(env))
             force.append(env.cloth_force_newtons)
             on_arm.append(bool(env.sleeve_state['forearm_in_sleeve']))
             genders.append(env.gender)
@@ -323,6 +371,7 @@ def main(argv=None):
     parser.add_argument('command', choices=['pull', 'drive', 'variants', 'rollout', 'speed', 'resets'])
     parser.add_argument('--robot', default='Jaco', choices=ROBOTS + ('all',))
     parser.add_argument('--seeds', type=int, default=3)
+    parser.add_argument('--first-seed', type=int, default=0, help='rollout, resets: the first of --seeds seeds')
     parser.add_argument('--steps', type=int, default=200)
     parser.add_argument('--height', type=float, default=0.09, help='anchor above the arm axis in pull (m)')
     parser.add_argument('--driven', action='store_true', help='variants: the robot follows the path (drive)')
