@@ -648,9 +648,12 @@ class AssistiveMujocoEnv(gym.Env):
         return self.robot.self_penetration()
 
     def mobile_reach(self, goal_pos, *args, **kwargs):
-        """The Stretch's reach check (:meth:`agents.stretch.Stretch.mobile_reach`)."""
+        """The Stretch's reach check (:meth:`agents.stretch.Stretch.mobile_reach`). The number of starts is the env's
+        ``REACH_STARTS``, as at ``25cab20`` where it was a class attribute of the env: an env subclass may override it
+        at class level, and an instance assignment reaches it through :class:`_RobotField` (card #118, Codex round 5)."""
         if not self.robot.mobile:
             raise ValueError('mobile_reach is for a mobile robot')
+        kwargs.setdefault('starts', self.REACH_STARTS)
         return self.robot.mobile_reach(goal_pos, *args, **kwargs)
 
     # ------------------------------------------------------------------ rendering (card #82)

@@ -25,7 +25,7 @@ The tool joint and end effector are joint 15 (``link_grasp_center``); upstream d
 contacts with links 0-35, i.e. every link but the base.
 """
 from dataclasses import dataclass, field
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 import numpy as np
 import mujoco
@@ -114,7 +114,7 @@ class Stretch(Robot):
     REACH_STARTS = 5   # mobile_reach: the current pose and 4 random ones
 
     def mobile_reach(self, goal_pos, base_free: bool = True, max_iters: int = 200, damping: float = 1e-2,
-                     max_step: float = 0.1, seed: int = 0):
+                     max_step: float = 0.1, seed: int = 0, *, starts: Optional[int] = None):
         """A reach check for the mobile Stretch, not part of reset: upstream runs no IK for a mobile
         robot (``init_robot_pose`` draws a random base and lift), and neither does
         :meth:`mobile_initial_pose` (card #68 review, finding 2). Position-only damped least squares
@@ -123,8 +123,9 @@ class Stretch(Robot):
         joints, as the action duplication drives them), the wrist yaw and, with ``base_free``, the
         base's planar pose (x, y and yaw about the vertical, which the differential drive reaches given
         time and room; nothing here checks the path). Joint limits are kept; the base's height, roll and
-        pitch stay. :attr:`REACH_STARTS` starts: the current pose, then random joint values in their
-        limits (base at the current pose). Returns the smallest position error (m)."""
+        pitch stay. ``starts`` (default :attr:`REACH_STARTS`) starts: the current pose, then random joint values
+        in their limits (base at the current pose). The env passes its own ``REACH_STARTS`` here, which a subclass
+        of the env may override at class level (card #118, Codex round 5). Returns the smallest position error (m)."""
         m = self.sim.model
         J = mujoco.mjtObj.mjOBJ_JOINT
         groups, start = [], 0
@@ -144,7 +145,7 @@ class Stretch(Robot):
         jacp, jacr = np.zeros((3, m.nv)), np.zeros((3, m.nv))
         d = mujoco.MjData(m)
         best = np.inf
-        for k in range(self.REACH_STARTS):
+        for k in range(self.REACH_STARTS if starts is None else starts):
             d.qpos[:] = self.sim.data.qpos
             if k > 0:
                 for a, x in zip(qadr, lower + (upper - lower) * rng.random(len(groups))):
