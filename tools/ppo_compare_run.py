@@ -254,7 +254,8 @@ def main(argv=None):
     args = p.parse_args(argv)
     if args.command == 'check-eval':  # exit 1 and say why when a file is not a complete evaluation
         problems = [x for path in args.runs for x in check_eval_csv(path, args.episodes, args.first_seed)]
-        print('\n'.join(problems))
+        if problems:
+            print('\n'.join(problems))
         sys.exit(1 if problems or not args.runs else 0)
     if args.command == 'checkpoint':  # prints the path, or nothing when no folder has a usable checkpoint
         sys.path[:0] = [ROOT, os.path.join(ROOT, 'assistive_mujoco')]

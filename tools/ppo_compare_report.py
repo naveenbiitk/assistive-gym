@@ -4,7 +4,8 @@
 
 RUNS_DIR (made by tools/ppo_compare_run_all.sh) holds the run folders <sim>-s<seed> and the evaluation files
 eval_<sim>_s<seed>_<deterministic|sampled>.csv and eval_<sim>_random.csv. <sim> is upstream or mujoco; a
-simulator or seed that is not there is left out and named in table.md. The paper's numbers are read from card #84's
+simulator or seed that is not there is left out and named in table.md, and so is an interrupted part (<run>.part<k>) that
+was cut off before it had a policy update, a worker log or a config (listed under "Incomplete attempts"). The paper's numbers are read from card #84's
 paper_results.csv (ScratchItch, Jaco, static). Writes binned.csv, per_seed.csv, table.md, figure.pdf and figure.png.
 Venv ~/venvs/assistive-mj.
 """
