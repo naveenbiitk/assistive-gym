@@ -334,10 +334,21 @@ def _sha256(path):
 
 
 def _atomic(path, write):
-    """Write through `write(tmp_path)` and rename, so a power cut never leaves a half-written `path`."""
+    """Write through `write(tmp_path)` and rename, so a power cut never leaves a half-written `path`: the data is flushed
+    to disk before the rename, and the folder entry after it."""
     tmp = path[:-len('.zip')] + '.tmp.zip' if path.endswith('.zip') else path + '.tmp'
     write(tmp)
+    fd = os.open(tmp, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
     os.replace(tmp, path)
+    dir_fd = os.open(os.path.dirname(os.path.abspath(path)), os.O_RDONLY)
+    try:
+        os.fsync(dir_fd)
+    finally:
+        os.close(dir_fd)
 
 
 def _callbacks():
@@ -511,9 +522,11 @@ def train(cfg, seed, out_dir, resume_from=None, part=0, stop_after_updates=None)
     t0 = time.time()
     model.learn(total_timesteps=steps, callback=callbacks or None, progress_bar=False,
                 reset_num_timesteps=not resume_from)
-    if cfg.get('normalize'):  # before model.zip: its presence marks a finished run
-        venv.save(os.path.join(out_dir, VECNORMALIZE_FILE))
-    model.save(os.path.join(out_dir, 'model.zip'))
+    # Both are published whole or not at all (a cut during the save leaves no model.zip, so the driver continues the run
+    # from its last checkpoint). The statistics go first: model.zip's presence marks a finished run.
+    if cfg.get('normalize'):
+        _atomic(os.path.join(out_dir, VECNORMALIZE_FILE), venv.save)
+    _atomic(os.path.join(out_dir, 'model.zip'), model.save)
     venv.close()
     print('Saved %s after %.1f s' % (os.path.join(out_dir, 'model.zip'), time.time() - t0))
     return os.path.join(out_dir, 'model.zip')

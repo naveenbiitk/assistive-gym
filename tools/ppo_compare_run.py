@@ -3,12 +3,13 @@
     python tools/ppo_compare_run.py train   --config configs/card73_ppo_scratchitch_jaco_<sim>.yaml --seed 0 --out <new dir> [--timesteps N]
                                        [--resume-from <run>/checkpoints/ppo_<steps>_steps.zip --part K] [--stop-after-updates N]
     python tools/ppo_compare_run.py checkpoint <run folder>...     # newest usable checkpoint of the folders (prints its path)
+    python tools/ppo_compare_run.py check-eval <eval>.csv... [--episodes 100]   # exit 1 unless each file is a complete evaluation
     python tools/ppo_compare_run.py eval    --config <same> --out <new>.csv [--model <dir>/model.zip] [--policy deterministic|sampled|random]
     python tools/ppo_compare_run.py physics --config <same> --out <new>.json
 
 <sim> is ``mujoco`` (venv ``~/venvs/assistive-mj``) or ``upstream`` (``~/venvs/agym-upstream-sb3``). Run from any
 folder except the fork root, so that ``assistive_gym`` in the upstream venv is upstream's, not this fork's.
-Training is ``assistive_gym/train_sb3.py``; this file only sets the import paths and adds the card's evaluation.
+Training is ``assistive_mujoco/train_sb3.py``; this file only sets the import paths and adds the card's evaluation.
 ``--resume-from`` continues an interrupted run from a checkpoint as part K >= 1 (see that file's docstring); ``--timesteps``
 changes the total (and with it the learning-rate schedule), ``--stop-after-updates`` only stops early.
 """
@@ -37,6 +38,43 @@ def setup(config_path):
         sys.path.insert(0, ROOT)
     import train_sb3
     return cfg, train_sb3
+
+
+EVAL_COLUMNS = ['seed', 'return', 'steps', 'mean_force_N', 'peak_force_N', 'task_success', 'scratches', 'start_sha256']
+FIRST_EVAL_SEED = 100000
+
+
+def check_eval_csv(path, episodes=None, first_seed=FIRST_EVAL_SEED):
+    """Problems with an evaluation file, as a list of strings (empty: the file is complete). Complete means: the header
+    above, one row per held-out seed first_seed, first_seed+1, ... in order with no gap and no repeat, every field
+    readable, and, when `episodes` is given, exactly that many rows. Nothing here needs the trainer or a simulator."""
+    try:
+        with open(path, newline='') as f:
+            rows = list(csv.reader(f))
+    except (OSError, UnicodeDecodeError, csv.Error) as e:
+        return ['%s: unreadable (%s)' % (path, e)]
+    if not rows or rows[0] != EVAL_COLUMNS:
+        return ['%s: header is not %s' % (path, ','.join(EVAL_COLUMNS))]
+    rows = rows[1:]
+    problems = []
+    if not rows:
+        problems.append('%s: no episodes' % path)
+    for i, row in enumerate(rows):
+        try:
+            if len(row) != len(EVAL_COLUMNS):
+                raise ValueError('%d fields' % len(row))
+            if int(row[0]) != first_seed + i:
+                raise ValueError('seed %s, expected %d' % (row[0], first_seed + i))
+            for x in row[1:7]:
+                float(x)
+            if len(row[7]) != 64:
+                raise ValueError('start hash')
+        except ValueError as e:
+            problems.append('%s: row %d: %s' % (path, i + 1, e))
+            break
+    if episodes is not None and len(rows) != episodes and not problems:
+        problems.append('%s: %d episodes, expected %d' % (path, len(rows), episodes))
+    return problems
 
 
 def evaluate(cfg, trainer, args):
@@ -81,10 +119,19 @@ def evaluate(cfg, trainer, args):
         rows.append([seed, '%.6f' % total, len(forces), '%.6f' % np.mean(forces), '%.6f' % np.max(forces),
                      int(info['task_success']), int(env.unwrapped.task_success), start])
     env.close()
-    with open(args.out, 'w', newline='') as f:
+    tmp = args.out + '.tmp'   # published whole or not at all: a cut leaves no file at args.out, never half of one
+    with open(tmp, 'w', newline='') as f:
         w = csv.writer(f)
-        w.writerow(['seed', 'return', 'steps', 'mean_force_N', 'peak_force_N', 'task_success', 'scratches', 'start_sha256'])
+        w.writerow(EVAL_COLUMNS)
         w.writerows(rows)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, args.out)
+    dir_fd = os.open(os.path.dirname(os.path.abspath(args.out)), os.O_RDONLY)
+    try:
+        os.fsync(dir_fd)
+    finally:
+        os.close(dir_fd)
     ret = np.array([float(r[1]) for r in rows])
     print('%s: %d episodes, return mean %.2f (sd %.2f), success %.0f %%, scratches mean %.2f, mean force %.3f N, %.0f s'
           % (args.out, len(rows), ret.mean(), ret.std(), 100 * np.mean([r[5] for r in rows]),
@@ -191,8 +238,8 @@ def physics(cfg, trainer, args):
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    p.add_argument('command', choices=('train', 'eval', 'physics', 'checkpoint'))
-    p.add_argument('runs', nargs='*', help='checkpoint: run folders to look in')
+    p.add_argument('command', choices=('train', 'eval', 'physics', 'checkpoint', 'check-eval'))
+    p.add_argument('runs', nargs='*', help='checkpoint: run folders to look in; check-eval: the evaluation CSVs')
     p.add_argument('--config')
     p.add_argument('--out')
     p.add_argument('--resume-from', default=None, help='train: a checkpoint zip to continue (needs --part)')
@@ -203,8 +250,12 @@ def main(argv=None):
     p.add_argument('--model', default=None)
     p.add_argument('--policy', choices=('deterministic', 'sampled', 'random'), default='deterministic')
     p.add_argument('--episodes', type=int, default=100)
-    p.add_argument('--first-seed', type=int, default=100000)
+    p.add_argument('--first-seed', type=int, default=FIRST_EVAL_SEED)
     args = p.parse_args(argv)
+    if args.command == 'check-eval':  # exit 1 and say why when a file is not a complete evaluation
+        problems = [x for path in args.runs for x in check_eval_csv(path, args.episodes, args.first_seed)]
+        print('\n'.join(problems))
+        sys.exit(1 if problems or not args.runs else 0)
     if args.command == 'checkpoint':  # prints the path, or nothing when no folder has a usable checkpoint
         sys.path[:0] = [ROOT, os.path.join(ROOT, 'assistive_mujoco')]
         import train_sb3
