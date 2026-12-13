@@ -117,6 +117,7 @@ venv.bak/
 runs/
 MUJOCO_LOG.TXT
 
-# card #85: upstream reference values for the parity tests (card #84)
-!tests/mujoco/reference/upstream_fb799c3/*.json
-!tests/mujoco/reference/upstream_fb799c3/card69/*.json
+# Upstream reference values for the parity tests (cards #84, #85, #69-#72, #109): every JSON file under
+# tests/mujoco/reference/ is committed, at any depth. Card #109's arm_fall.json was missed by the per-card
+# exceptions this replaces and was missing on a fresh clone and in CI (card #167).
+!tests/mujoco/reference/**/*.json
