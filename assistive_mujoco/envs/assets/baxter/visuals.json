@@ -1,0 +1,504 @@
+{
+ "robot": "baxter",
+ "source": "ARISE-Initiative/robosuite",
+ "commit": "5ce6643f3092639d08f7b0f90ed1c6a84f50552c",
+ "model": "robosuite/models/assets/robots/baxter/robot.xml",
+ "licence": "MIT",
+ "vertex_budget": 20000,
+ "vertices_in_source": 193136,
+ "vertices_written": 23598,
+ "external_zero": {},
+ "hide_collision_bodies": [
+  "collision_head_link_1",
+  "collision_head_link_2"
+ ],
+ "notes": {
+  "external_bodies_not_mapped": {
+   "collision_head_link_1": 1
+  },
+  "primitives_skipped": 1,
+  "textured": 0
+ },
+ "geoms": [
+  {
+   "body": "head",
+   "mesh": "visual_head_0.obj",
+   "rgba": [
+    0.122,
+    0.122,
+    0.122,
+    1.0
+   ],
+   "vertices": 274,
+   "faces": 539
+  },
+  {
+   "body": "left_lower_elbow",
+   "mesh": "visual_left_lower_elbow_0.obj",
+   "rgba": [
+    0.016,
+    0.016,
+    0.016,
+    1.0
+   ],
+   "vertices": 195,
+   "faces": 358
+  },
+  {
+   "body": "left_lower_elbow",
+   "mesh": "visual_left_lower_elbow_1.obj",
+   "rgba": [
+    0.512,
+    0.0,
+    0.0,
+    1.0
+   ],
+   "vertices": 642,
+   "faces": 882
+  },
+  {
+   "body": "left_lower_forearm",
+   "mesh": "visual_left_lower_forearm_0.obj",
+   "rgba": [
+    0.016,
+    0.016,
+    0.016,
+    1.0
+   ],
+   "vertices": 198,
+   "faces": 366
+  },
+  {
+   "body": "left_lower_forearm",
+   "mesh": "visual_left_lower_forearm_1.obj",
+   "rgba": [
+    0.097,
+    0.097,
+    0.097,
+    1.0
+   ],
+   "vertices": 762,
+   "faces": 1057
+  },
+  {
+   "body": "left_lower_shoulder",
+   "mesh": "visual_left_lower_shoulder_0.obj",
+   "rgba": [
+    0.64,
+    0.0,
+    0.0,
+    1.0
+   ],
+   "vertices": 369,
+   "faces": 678
+  },
+  {
+   "body": "left_upper_elbow",
+   "mesh": "visual_left_upper_elbow_0.obj",
+   "rgba": [
+    0.016,
+    0.016,
+    0.016,
+    1.0
+   ],
+   "vertices": 216,
+   "faces": 353
+  },
+  {
+   "body": "left_upper_elbow",
+   "mesh": "visual_left_upper_elbow_1.obj",
+   "rgba": [
+    0.512,
+    0.014,
+    0.014,
+    1.0
+   ],
+   "vertices": 597,
+   "faces": 1002
+  },
+  {
+   "body": "left_upper_forearm",
+   "mesh": "visual_left_upper_forearm_0.obj",
+   "rgba": [
+    0.016,
+    0.016,
+    0.016,
+    1.0
+   ],
+   "vertices": 152,
+   "faces": 159
+  },
+  {
+   "body": "left_upper_forearm",
+   "mesh": "visual_left_upper_forearm_1.obj",
+   "rgba": [
+    0.097,
+    0.097,
+    0.097,
+    1.0
+   ],
+   "vertices": 118,
+   "faces": 185
+  },
+  {
+   "body": "left_upper_forearm",
+   "mesh": "visual_left_upper_forearm_2.obj",
+   "rgba": [
+    0.512,
+    0.0,
+    0.0,
+    1.0
+   ],
+   "vertices": 1428,
+   "faces": 2157
+  },
+  {
+   "body": "left_upper_forearm",
+   "mesh": "visual_left_upper_forearm_3.obj",
+   "rgba": [
+    0.512,
+    0.512,
+    0.512,
+    1.0
+   ],
+   "vertices": 310,
+   "faces": 211
+  },
+  {
+   "body": "left_upper_shoulder",
+   "mesh": "visual_left_upper_shoulder_0.obj",
+   "rgba": [
+    0.016,
+    0.016,
+    0.016,
+    1.0
+   ],
+   "vertices": 88,
+   "faces": 82
+  },
+  {
+   "body": "left_upper_shoulder",
+   "mesh": "visual_left_upper_shoulder_1.obj",
+   "rgba": [
+    0.097,
+    0.097,
+    0.097,
+    1.0
+   ],
+   "vertices": 2196,
+   "faces": 3962
+  },
+  {
+   "body": "left_wrist",
+   "mesh": "visual_left_wrist_0.obj",
+   "rgba": [
+    0.016,
+    0.016,
+    0.016,
+    1.0
+   ],
+   "vertices": 697,
+   "faces": 1162
+  },
+  {
+   "body": "left_wrist",
+   "mesh": "visual_left_wrist_1.obj",
+   "rgba": [
+    0.171,
+    0.171,
+    0.171,
+    1.0
+   ],
+   "vertices": 40,
+   "faces": 43
+  },
+  {
+   "body": "left_wrist",
+   "mesh": "visual_left_wrist_2.obj",
+   "rgba": [
+    0.512,
+    0.512,
+    0.512,
+    1.0
+   ],
+   "vertices": 102,
+   "faces": 109
+  },
+  {
+   "body": "right_lower_elbow",
+   "mesh": "visual_right_lower_elbow_0.obj",
+   "rgba": [
+    0.016,
+    0.016,
+    0.016,
+    1.0
+   ],
+   "vertices": 195,
+   "faces": 358
+  },
+  {
+   "body": "right_lower_elbow",
+   "mesh": "visual_right_lower_elbow_1.obj",
+   "rgba": [
+    0.512,
+    0.0,
+    0.0,
+    1.0
+   ],
+   "vertices": 645,
+   "faces": 883
+  },
+  {
+   "body": "right_lower_forearm",
+   "mesh": "visual_right_lower_forearm_0.obj",
+   "rgba": [
+    0.016,
+    0.016,
+    0.016,
+    1.0
+   ],
+   "vertices": 198,
+   "faces": 366
+  },
+  {
+   "body": "right_lower_forearm",
+   "mesh": "visual_right_lower_forearm_1.obj",
+   "rgba": [
+    0.097,
+    0.097,
+    0.097,
+    1.0
+   ],
+   "vertices": 769,
+   "faces": 1056
+  },
+  {
+   "body": "right_lower_shoulder",
+   "mesh": "visual_right_lower_shoulder_0.obj",
+   "rgba": [
+    0.64,
+    0.0,
+    0.0,
+    1.0
+   ],
+   "vertices": 369,
+   "faces": 678
+  },
+  {
+   "body": "right_upper_elbow",
+   "mesh": "visual_right_upper_elbow_0.obj",
+   "rgba": [
+    0.016,
+    0.016,
+    0.016,
+    1.0
+   ],
+   "vertices": 216,
+   "faces": 353
+  },
+  {
+   "body": "right_upper_elbow",
+   "mesh": "visual_right_upper_elbow_1.obj",
+   "rgba": [
+    0.512,
+    0.014,
+    0.014,
+    1.0
+   ],
+   "vertices": 597,
+   "faces": 1002
+  },
+  {
+   "body": "right_upper_forearm",
+   "mesh": "visual_right_upper_forearm_0.obj",
+   "rgba": [
+    0.016,
+    0.016,
+    0.016,
+    1.0
+   ],
+   "vertices": 152,
+   "faces": 159
+  },
+  {
+   "body": "right_upper_forearm",
+   "mesh": "visual_right_upper_forearm_1.obj",
+   "rgba": [
+    0.097,
+    0.097,
+    0.097,
+    1.0
+   ],
+   "vertices": 118,
+   "faces": 185
+  },
+  {
+   "body": "right_upper_forearm",
+   "mesh": "visual_right_upper_forearm_2.obj",
+   "rgba": [
+    0.512,
+    0.0,
+    0.0,
+    1.0
+   ],
+   "vertices": 1424,
+   "faces": 2157
+  },
+  {
+   "body": "right_upper_forearm",
+   "mesh": "visual_right_upper_forearm_3.obj",
+   "rgba": [
+    0.512,
+    0.512,
+    0.512,
+    1.0
+   ],
+   "vertices": 312,
+   "faces": 211
+  },
+  {
+   "body": "right_upper_shoulder",
+   "mesh": "visual_right_upper_shoulder_0.obj",
+   "rgba": [
+    0.016,
+    0.016,
+    0.016,
+    1.0
+   ],
+   "vertices": 88,
+   "faces": 82
+  },
+  {
+   "body": "right_upper_shoulder",
+   "mesh": "visual_right_upper_shoulder_1.obj",
+   "rgba": [
+    0.097,
+    0.097,
+    0.097,
+    1.0
+   ],
+   "vertices": 2196,
+   "faces": 3962
+  },
+  {
+   "body": "right_wrist",
+   "mesh": "visual_right_wrist_0.obj",
+   "rgba": [
+    0.016,
+    0.016,
+    0.016,
+    1.0
+   ],
+   "vertices": 697,
+   "faces": 1162
+  },
+  {
+   "body": "right_wrist",
+   "mesh": "visual_right_wrist_1.obj",
+   "rgba": [
+    0.171,
+    0.171,
+    0.171,
+    1.0
+   ],
+   "vertices": 40,
+   "faces": 43
+  },
+  {
+   "body": "right_wrist",
+   "mesh": "visual_right_wrist_2.obj",
+   "rgba": [
+    0.512,
+    0.512,
+    0.512,
+    1.0
+   ],
+   "vertices": 102,
+   "faces": 109
+  },
+  {
+   "body": "screen",
+   "mesh": "visual_screen_0.obj",
+   "rgba": [
+    0.0,
+    0.0,
+    0.0,
+    1.0
+   ],
+   "vertices": 4,
+   "faces": 2
+  },
+  {
+   "body": "screen",
+   "mesh": "visual_screen_1.obj",
+   "rgba": [
+    0.64,
+    0.0,
+    0.0,
+    1.0
+   ],
+   "vertices": 196,
+   "faces": 359
+  },
+  {
+   "body": "torso",
+   "mesh": "visual_torso_0.obj",
+   "rgba": [
+    0.016,
+    0.016,
+    0.016,
+    1.0
+   ],
+   "vertices": 856,
+   "faces": 1162
+  },
+  {
+   "body": "torso",
+   "mesh": "visual_torso_1.obj",
+   "rgba": [
+    0.067,
+    0.067,
+    0.067,
+    1.0
+   ],
+   "vertices": 5368,
+   "faces": 8606
+  },
+  {
+   "body": "torso",
+   "mesh": "visual_torso_2.obj",
+   "rgba": [
+    0.351,
+    0.351,
+    0.351,
+    1.0
+   ],
+   "vertices": 63,
+   "faces": 81
+  },
+  {
+   "body": "torso",
+   "mesh": "visual_torso_3.obj",
+   "rgba": [
+    0.512,
+    0.0,
+    0.0,
+    1.0
+   ],
+   "vertices": 394,
+   "faces": 524
+  },
+  {
+   "body": "torso",
+   "mesh": "visual_torso_4.obj",
+   "rgba": [
+    0.64,
+    0.64,
+    0.64,
+    1.0
+   ],
+   "vertices": 215,
+   "faces": 249
+  }
+ ]
+}

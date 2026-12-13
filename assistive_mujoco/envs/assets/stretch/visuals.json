@@ -1,0 +1,685 @@
+{
+ "robot": "stretch",
+ "source": "google-deepmind/mujoco_menagerie",
+ "commit": "526cc497b73413ecd990200b926be9357c6e6b26",
+ "model": "hello_robot_stretch/stretch.xml",
+ "licence": "BSD-3-Clause-Clear",
+ "vertex_budget": 20000,
+ "vertices_in_source": 140547,
+ "vertices_written": 28245,
+ "external_zero": {
+  "joint_lift": -0.5
+ },
+ "hide_collision_bodies": [],
+ "notes": {
+  "external_bodies_not_mapped": {
+   "link_gripper_slider": 1,
+   "rubber_tip_left": 1,
+   "rubber_tip_right": 1
+  },
+  "primitives_skipped": 0,
+  "textured": 6
+ },
+ "geoms": [
+  {
+   "body": "base_link",
+   "mesh": "visual_base_link_0.obj",
+   "rgba": [
+    0.0,
+    0.8,
+    0.003,
+    1.0
+   ],
+   "vertices": 18,
+   "faces": 16
+  },
+  {
+   "body": "base_link",
+   "mesh": "visual_base_link_1.obj",
+   "rgba": [
+    0.001,
+    0.01,
+    0.8,
+    1.0
+   ],
+   "vertices": 56,
+   "faces": 70
+  },
+  {
+   "body": "base_link",
+   "mesh": "visual_base_link_2.obj",
+   "rgba": [
+    0.011,
+    0.024,
+    0.003,
+    1.0
+   ],
+   "vertices": 6,
+   "faces": 4
+  },
+  {
+   "body": "base_link",
+   "mesh": "visual_base_link_3.obj",
+   "rgba": [
+    0.037,
+    0.037,
+    0.037,
+    1.0
+   ],
+   "vertices": 1072,
+   "faces": 2004
+  },
+  {
+   "body": "base_link",
+   "mesh": "visual_base_link_4.obj",
+   "rgba": [
+    0.474,
+    0.479,
+    0.485,
+    1.0
+   ],
+   "vertices": 5255,
+   "faces": 10318
+  },
+  {
+   "body": "base_link",
+   "mesh": "visual_base_link_5.obj",
+   "rgba": [
+    0.8,
+    0.001,
+    0.0,
+    1.0
+   ],
+   "vertices": 876,
+   "faces": 1784
+  },
+  {
+   "body": "base_link",
+   "mesh": "visual_base_link_6.obj",
+   "rgba": [
+    1.0,
+    0.723,
+    0.761,
+    1.0
+   ],
+   "vertices": 109,
+   "faces": 162
+  },
+  {
+   "body": "base_link",
+   "mesh": "visual_base_link_7.obj",
+   "rgba": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "vertices": 15,
+   "faces": 13
+  },
+  {
+   "body": "laser",
+   "mesh": "visual_laser_0.obj",
+   "rgba": [
+    0.037,
+    0.037,
+    0.037,
+    1.0
+   ],
+   "vertices": 50,
+   "faces": 96
+  },
+  {
+   "body": "link_arm_l0",
+   "mesh": "visual_link_arm_l0_0.obj",
+   "rgba": [
+    0.037,
+    0.037,
+    0.037,
+    1.0
+   ],
+   "vertices": 487,
+   "faces": 1147
+  },
+  {
+   "body": "link_arm_l0",
+   "mesh": "visual_link_arm_l0_1.obj",
+   "rgba": [
+    0.061,
+    0.061,
+    0.061,
+    1.0
+   ],
+   "vertices": 74,
+   "faces": 111
+  },
+  {
+   "body": "link_arm_l0",
+   "mesh": "visual_link_arm_l0_2.obj",
+   "rgba": [
+    0.114,
+    0.114,
+    0.114,
+    1.0
+   ],
+   "vertices": 53,
+   "faces": 96
+  },
+  {
+   "body": "link_arm_l1",
+   "mesh": "visual_link_arm_l1_0.obj",
+   "rgba": [
+    0.061,
+    0.061,
+    0.061,
+    1.0
+   ],
+   "vertices": 64,
+   "faces": 96
+  },
+  {
+   "body": "link_arm_l1",
+   "mesh": "visual_link_arm_l1_1.obj",
+   "rgba": [
+    0.114,
+    0.114,
+    0.114,
+    1.0
+   ],
+   "vertices": 178,
+   "faces": 396
+  },
+  {
+   "body": "link_arm_l2",
+   "mesh": "visual_link_arm_l2_0.obj",
+   "rgba": [
+    0.061,
+    0.061,
+    0.061,
+    1.0
+   ],
+   "vertices": 64,
+   "faces": 96
+  },
+  {
+   "body": "link_arm_l2",
+   "mesh": "visual_link_arm_l2_1.obj",
+   "rgba": [
+    0.114,
+    0.114,
+    0.114,
+    1.0
+   ],
+   "vertices": 151,
+   "faces": 330
+  },
+  {
+   "body": "link_arm_l3",
+   "mesh": "visual_link_arm_l3_0.obj",
+   "rgba": [
+    0.061,
+    0.061,
+    0.061,
+    1.0
+   ],
+   "vertices": 64,
+   "faces": 96
+  },
+  {
+   "body": "link_arm_l3",
+   "mesh": "visual_link_arm_l3_1.obj",
+   "rgba": [
+    0.114,
+    0.114,
+    0.114,
+    1.0
+   ],
+   "vertices": 149,
+   "faces": 330
+  },
+  {
+   "body": "link_arm_l4",
+   "mesh": "visual_link_arm_l4_0.obj",
+   "rgba": [
+    0.061,
+    0.061,
+    0.061,
+    1.0
+   ],
+   "vertices": 64,
+   "faces": 96
+  },
+  {
+   "body": "link_arm_l4",
+   "mesh": "visual_link_arm_l4_1.obj",
+   "rgba": [
+    0.114,
+    0.114,
+    0.114,
+    1.0
+   ],
+   "vertices": 145,
+   "faces": 308
+  },
+  {
+   "body": "link_aruco_inner_wrist",
+   "mesh": "visual_link_aruco_inner_wrist_0.obj",
+   "rgba": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "vertices": 40,
+   "faces": 76
+  },
+  {
+   "body": "link_aruco_left_base",
+   "mesh": "visual_link_aruco_left_base_0.obj",
+   "rgba": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "vertices": 40,
+   "faces": 76
+  },
+  {
+   "body": "link_aruco_right_base",
+   "mesh": "visual_link_aruco_right_base_0.obj",
+   "rgba": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "vertices": 40,
+   "faces": 76
+  },
+  {
+   "body": "link_aruco_shoulder",
+   "mesh": "visual_link_aruco_shoulder_0.obj",
+   "rgba": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "vertices": 40,
+   "faces": 76
+  },
+  {
+   "body": "link_aruco_top_wrist",
+   "mesh": "visual_link_aruco_top_wrist_0.obj",
+   "rgba": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "vertices": 40,
+   "faces": 76
+  },
+  {
+   "body": "link_gripper_finger_left",
+   "mesh": "visual_link_gripper_finger_left_0.obj",
+   "rgba": [
+    0.8,
+    0.8,
+    0.8,
+    1.0
+   ],
+   "vertices": 76,
+   "faces": 146
+  },
+  {
+   "body": "link_gripper_finger_left",
+   "mesh": "visual_link_gripper_finger_left_1.obj",
+   "rgba": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "vertices": 40,
+   "faces": 72
+  },
+  {
+   "body": "link_gripper_finger_right",
+   "mesh": "visual_link_gripper_finger_right_0.obj",
+   "rgba": [
+    0.8,
+    0.8,
+    0.8,
+    1.0
+   ],
+   "vertices": 76,
+   "faces": 146
+  },
+  {
+   "body": "link_gripper_finger_right",
+   "mesh": "visual_link_gripper_finger_right_1.obj",
+   "rgba": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "vertices": 40,
+   "faces": 72
+  },
+  {
+   "body": "link_head",
+   "mesh": "visual_link_head_0.obj",
+   "rgba": [
+    0.0,
+    0.0,
+    0.0,
+    1.0
+   ],
+   "vertices": 12,
+   "faces": 18
+  },
+  {
+   "body": "link_head",
+   "mesh": "visual_link_head_1.obj",
+   "rgba": [
+    0.004,
+    0.004,
+    0.004,
+    1.0
+   ],
+   "vertices": 75,
+   "faces": 83
+  },
+  {
+   "body": "link_head",
+   "mesh": "visual_link_head_2.obj",
+   "rgba": [
+    0.007,
+    0.054,
+    0.799,
+    1.0
+   ],
+   "vertices": 76,
+   "faces": 103
+  },
+  {
+   "body": "link_head",
+   "mesh": "visual_link_head_3.obj",
+   "rgba": [
+    0.037,
+    0.037,
+    0.037,
+    1.0
+   ],
+   "vertices": 1391,
+   "faces": 2493
+  },
+  {
+   "body": "link_head",
+   "mesh": "visual_link_head_4.obj",
+   "rgba": [
+    0.072,
+    0.076,
+    0.093,
+    1.0
+   ],
+   "vertices": 657,
+   "faces": 1227
+  },
+  {
+   "body": "link_head",
+   "mesh": "visual_link_head_5.obj",
+   "rgba": [
+    0.114,
+    0.114,
+    0.114,
+    1.0
+   ],
+   "vertices": 128,
+   "faces": 252
+  },
+  {
+   "body": "link_head",
+   "mesh": "visual_link_head_6.obj",
+   "rgba": [
+    0.8,
+    0.8,
+    0.8,
+    1.0
+   ],
+   "vertices": 8935,
+   "faces": 17839
+  },
+  {
+   "body": "link_head",
+   "mesh": "visual_link_head_7.obj",
+   "rgba": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "vertices": 24,
+   "faces": 48
+  },
+  {
+   "body": "link_head_pan",
+   "mesh": "visual_link_head_pan_0.obj",
+   "rgba": [
+    0.037,
+    0.037,
+    0.037,
+    1.0
+   ],
+   "vertices": 315,
+   "faces": 591
+  },
+  {
+   "body": "link_head_pan",
+   "mesh": "visual_link_head_pan_1.obj",
+   "rgba": [
+    0.114,
+    0.114,
+    0.114,
+    1.0
+   ],
+   "vertices": 144,
+   "faces": 283
+  },
+  {
+   "body": "link_head_tilt",
+   "mesh": "visual_link_head_tilt_0.obj",
+   "rgba": [
+    0.114,
+    0.114,
+    0.114,
+    1.0
+   ],
+   "vertices": 1100,
+   "faces": 2214
+  },
+  {
+   "body": "link_head_tilt",
+   "mesh": "visual_link_head_tilt_1.obj",
+   "rgba": [
+    0.474,
+    0.479,
+    0.485,
+    1.0
+   ],
+   "vertices": 350,
+   "faces": 709
+  },
+  {
+   "body": "link_left_wheel",
+   "mesh": "visual_link_left_wheel_0.obj",
+   "rgba": [
+    0.037,
+    0.037,
+    0.037,
+    1.0
+   ],
+   "vertices": 1536,
+   "faces": 2895
+  },
+  {
+   "body": "link_left_wheel",
+   "mesh": "visual_link_left_wheel_1.obj",
+   "rgba": [
+    0.419,
+    0.424,
+    0.429,
+    1.0
+   ],
+   "vertices": 57,
+   "faces": 91
+  },
+  {
+   "body": "link_lift",
+   "mesh": "visual_link_lift_0.obj",
+   "rgba": [
+    0.0,
+    0.0,
+    0.0,
+    1.0
+   ],
+   "vertices": 12,
+   "faces": 18
+  },
+  {
+   "body": "link_lift",
+   "mesh": "visual_link_lift_1.obj",
+   "rgba": [
+    0.037,
+    0.037,
+    0.037,
+    1.0
+   ],
+   "vertices": 37,
+   "faces": 62
+  },
+  {
+   "body": "link_lift",
+   "mesh": "visual_link_lift_2.obj",
+   "rgba": [
+    0.072,
+    0.076,
+    0.093,
+    1.0
+   ],
+   "vertices": 630,
+   "faces": 1273
+  },
+  {
+   "body": "link_lift",
+   "mesh": "visual_link_lift_3.obj",
+   "rgba": [
+    0.114,
+    0.114,
+    0.114,
+    1.0
+   ],
+   "vertices": 509,
+   "faces": 997
+  },
+  {
+   "body": "link_lift",
+   "mesh": "visual_link_lift_4.obj",
+   "rgba": [
+    0.8,
+    0.8,
+    0.8,
+    1.0
+   ],
+   "vertices": 89,
+   "faces": 109
+  },
+  {
+   "body": "link_lift",
+   "mesh": "visual_link_lift_5.obj",
+   "rgba": [
+    1.0,
+    0.723,
+    0.761,
+    1.0
+   ],
+   "vertices": 208,
+   "faces": 384
+  },
+  {
+   "body": "link_lift",
+   "mesh": "visual_link_lift_6.obj",
+   "rgba": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "vertices": 26,
+   "faces": 56
+  },
+  {
+   "body": "link_mast",
+   "mesh": "visual_link_mast_0.obj",
+   "rgba": [
+    0.037,
+    0.037,
+    0.037,
+    1.0
+   ],
+   "vertices": 32,
+   "faces": 60
+  },
+  {
+   "body": "link_right_wheel",
+   "mesh": "visual_link_right_wheel_0.obj",
+   "rgba": [
+    0.037,
+    0.037,
+    0.037,
+    1.0
+   ],
+   "vertices": 1539,
+   "faces": 2901
+  },
+  {
+   "body": "link_right_wheel",
+   "mesh": "visual_link_right_wheel_1.obj",
+   "rgba": [
+    0.419,
+    0.424,
+    0.429,
+    1.0
+   ],
+   "vertices": 57,
+   "faces": 91
+  },
+  {
+   "body": "link_wrist_yaw",
+   "mesh": "visual_link_wrist_yaw_0.obj",
+   "rgba": [
+    0.037,
+    0.037,
+    0.037,
+    1.0
+   ],
+   "vertices": 580,
+   "faces": 1177
+  },
+  {
+   "body": "link_wrist_yaw",
+   "mesh": "visual_link_wrist_yaw_1.obj",
+   "rgba": [
+    0.114,
+    0.114,
+    0.114,
+    1.0
+   ],
+   "vertices": 344,
+   "faces": 755
+  }
+ ]
+}

@@ -17,8 +17,11 @@ What it does
   end-effector link are dropped. Actuators, gravity compensation and the gripper pose
   are added per task by the scene builder, not here.
 * PR2, Baxter, Sawyer, Panda, Stretch (``<robot>/<robot>.xml``, card #68): the URDFs upstream
-  loads, read with the same importer (:func:`build_robot`). Visual elements are dropped and the
-  collision geoms are drawn; each collision mesh is stored as its convex hull (what Bullet and
+  loads, read with the same importer (:func:`build_robot`). The URDF's visual elements are dropped.
+  Baxter, Sawyer, Panda and Stretch are drawn with visual meshes taken from MuJoCo Menagerie and
+  robosuite (card #192, :func:`add_robot_visuals`; ``tools/import_robot_visuals.py`` writes them and
+  ``<robot>/visuals.json``): geoms without contact and without mass, so only pictures change. The
+  PR2 has none and its collision geoms are drawn; each collision mesh is stored as its convex hull (what Bullet and
   MuJoCo both collide with); zero-thickness meshes are dropped; unphysical or placeholder inertia
   tensors are replaced by the collision shapes'. Sites ``base_frame`` and ``tool_mount`` mark the
   root and tool links' ``<inertial>`` frames, which PyBullet uses as the base pose and as a
@@ -48,6 +51,7 @@ What it does
 """
 import argparse
 import filecmp
+import json
 import os
 import re
 import shutil
@@ -433,7 +437,57 @@ def build_robot(out_dir: str, name: str):
         spec.body(link).add_site(name=site, pos=xyz, quat=list(quat_from_euler(rpy)), size=[0.005, 0, 0])
     for site, link in ends:
         spec.body(link).add_site(name=site, size=[0.005, 0, 0])
-    _write_xml(spec, os.path.join(out_dir, name, '%s.xml' % name), 'legacy/assistive_gym/envs/assets/' + urdf_rel)
+    source = 'legacy/assistive_gym/envs/assets/' + urdf_rel
+    visuals = add_robot_visuals(spec, out_dir, name)
+    if visuals:
+        source += ' and, for the visual geoms, %s/visuals.json (%s)' % (name, visuals)
+    _write_xml(spec, os.path.join(out_dir, name, '%s.xml' % name), source)
+
+
+VISUAL_FILES = ('visuals.json', 'VISUALS_LICENSE', 'VISUALS_SOURCE.md')
+VISUAL_GROUP = 1       # drawn (as the wheelchair's and the bed's visual meshes)
+HIDDEN_GROUP = 3       # collision geoms that have a visual twin: not drawn, still colliding
+
+
+def add_robot_visuals(spec: mujoco.MjSpec, out_dir: str, name: str) -> str:
+    """Visual meshes for a robot that has ``<name>/visuals.json`` beside this script (card #192).
+
+    The meshes are not made here: ``tools/import_robot_visuals.py`` took them from MuJoCo Menagerie
+    or robosuite, put them in this model's link frames and simplified them. They are inputs, read
+    from the committed folder and copied to ``out_dir``. Each becomes a mesh geom on its body with
+    no contact (``contype`` and ``conaffinity`` 0) and no mass (density 0; the mesh's own inertia is
+    computed as a shell so that flat pieces compile), in group :data:`VISUAL_GROUP`. The collision
+    geoms of a body that got a visual move to group :data:`HIDDEN_GROUP`, and so do those of the
+    bodies ``visuals.json`` lists under ``hide_collision_bodies`` (the Baxter's two head spheres,
+    whose head is drawn by another link's mesh); other bodies without a visual (the Sawyer's and the
+    Baxter's pedestal) keep theirs drawn. Returns the source for the file header,
+    '' for a robot without visuals."""
+    src = os.path.join(HERE, name)
+    if not os.path.isfile(os.path.join(src, 'visuals.json')):
+        return ''
+    with open(os.path.join(src, 'visuals.json')) as f:
+        meta = json.load(f)
+    dst = os.path.join(out_dir, name)
+    os.makedirs(os.path.join(dst, 'meshes'), exist_ok=True)
+    files = list(VISUAL_FILES) + [os.path.join('meshes', g['mesh']) for g in meta['geoms']]
+    if os.path.abspath(src) != os.path.abspath(dst):
+        for rel in files:
+            shutil.copyfile(os.path.join(src, rel), os.path.join(dst, rel))
+    dressed, count = set(), {}
+    for g in meta['geoms']:
+        stem = os.path.splitext(g['mesh'])[0]
+        mesh = spec.add_mesh(name=stem, file=g['mesh'])
+        mesh.inertia = mujoco.mjtMeshInertia.mjMESH_INERTIA_SHELL
+        k = count.get(g['body'], 0)
+        count[g['body']] = k + 1
+        spec.body(g['body']).add_geom(name='%s_visual%d' % (g['body'], k), type=mujoco.mjtGeom.mjGEOM_MESH, meshname=stem,
+                                      contype=0, conaffinity=0, group=VISUAL_GROUP, density=0, rgba=g['rgba'])
+        dressed.add(g['body'])
+    for body in sorted(dressed | set(meta.get('hide_collision_bodies', []))):
+        for g in spec.body(body).geoms:
+            if g.contype or g.conaffinity:
+                g.group = HIDDEN_GROUP
+    return '%s @ %s, %s' % (meta['source'], meta['commit'][:12], meta['licence'])
 
 
 # --------------------------------------------------------------------------- wheelchair

@@ -121,3 +121,5 @@ MUJOCO_LOG.TXT
 # tests/mujoco/reference/ is committed, at any depth. Card #109's arm_fall.json was missed by the per-card
 # exceptions this replaces and was missing on a fresh clone and in CI (card #167).
 !tests/mujoco/reference/**/*.json
+# the index of a robot's visual meshes (card #192) is an input of assets/build.py
+!assistive_mujoco/envs/assets/*/visuals.json

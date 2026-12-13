@@ -1,0 +1,319 @@
+{
+ "robot": "panda",
+ "source": "google-deepmind/mujoco_menagerie",
+ "commit": "526cc497b73413ecd990200b926be9357c6e6b26",
+ "model": "franka_emika_panda/panda.xml",
+ "licence": "Apache-2.0",
+ "vertex_budget": 20000,
+ "vertices_in_source": 69672,
+ "vertices_written": 20483,
+ "external_zero": {},
+ "hide_collision_bodies": [],
+ "notes": {
+  "external_bodies_not_mapped": {},
+  "primitives_skipped": 0,
+  "textured": 0
+ },
+ "geoms": [
+  {
+   "body": "panda_hand",
+   "mesh": "visual_panda_hand_0.obj",
+   "rgba": [
+    0.25,
+    0.25,
+    0.25,
+    1.0
+   ],
+   "vertices": 399,
+   "faces": 802
+  },
+  {
+   "body": "panda_hand",
+   "mesh": "visual_panda_hand_1.obj",
+   "rgba": [
+    0.902,
+    0.922,
+    0.929,
+    1.0
+   ],
+   "vertices": 118,
+   "faces": 209
+  },
+  {
+   "body": "panda_hand",
+   "mesh": "visual_panda_hand_2.obj",
+   "rgba": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "vertices": 534,
+   "faces": 1017
+  },
+  {
+   "body": "panda_leftfinger",
+   "mesh": "visual_panda_leftfinger_0.obj",
+   "rgba": [
+    0.25,
+    0.25,
+    0.25,
+    1.0
+   ],
+   "vertices": 133,
+   "faces": 262
+  },
+  {
+   "body": "panda_leftfinger",
+   "mesh": "visual_panda_leftfinger_1.obj",
+   "rgba": [
+    0.902,
+    0.922,
+    0.929,
+    1.0
+   ],
+   "vertices": 55,
+   "faces": 102
+  },
+  {
+   "body": "panda_link0",
+   "mesh": "visual_panda_link0_0.obj",
+   "rgba": [
+    0.25,
+    0.25,
+    0.25,
+    1.0
+   ],
+   "vertices": 180,
+   "faces": 314
+  },
+  {
+   "body": "panda_link0",
+   "mesh": "visual_panda_link0_1.obj",
+   "rgba": [
+    0.902,
+    0.922,
+    0.929,
+    1.0
+   ],
+   "vertices": 898,
+   "faces": 1705
+  },
+  {
+   "body": "panda_link0",
+   "mesh": "visual_panda_link0_2.obj",
+   "rgba": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "vertices": 1913,
+   "faces": 3842
+  },
+  {
+   "body": "panda_link1",
+   "mesh": "visual_panda_link1_0.obj",
+   "rgba": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "vertices": 1798,
+   "faces": 3592
+  },
+  {
+   "body": "panda_link2",
+   "mesh": "visual_panda_link2_0.obj",
+   "rgba": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "vertices": 1827,
+   "faces": 3650
+  },
+  {
+   "body": "panda_link3",
+   "mesh": "visual_panda_link3_0.obj",
+   "rgba": [
+    0.25,
+    0.25,
+    0.25,
+    1.0
+   ],
+   "vertices": 283,
+   "faces": 517
+  },
+  {
+   "body": "panda_link3",
+   "mesh": "visual_panda_link3_1.obj",
+   "rgba": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "vertices": 1804,
+   "faces": 3566
+  },
+  {
+   "body": "panda_link4",
+   "mesh": "visual_panda_link4_0.obj",
+   "rgba": [
+    0.25,
+    0.25,
+    0.25,
+    1.0
+   ],
+   "vertices": 283,
+   "faces": 514
+  },
+  {
+   "body": "panda_link4",
+   "mesh": "visual_panda_link4_1.obj",
+   "rgba": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "vertices": 1859,
+   "faces": 3680
+  },
+  {
+   "body": "panda_link5",
+   "mesh": "visual_panda_link5_0.obj",
+   "rgba": [
+    0.25,
+    0.25,
+    0.25,
+    1.0
+   ],
+   "vertices": 543,
+   "faces": 933
+  },
+  {
+   "body": "panda_link5",
+   "mesh": "visual_panda_link5_1.obj",
+   "rgba": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "vertices": 2213,
+   "faces": 4326
+  },
+  {
+   "body": "panda_link6",
+   "mesh": "visual_panda_link6_0.obj",
+   "rgba": [
+    0.0,
+    1.0,
+    0.0,
+    1.0
+   ],
+   "vertices": 18,
+   "faces": 16
+  },
+  {
+   "body": "panda_link6",
+   "mesh": "visual_panda_link6_1.obj",
+   "rgba": [
+    0.039,
+    0.541,
+    0.78,
+    1.0
+   ],
+   "vertices": 58,
+   "faces": 56
+  },
+  {
+   "body": "panda_link6",
+   "mesh": "visual_panda_link6_2.obj",
+   "rgba": [
+    0.25,
+    0.25,
+    0.25,
+    1.0
+   ],
+   "vertices": 1111,
+   "faces": 1721
+  },
+  {
+   "body": "panda_link6",
+   "mesh": "visual_panda_link6_3.obj",
+   "rgba": [
+    0.902,
+    0.922,
+    0.929,
+    1.0
+   ],
+   "vertices": 182,
+   "faces": 213
+  },
+  {
+   "body": "panda_link6",
+   "mesh": "visual_panda_link6_4.obj",
+   "rgba": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "vertices": 2220,
+   "faces": 4248
+  },
+  {
+   "body": "panda_link7",
+   "mesh": "visual_panda_link7_0.obj",
+   "rgba": [
+    0.25,
+    0.25,
+    0.25,
+    1.0
+   ],
+   "vertices": 559,
+   "faces": 991
+  },
+  {
+   "body": "panda_link7",
+   "mesh": "visual_panda_link7_1.obj",
+   "rgba": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "vertices": 1307,
+   "faces": 2472
+  },
+  {
+   "body": "panda_rightfinger",
+   "mesh": "visual_panda_rightfinger_0.obj",
+   "rgba": [
+    0.25,
+    0.25,
+    0.25,
+    1.0
+   ],
+   "vertices": 133,
+   "faces": 262
+  },
+  {
+   "body": "panda_rightfinger",
+   "mesh": "visual_panda_rightfinger_1.obj",
+   "rgba": [
+    0.902,
+    0.922,
+    0.929,
+    1.0
+   ],
+   "vertices": 55,
+   "faces": 102
+  }
+ ]
+}

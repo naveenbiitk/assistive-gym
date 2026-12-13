@@ -1,0 +1,11 @@
+# simplified and re-framed from google-deepmind/mujoco_menagerie @ 526cc497b734, hello_robot_stretch/stretch.xml (BSD-3-Clause-Clear)
+v -0.25714 -0.00439 0.11439
+v -0.25714 -0.00350 0.11393
+v -0.25714 -0.00259 0.11351
+v -0.25114 -0.00439 0.11439
+v -0.25114 -0.00350 0.11393
+v -0.25114 -0.00259 0.11351
+f 6 3 5
+f 5 3 2
+f 5 2 4
+f 4 2 1

@@ -1,0 +1,7 @@
+# simplified and re-framed from ARISE-Initiative/robosuite @ 5ce6643f3092, robosuite/models/assets/robots/baxter/robot.xml (MIT)
+v -0.10862 -0.08958 -0.01966
+v -0.10858 0.07245 0.02376
+v 0.10864 -0.08958 -0.01984
+v 0.10867 0.07245 0.02358
+f 2 1 4
+f 4 1 3
