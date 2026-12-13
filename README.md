@@ -9,6 +9,23 @@ new. The PyBullet package it started from is kept in [`legacy/`](legacy/README.m
 This is research code. No trained policies are shipped, and it has not been shown that PPO learns
 these tasks on this port.
 
+![The six tasks, each with a different robot, as the port renders them after a reset](docs/images/tasks.jpg)
+
+The six tasks, each shown with a different robot, in the state `reset(seed=1)` returns.
+
+![The six robots in the ScratchItch task](docs/images/robots.jpg)
+
+The six robots in ScratchItch.
+
+![Feeding, Drinking and Dressing for ten seconds under random actions](docs/images/random_actions.gif)
+
+Ten seconds of Feeding, Drinking and Dressing under random actions, in real time. No trained
+policy is involved.
+
+All three pictures come from `MUJOCO_GL=egl python tools/render_readme_images.py`. Its camera is
+closer than the one `env.render()` uses, which is the original's GUI camera
+([docs/mujoco-rendering.md](docs/mujoco-rendering.md)).
+
 ## Install
 
 Python 3.10 or newer, Linux.
