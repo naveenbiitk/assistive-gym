@@ -1,0 +1,9 @@
+# simplified and re-framed from google-deepmind/mujoco_menagerie @ 526cc497b734, rethink_robotics_sawyer/sawyer.xml (Apache-2.0)
+v -0.04203 0.01504 0.21400
+v -0.04179 0.01560 0.21615
+v -0.04159 0.01534 0.21786
+v -0.04137 0.01586 0.21982
+v -0.04116 0.01565 0.22171
+f 1 2 3
+f 2 4 3
+f 3 4 5

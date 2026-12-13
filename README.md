@@ -15,7 +15,13 @@ The six tasks, each shown with a different robot, in the state `reset(seed=1)` r
 
 ![The six robots in the ScratchItch task](docs/images/robots.jpg)
 
-The six robots in ScratchItch.
+The six robots in ScratchItch. The Baxter, Sawyer, Panda and Stretch are drawn with visual meshes
+from [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie) and
+[robosuite](https://github.com/ARISE-Initiative/robosuite), simplified; each robot's asset folder
+has the source and its licence (`VISUALS_SOURCE.md`, `VISUALS_LICENSE`). Only the pictures use them:
+joints, masses and collision shapes are still the original's, and a test requires the same episode
+with and without them. The PR2 is drawn by its collision shapes, the Jaco by the original's
+meshes. The branch `original-robot-models` keeps the port as it was before these meshes.
 
 ![Feeding, Drinking and Dressing for ten seconds under random actions](docs/images/random_actions.gif)
 

@@ -42,6 +42,13 @@ are random.
 * **Look.** The scene differs from the reference's GUI: grey floor without the checker
   texture, black instead of light-blue sky, MuJoCo's lights and shadows; the window is
   MuJoCo's viewer, not PyBullet's.
+  Robots (card #192): the Baxter, Sawyer, Panda and Stretch are drawn with visual meshes from
+  MuJoCo Menagerie and robosuite (`tools/import_robot_visuals.py`, `<robot>/visuals.json`, about
+  20,000 to 28,000 vertices per robot): geoms in group 1 without contact or mass. Their collision
+  geoms are in group 3, which MuJoCo does not draw by default (in the viewer, key `3` shows them).
+  The Stretch's are a Stretch 2's on upstream's RE1 links, a few millimetres apart in places. The
+  PR2 is drawn by its collision hulls. The fork branch `original-robot-models` is the port before
+  these meshes.
 * **Camera.** The reference's GUI camera (`AssistiveEnv.reset`: `resetDebugVisualizerCamera(
   distance 1.75, yaw -25, pitch -45, target (-0.2, 0, 0.4))`). Bullet's yaw 0 looks along +y,
   MuJoCo's azimuth 0 along +x, so the free camera has azimuth 65, elevation -45, the same
