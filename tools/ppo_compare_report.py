@@ -4,7 +4,8 @@
 
 RUNS_DIR (made by tools/ppo_compare_run_all.sh) holds the run folders <sim>-s<seed> and the evaluation files
 eval_<sim>_s<seed>_<deterministic|sampled>.csv and eval_<sim>_random.csv. <sim> is upstream or mujoco; a
-simulator or seed that is not there is left out and named in table.md. The paper's numbers are read from card #84's
+simulator or seed that is not there is left out and named in table.md, and so is an interrupted part (<run>.part<k>) that
+was cut off before it had a policy update, a worker log or a config (listed under "Incomplete attempts"). The paper's numbers are read from card #84's
 paper_results.csv (ScratchItch, Jaco, static). Writes binned.csv, per_seed.csv, table.md, figure.pdf and figure.png.
 Venv ~/venvs/assistive-mj.
 """
@@ -22,6 +23,10 @@ import matplotlib
 
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt  # noqa: E402
+from matplotlib.patches import Patch  # noqa: E402
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from ppo_compare_run import check_eval_csv  # noqa: E402  (stdlib, numpy and yaml only: no simulator is loaded)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SIMS = ('upstream', 'mujoco')
@@ -49,28 +54,63 @@ def start_step(folder):
     return 0
 
 
+class IncompletePart(Exception):
+    """A training folder that stopped before it had written what the report reads (the reason is the message)."""
+
+
 def load_part(folder):
-    """One part's episodes with the global env step at which each ended, and its progress rows."""
-    with open(os.path.join(folder, 'config.yaml')) as f:
-        cfg = yaml.safe_load(f)
-    n_envs = int(cfg['n_envs'])
+    """One part's episodes with the global env step at which each ended, and its progress rows. Raises IncompletePart
+    when the folder lacks its config, a worker's log, or any progress row: a restart cut off early leaves such a folder."""
+    path = os.path.join(folder, 'config.yaml')
+    if not os.path.isfile(path):
+        raise IncompletePart('no config.yaml')
+    try:
+        with open(path) as f:
+            cfg = yaml.safe_load(f)
+        n_envs = int(cfg['n_envs'])
+    except (OSError, yaml.YAMLError, KeyError, TypeError, ValueError):
+        raise IncompletePart('config.yaml unreadable')
     start = start_step(folder)
+    paths = sorted(glob.glob(os.path.join(folder, 'monitor', '*.monitor.csv')))
+    if len(paths) != n_envs:
+        raise IncompletePart('%d of %d worker logs' % (len(paths), n_envs))
     frames = []
-    for path in sorted(glob.glob(os.path.join(folder, 'monitor', '*.monitor.csv'))):
-        d = pd.read_csv(path, skiprows=1)
+    for path in paths:
+        try:
+            d = pd.read_csv(path, skiprows=1)
+        except pd.errors.EmptyDataError:
+            raise IncompletePart('a worker log without a header')
         d['step'] = start + d['l'].cumsum() * n_envs  # the workers step together
         frames.append(d)
-    if len(frames) != n_envs:
-        sys.exit('%s: %d monitor files for %d workers' % (folder, len(frames), n_envs))
+    try:
+        progress = pd.read_csv(os.path.join(folder, 'progress.csv'))
+    except (OSError, pd.errors.EmptyDataError):
+        raise IncompletePart('no progress.csv')
+    if progress.empty or any(f.empty for f in frames):
+        raise IncompletePart('no policy update finished' if progress.empty else 'a worker log without an episode')
     return {'cfg': cfg, 'start': start, 'rollout': n_envs * int(cfg['algo_kwargs']['n_steps']),
-            'episodes': pd.concat(frames, ignore_index=True), 'progress': pd.read_csv(os.path.join(folder, 'progress.csv'))}
+            'episodes': pd.concat(frames, ignore_index=True), 'progress': progress}
 
 
 def load_run(run):
     """Episodes of one training run (all its parts, each cut where a later part took over) with the global env step at
     which each ended, its settings, and, for an interrupted run, the consistency data: the episodes the interrupted part
-    went on to run beyond the point where the next part resumed, beside the next part's over the same steps."""
-    parts = [load_part(f) for f in segments(run)]
+    went on to run beyond the point where the next part resumed, beside the next part's over the same steps.
+    An interrupted part (<run>.part<k>) that is incomplete (see load_part) trained nothing the later parts did not
+    redo from the same checkpoint, so it is left out of the curves and listed in the result's `incomplete`; the folder
+    that finished (<run>) must be whole, and the first part used must start at step 0."""
+    parts, incomplete = [], []
+    folders = segments(run)
+    for folder in folders:
+        try:
+            parts.append(load_part(folder))
+        except IncompletePart as e:
+            if folder == run:
+                sys.exit('%s: finished run but incomplete (%s)' % (folder, e))
+            incomplete.append('%s (%s)' % (os.path.basename(folder), e))
+    if parts[0]['start'] != 0:
+        sys.exit('%s: the first usable part starts at step %d, not 0 (left out: %s)'
+                 % (run, parts[0]['start'], '; '.join(incomplete) or 'nothing'))
     kept, consistency, seconds = [], [], 0.0
     for i, part in enumerate(parts):
         limit = min([q['start'] for q in parts[i + 1:]], default=None)   # a later part restarts from this step
@@ -90,13 +130,18 @@ def load_run(run):
     last = parts[-1]['progress'].iloc[-1]
     steps = int(last['time/total_timesteps'])
     return {'episodes': pd.concat(kept, ignore_index=True), 'rollout': parts[-1]['rollout'], 'steps': steps,
-            'seconds': seconds, 'starts': [q['start'] for q in parts], 'consistency': consistency,
+            'seconds': seconds, 'starts': [q['start'] for q in parts], 'consistency': consistency, 'incomplete': incomplete,
             'steps_per_s_note': 'continued run: seconds are summed over the parts' if len(parts) > 1 else ''}
 
 
 def load_eval(path):
+    """One evaluation file's summary, None when there is no such file. A file that is not a complete evaluation (see
+    ppo_compare_run.check_eval_csv) stops the report: a partial file must not be averaged in."""
     if not os.path.isfile(path):
         return None
+    problems = check_eval_csv(path)
+    if problems:
+        sys.exit('Evaluation file is not complete:\n  ' + '\n  '.join(problems))
     d = pd.read_csv(path)
     return {'episodes': len(d), 'return': d['return'].mean(), 'return_sd': d['return'].std(ddof=0),
             'success_pct': 100 * d['task_success'].mean(), 'scratches': d['scratches'].mean(),
@@ -217,13 +262,17 @@ def main(argv=None):
                 LABEL[s], best['seed'], len(present[s]), best.get('det_return', np.nan), best.get('det_success_pct', np.nan)))
     lines += ['', '## Random actions, same evaluation seeds', '',
               '| sim | return | success % | scratches | mean force, N | peak force, N |', '| --- | --- | --- | --- | --- | --- |']
+    eval_lengths = {int(x) for c in ('det_episodes', 'sam_episodes') if c in per_seed for x in per_seed[c].dropna()}
     for s in SIMS:
         e = load_eval(os.path.join(a.runs, 'eval_%s_random.csv' % s))
         if e is None:
             missing.append('%s: no random-action evaluation' % s)
             continue
+        eval_lengths.add(e['episodes'])
         lines.append('| %s | %.1f | %.0f | %.2f | %.3f | %.2f |' % (
             LABEL[s], e['return'], e['success_pct'], e['scratches'], e['mean_force_N'], e['peak_force_N']))
+    if len(eval_lengths) > 1:  # every policy is judged on the same held-out seeds, or the table compares different things
+        sys.exit('Evaluation files differ in length (episodes: %s)' % ', '.join(str(x) for x in sorted(eval_lengths)))
     # a continued run: the span the interrupted part had already run, as the interrupted and as the continued part saw it
     consistency = []
     for (sim, seed), r in runs.items():
@@ -255,6 +304,9 @@ def main(argv=None):
     if resumed:
         lines += ['', 'Resumed from a checkpoint at step: ' + '; '.join(
             '%s seed %d: %s' % (sim, seed, ', '.join('{:,}'.format(x) for x in v)) for (sim, seed), v in sorted(resumed.items())) + '.']
+    skipped = ['%s-s%d: %s' % (sim, seed, x) for (sim, seed), r in sorted(runs.items()) for x in r['incomplete']]
+    if skipped:  # attempts cut off before they had a policy update; kept on disk, nothing in the curves comes from them
+        lines += ['', 'Incomplete attempts, left out of the curves (their folders are kept): ' + '; '.join(skipped) + '.']
     lines += ['', 'Missing: ' + ('; '.join(missing) if missing else 'nothing') + '.']
     with open(os.path.join(a.out, 'table.md'), 'w') as f:
         f.write('\n'.join(lines) + '\n')
@@ -278,7 +330,7 @@ def main(argv=None):
         ax.set_ylabel(ylabel)
     axes[0].axhline(paper_reward, color='0.35', linestyle=':', label='paper: v0.1 code, other reward formula')
     axes[1].axhline(paper_success, color='0.35', linestyle=':')
-    axes[1].text(0.02, paper_success + 1, 'paper, v0.1 code, best of 3 seeds: %.0f %%' % paper_success,
+    axes[1].text(0.30, paper_success + 1, 'paper, v0.1 code, best of 3 seeds: %.0f %%' % paper_success,   # right of the rising curve
                  transform=axes[1].get_yaxis_transform(), fontsize=6.5, color='0.25', va='bottom')
     end = longest / 1e6
     for sim in SIMS:  # held-out evaluation of each final policy, mean action
@@ -289,20 +341,21 @@ def main(argv=None):
             axes[1].plot([end * offset] * len(d), d[key], MARKER[sim], color=COLOR[sim], markerfacecolor='none',
                          markersize=4, linestyle='none')
     axes[1].set_ylim(-3, 103)
-    note = 'lines: training episodes (sampled actions)\nopen markers, right: final policies on\nheld-out seeds (mean action)'
+    note = 'Lines: mean over seeds of the training episodes (sampled actions). Open markers at the right: each seed\'s final policy on held-out seeds (mean action).'
     for sim in SIMS:  # where an interrupted run went on from a checkpoint
         for x in sorted({x for (s_, _), v in resumed.items() if s_ == sim for x in v}):
             for ax in axes:
                 ax.axvline(x / 1e6, color=COLOR[sim], linestyle=':', linewidth=0.7, alpha=0.6)
     if resumed:
-        note += '\nthin vertical lines: runs resumed from a checkpoint'
-    axes[1].text(0.98, 0.97, note,
-                 transform=axes[1].transAxes, ha='right', va='top', fontsize=6.5, color='0.25')
+        note += '\nThin vertical lines: a run resumed from a checkpoint at that step.'
     for ax in axes:
         ax.set_xlim(0, end * 1.08)
     handles, labels = axes[0].get_legend_handles_labels()
-    fig.legend(handles, labels, loc='upper center', ncol=3, bbox_to_anchor=(0.5, 1.08))
+    handles.append(Patch(facecolor='0.4', alpha=0.2, linewidth=0))  # the band behind each line
+    labels.append('shaded: lowest to highest seed')
+    fig.legend(handles, labels, loc='upper center', ncol=2, bbox_to_anchor=(0.5, 1.14))
     fig.tight_layout()
+    fig.text(0.5, -0.04, note, ha='center', va='top', fontsize=6.5, color='0.25')   # below the axes: nothing is hidden by it
     for ext in ('pdf', 'png'):
         fig.savefig(os.path.join(a.out, 'figure.' + ext))
 

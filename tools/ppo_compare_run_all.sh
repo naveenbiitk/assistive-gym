@@ -5,9 +5,11 @@
 #   tools/ppo_compare_run_all.sh OUT_DIR COMMIT PAPER_CSV
 #
 # Run from a checkout of this fork at COMMIT that nobody edits while it runs (each training run loads the code
-# anew). Safe to start again: finished runs and evaluations are kept. A run folder without model.zip was interrupted:
+# anew). Safe to start again: finished runs and evaluations are kept (model.zip and the evaluation files are written
+# whole or not at all; an evaluation file counts only if it holds every held-out seed, see eval_done). A run folder
+# without model.zip was interrupted:
 # it is kept as <run>.part<k> (with its log) and the run continues in a new <run> folder from the newest usable
-# checkpoint of any of its parts (policy, optimiser, normalisation statistics, schedule; see assistive_gym/train_sb3.py).
+# checkpoint of any of its parts (policy, optimiser, normalisation statistics, schedule; see assistive_mujoco/train_sb3.py).
 # Only when no part has a usable checkpoint is the folder renamed to *.interrupted-<time> and trained again from step 0.
 # Nothing is deleted. OUT_DIR gets status.txt, one log per run, DONE or FAILED.
 # Order: original code first, then the MuJoCo port (planner's note on card #73). After each simulator's first
@@ -76,6 +78,17 @@ prepare_run() {
     say "continue $run from $ckpt as part $m (interrupted parts are kept as $run.part0 ... $run.part$((m - 1)))"
 }
 
+# Is $2 a finished evaluation? Only a complete file counts (every held-out seed, once; tools/ppo_compare_run.py check-eval):
+# one that is not (an old half-written file) is kept as $2.invalid-<time> and the evaluation is done again.
+eval_done() {
+    local PY=$1 csv=$2 why
+    [ -f "$csv" ] || return 1
+    why=$("$PY" "$ROOT/tools/ppo_compare_run.py" check-eval "$csv" ${CARD73_EPISODES:+--episodes $CARD73_EPISODES} 2>&1) && return 0
+    mv "$csv" "$csv.invalid-$(date +%s)"
+    say "$csv is not a complete evaluation, kept as $csv.invalid-*, evaluated again: $(echo "$why" | head -n 1)"
+    return 1
+}
+
 # train (unless already done) and evaluate one seed; failures are written to status.txt and make it return 1
 one_seed() {
     local sim=$1 seed=$2 run=$1-s$2 PY CFG policy csv
@@ -89,7 +102,7 @@ one_seed() {
     fi
     for policy in deterministic sampled; do
         csv=eval_${sim}_s${seed}_$policy.csv
-        [ -f "$csv" ] && continue
+        eval_done "$PY" "$csv" && continue
         "$PY" "$ROOT/tools/ppo_compare_run.py" eval --config "$CFG" --model "$run/model.zip" --policy $policy --out "$csv" ${CARD73_EPISODES:+--episodes $CARD73_EPISODES} >> "eval_${sim}_s$seed.log" 2>&1 ||
             { say "FAILED: $csv"; return 1; }
     done
@@ -126,7 +139,7 @@ for sim in $SIMS; do
     for seed in "${ACTIVE[@]}"; do one_seed $sim $seed & pids+=($!); done
     first_rollout_check $sim "$chk" || { say "FAILED: start states after the first update, see $chk"; failed=1; }
     for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
-    [ -f "eval_${sim}_random.csv" ] || "$PY" "$ROOT/tools/ppo_compare_run.py" eval --config "$CFG" --policy random --out "eval_${sim}_random.csv" ${CARD73_EPISODES:+--episodes $CARD73_EPISODES} >> "eval_${sim}_random.log" 2>&1 ||
+    eval_done "$PY" "eval_${sim}_random.csv" || "$PY" "$ROOT/tools/ppo_compare_run.py" eval --config "$CFG" --policy random --out "eval_${sim}_random.csv" ${CARD73_EPISODES:+--episodes $CARD73_EPISODES} >> "eval_${sim}_random.log" 2>&1 ||
         { say "FAILED: eval_${sim}_random.csv"; failed=1; }
 done
 

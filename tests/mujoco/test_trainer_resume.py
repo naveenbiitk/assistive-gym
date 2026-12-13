@@ -134,3 +134,70 @@ def test_stop_after_updates_and_refusals(first_run, tmp_path):
         train_sb3.train(CFG, 0, str(tmp_path / 'b'), resume_from=checkpoint)
     with pytest.raises(SystemExit):   # already at the end
         train_sb3.train(dict(CFG, total_timesteps=64), 0, str(tmp_path / 'c'), resume_from=checkpoint, part=1)
+
+
+# ---------------------------------------------------------------- card #73 review round 1: files published whole
+def test_atomic_publish_never_leaves_half_a_file(tmp_path):
+    target = str(tmp_path / 'model.zip')
+
+    def cut(tmp):                                   # the process dies in the middle of the save
+        with open(tmp, 'wb') as f:
+            f.write(b'half')
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        train_sb3._atomic(target, cut)
+    assert not os.path.exists(target)
+    train_sb3._atomic(target, lambda tmp: open(tmp, 'wb').write(b'whole'))
+    with pytest.raises(KeyboardInterrupt):
+        train_sb3._atomic(target, cut)
+    assert open(target, 'rb').read() == b'whole'    # an earlier whole file stays as it was
+    assert sorted(os.listdir(tmp_path)) == ['model.tmp.zip', 'model.zip']
+
+
+def test_final_model_is_published_whole_or_not_at_all(tmp_path, monkeypatch):
+    """A cut during the last save leaves no model.zip (the driver reads that as an interrupted run and continues it from
+    the newest checkpoint), and a finished run has no temporary file left."""
+    cfg = dict(CFG, total_timesteps=2 * N_STEPS, checkpoint_every_steps=N_STEPS)
+    out = str(tmp_path / 'cut')
+    real_save = PPO.save
+
+    def cut_save(self, path, *args, **kwargs):
+        if os.path.basename(str(path)).startswith('model'):
+            with open(path, 'wb') as f:
+                f.write(b'half a model')
+            raise KeyboardInterrupt
+        return real_save(self, path, *args, **kwargs)
+
+    with monkeypatch.context() as m:
+        m.setattr(PPO, 'save', cut_save)
+        with pytest.raises(KeyboardInterrupt):
+            train_sb3.train(cfg, 0, out)
+    assert not os.path.exists(os.path.join(out, 'model.zip'))
+    assert train_sb3.latest_checkpoint([out]) is not None            # so the run can continue
+    whole = str(tmp_path / 'whole')
+    train_sb3.train(cfg, 0, whole)
+    assert PPO.load(os.path.join(whole, 'model.zip'), device='cpu').num_timesteps == 2 * N_STEPS
+    assert not [n for n in os.listdir(whole) if '.tmp' in n]
+
+
+def test_evaluation_file_is_published_whole_or_not_at_all(tmp_path, monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..', 'tools'))
+    import ppo_compare_run
+    cfg = {'env_module': 'assistive_mujoco', 'env_id': ENV_ID}
+    out = str(tmp_path / 'eval.csv')
+    args = SimpleNamespace(first_seed=train_sb3.EVAL_SEED_OFFSET, out=out, policy='random', episodes=2, model=None)
+
+    def boom(*a, **k):
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as m:                # the process dies just before the file would be published
+        m.setattr(os, 'replace', boom)
+        with pytest.raises(KeyboardInterrupt):
+            ppo_compare_run.evaluate(cfg, train_sb3, args)
+    assert not os.path.exists(out)
+    assert ppo_compare_run.check_eval_csv(out + '.tmp', episodes=2) == []   # written completely, only not published
+    ppo_compare_run.evaluate(cfg, train_sb3, args)
+    assert ppo_compare_run.check_eval_csv(out, episodes=2) == [] and not os.path.exists(out + '.tmp')
